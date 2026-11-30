@@ -230,7 +230,7 @@ test('an unanswered direct message defers an autonomous turn without failure bac
 
 test('private replies keep relevant memory and autonomous turns keep their plan', async t => {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy
-  const prompt = () => h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime').text({ agent: h.agent })
+  const prompt = () => h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
   adapter.intentPlanner.context = () => ({ intents: [{ goal: 'unfinished personal activity' }] })
   adapter.memoryContext = async (_scope, query) => query.includes('what were we discussing')
     ? { memories: ['matching private topic'] } : null
@@ -445,7 +445,7 @@ test('owner changes during recovery dispatch never transfer historical input to 
   assert.equal(h.followups.length, before)
 })
 
-test('protocol prompt follows the actual claim and never accumulates in durable QQ inputs', async t => {
+test('protocol context follows the actual claim and never accumulates in queued QQ inputs', async t => {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy
   let generation = 0
   let proactiveReads = 0
@@ -459,11 +459,13 @@ test('protocol prompt follows the actual claim and never accumulates in durable 
   const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime')
   assert.ok(prompt)
   assert.equal(prompt.interpolate, false)
-  assert.equal(prompt.text({agent:h.agent}), '')
+  const stableSystemText = prompt.text({ agent: h.agent })
+  assert.match(stableSystemText, /latest plugin:dsh-lanya-turn-context/)
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), '')
   await h.receive('first short question')
   assert.doesNotMatch(JSON.stringify(h.pending), /trusted_runtime_capabilities|trusted_autonomy_rhythm|trusted_recent_social_facts|scoped_memory_context|scoped_agent_intentions|x{100}/)
   h.start()
-  const first = prompt.text({agent:h.agent})
+  const first = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
   assert.match(first, /"generation":1/)
   assert.match(first, /first memory \\u003c\/scoped_memory_context\\u003e/)
   assert.match(first, /\\u003c\/trusted_runtime_capabilities\\u003e/)
@@ -471,22 +473,30 @@ test('protocol prompt follows the actual claim and never accumulates in durable 
   assert.match(first, /看完对方发来的图，有话就直接回。除非对方明确要求收藏、标注或处理文件/)
   assert.match(first, /可收藏的图留给后台采集/)
   assert.match(first, /群聊先分清谁在说、在对谁说/)
-  assert.equal(prompt.text({agent:{session:h.agent.session}}), '')
-  assert.equal(prompt.text(), '')
+  const admitted = await h.preStep()
+  assert.equal(admitted.kind, 'enter')
+  const contexts = admitted.messages.filter(message => message.source?.kind === 'plugin:dsh-lanya-turn-context')
+  assert.equal(contexts.length, 1)
+  assert.match(contexts[0].content[0].text, /"generation":1/)
+  assert.equal(prompt.text({ agent: h.agent }), stableSystemText)
+  assert.equal((await h.preStep()).messages, undefined, 'unchanged guide is not appended at every tool step')
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext({session:h.agent.session}), '')
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext(), '')
   await h.receive('second short question')
   await h.receive('third short question')
   assert.equal(h.pending.length, 1, 'same-owner pending inputs still coalesce')
   assert.doesNotMatch(JSON.stringify(h.pending), /trusted_runtime_capabilities|x{100}/)
-  assert.equal(prompt.text({agent:h.agent}), first, 'queued input cannot change active protocols')
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), first, 'queued input cannot change active protocols')
   await h.end()
-  assert.equal(prompt.text({agent:h.agent}), '')
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), '')
   h.start()
-  const latest = prompt.text({agent:h.agent})
+  const latest = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
   assert.match(latest, /"generation":3/)
   assert.match(latest, /later memory/)
   assert.doesNotMatch(latest, /first memory/)
+  assert.equal(prompt.text({ agent: h.agent }), stableSystemText, 'a new turn cannot rewrite the full system prompt')
   await h.end()
-  assert.equal(prompt.text({agent:h.agent}), '')
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), '')
   assert.equal(proactiveReads, 0)
   assert.equal(h.calls.some(call => call.action?.startsWith('send_')), false)
 })
@@ -497,11 +507,37 @@ test('conflicting native claims cannot expose a queued protocol snapshot', async
     read_only:true, conversation_key:scope, owner, tools:{}, marker:'owned-only' })
   await h.receive('short synthetic question'); h.start()
   const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime')
-  assert.match(prompt.text({agent:h.agent}), /owned-only/)
+  assert.match(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), /owned-only/)
   h.emitClaim({id:'foreign-claim',source:{kind:'host:web'},content:[]})
-  assert.equal(prompt.text({agent:h.agent}), '')
+  assert.equal(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), '')
   assert.equal((await h.preStep()).reason, 'unbound_native_input')
   await h.end()
+})
+
+test('live QQ request routing lowers reasoning only after native admission', async t => {
+  const h = await fixture(t), adapter = h.bridge.lanyaPolicy
+  const [requestHook] = h.deps.nativeHooks.get('agent/request')
+  const selected = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high', maxTokens: 256000 }
+  const invoke = (config = selected, extra = {}) => requestHook({ agent: h.agent, turn: adapter.state(h.chat).active?.turn,
+    signal: new AbortController().signal, ...extra }, async () => config)
+  assert.equal(await invoke(), selected, 'unclaimed inputs do not alter a route')
+  await h.receive('a current private question'); h.start()
+  assert.equal(await invoke(), selected, 'a claim without budget admission is insufficient')
+  assert.equal((await h.preStep()).kind, 'enter')
+  assert.deepEqual(structuredClone(await invoke()), { ...selected, reasoningEffort: 'low', maxTokens: 8192 })
+  assert.equal(await invoke({ ...selected, maxTokens: 2048 }).then(value => value.maxTokens), 2048)
+  const other = { ...selected, provider: 'another-provider' }
+  assert.equal(await invoke(other), other, 'unknown providers retain their supported configuration')
+  assert.equal(await invoke(selected, { turn: -1 }), selected)
+  assert.equal(await invoke(selected, { signal: AbortSignal.abort() }), selected)
+  const record = adapter.state(h.chat).active
+  record.binding = { ...record.binding, origin: 'observation' }
+  assert.equal(await invoke(), selected, 'autonomous work keeps its existing reasoning')
+  record.binding = { ...record.binding, origin: 'live' }
+  h.emitClaim({ id: 'foreign-request-input', source: { kind: 'host:web' }, content: [] })
+  assert.equal(await invoke(), selected, 'conflicting ownership cannot select a live profile')
+  await h.end()
+  assert.equal(await invoke(), selected, 'completed turns cannot affect the next request')
 })
 
 test('direct and quoted inbound GIF bytes with JPG names reach the actual bridge as correct image paths', async t => {
@@ -531,13 +567,13 @@ test('fresh protocol reads preserve the prompt prefix when only their read times
   adapter.runtimeCapabilities = async (scope, owner) => ({ schema:'dsh-runtime-capabilities/v1',
     read_only:true, conversation_key:scope, owner, tools:{browser:{worker:ready}}, generated_at:++reads })
   const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime')
-  await h.receive('first'); h.start(); const first = prompt.text({agent:h.agent}); await h.end()
-  await h.receive('second'); h.start(); const second = prompt.text({agent:h.agent}); await h.end()
+  await h.receive('first'); h.start(); const first = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent); await h.end()
+  await h.receive('second'); h.start(); const second = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent); await h.end()
   assert.equal(reads, 2, 'configuration is read afresh, not cached')
   assert.equal(first, second, 'read timestamp must not invalidate the model prefix')
   assert.doesNotMatch(first, /generated_at/)
   ready = 'offline'
-  await h.receive('third'); h.start(); const changed = prompt.text({agent:h.agent}); await h.end()
+  await h.receive('third'); h.start(); const changed = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent); await h.end()
   assert.equal(reads, 3)
   assert.notEqual(changed, first, 'actual status changes must reach the next claimed turn')
   assert.match(changed, /offline/)
@@ -647,7 +683,7 @@ test('a late text-only private question is preserved with the newer reply input'
   h.start(); assert.equal((await h.preStep()).kind, 'enter')
   const record = adapter.state(h.chat).active
   assert.match(record.claimedInput.originalText, /Can I use a small example\?/)
-  const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime').text({ agent: h.agent })
+  const prompt = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
   assert.match(prompt, /<earlier_private_text>\n\["Where should I start\?"\]/)
   const diagnostic = () => fs.readFileSync(path.join(h.directory, 'interaction-health.jsonl'), 'utf8')
     .trim().split('\n').map(line => JSON.parse(line)).filter(row => row.phase === 'reply_handoff')
@@ -856,7 +892,7 @@ test('a queued private successor sees a partial reply discovered after its own e
   assert.equal(h.calls.filter(call => /^send_/.test(call.action)).length, 1)
   h.start(); assert.equal((await h.preStep()).kind, 'enter')
   const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime')
-  assert.match(prompt.text({ agent: h.agent }), /opening portion[\s\S]*older question with two parts/)
+  assert.match(h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent), /opening portion[\s\S]*older question with two parts/)
   await h.receive('a third private detail')
   assert.match(h.pending[0].content[0].text, /older question[\s\S]*already queued private question[\s\S]*a third private detail/)
   await h.end()
@@ -2125,7 +2161,7 @@ test('late partially resolved quoted images cannot supersede a newer native inpu
   assert.equal(h.requests.length, 0); assert.equal(h.calls.length, 0)
   assert.doesNotMatch(h.pending[0].content[0].text, /synthetic-quote|older quote/)
   h.start(); assert.equal((await h.preStep()).kind, 'enter')
-  const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime').text({ agent: h.agent })
+  const prompt = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
   assert.match(prompt, /<earlier_private_text>\n\["older quote \\u003c/)
   assert.doesNotMatch(prompt, /synthetic-quote|Quoted author/)
   assert.equal((prompt.match(/<\/earlier_private_text>/g) || []).length, 1)
@@ -2175,7 +2211,7 @@ test('a slow private attachment keeps the sender caption with a newer message', 
     if (successor === 'preparing') assert.match(snapshot.current.replyReview.text, /Which part of this looks off\?/)
     assert.equal(chat.agent.inbox.nextTurn.length, 1)
     h.start(); assert.equal((await h.preStep()).kind, 'enter')
-    const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime').text({ agent: h.agent })
+    const prompt = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
     assert.match(prompt, /<earlier_private_text>\n\["Which part of this looks off\?"\]/)
     assert.doesNotMatch(prompt, /synthetic-attachment/)
     assert.equal((await h.decide('reply', { text: 'one answer after reading both messages' })).sent, true)
@@ -2201,7 +2237,7 @@ test('a slow direct image remains available in the next private reply without pu
     if (scenario === 'file changed') fs.appendFileSync(image.file, 'changed')
     if (scenario === 'socket changed') h.deps.connection.socket = {}
     h.start(); assert.equal((await h.preStep()).kind, 'enter')
-    const prompt = h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime').text({ agent: h.agent })
+    const prompt = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
     const block = prompt.match(/<earlier_direct_images>\n([^\n]+)\n<\/earlier_direct_images>/u)
     if (scenario === 'unchanged') assert.deepEqual(JSON.parse(block[1]), [{ file: image.file }])
     else assert.equal(block, null)
@@ -2971,7 +3007,7 @@ async function listeningGroup(t, options = {}) {
     return text
   }
   const send = text => { const record=a.state(h.chat).active; return a.runEnvelope(a.envelope(record,'group-send-'+serial+'-'+h.calls.length),()=>h.bridge.sendToChat(h.chat.chatId,text)) }
-  const prompt = () => h.deps.nativePrompts.find(value => value.name === 'channel:dsh-lanya-runtime').text({agent:h.agent})
+  const prompt = () => h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
   return {...h,receive,mention,state,opportunity,send,prompt}
 }
 

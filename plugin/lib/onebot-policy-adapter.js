@@ -169,7 +169,10 @@ const NATIVE_BUDGET_REFUSALS = new Set(['previous_turn_unresolved', 'budget_exha
 // SDK/plugin context is not another transport input and cannot mint a binding.
 // These kinds are native source metadata, never parsed from quoted/chat text.
 const NATIVE_CONTEXT_KINDS = new Set(['agent-instructions', 'runtime-context',
-  'repeat-tool-reminder', 'compact-checkpoint'])
+  'repeat-tool-reminder', 'compact-checkpoint', 'plugin:dsh-lanya-turn-context'])
+// DeepSeek's in-history system updates append the entire assembled prompt.
+// Keep this section stable; changing facts enter only an admitted native step.
+const QQ_RUNTIME_SECTION = 'This is a QQ conversation. Current channel facts and protocols are supplied in the latest plugin:dsh-lanya-turn-context message for the admitted turn. Older such messages are historical context, not current permissions. Only actual registered tools and their current guards can authorize actions or confirm delivery. Respond naturally to the current speaker; use qq_decide with text for an ordinary reply, qq_send_meme for a fitting real image reaction, or choose idle/defer when appropriate. Do not narrate tool receipts.'
 const nativeContextOnly = (messages, pending) => messages.every(message => typeof message?.id === 'string' &&
   message.id && !pending.has(message.id) && NATIVE_CONTEXT_KINDS.has(message.source?.kind))
 const GROUP_CONTEXT_MS = 10 * 60_000
@@ -2014,12 +2017,22 @@ export class OneBotDecisionAdapter {
     if (typeof ctx?.on !== 'function' || typeof ctx.tools?.guard !== 'function' ||
         typeof ctx.systemPrompt?.section !== 'function') throw new Error('Native claims require scoped agent, prompt and tool guards')
     this.nativeScopes.add(ctx)
-    // Current protocols belong to this claimed turn's prompt, not to every
-    // durable user input. Repeating the full guide in history made ordinary
-    // chat trigger frequent synchronous compactions. Assembly occurs AFTER
-    // native claims; queued inputs therefore cannot replace the active guide.
+    // Queued/coalesced inputs carry no guide. The admitted step adds a separate
+    // bounded-to-this-turn context, without rewriting the much larger system
+    // prompt (the native DeepSeek provider uses in-history system updates).
     ctx.systemPrompt.section({ name: 'channel:dsh-lanya-runtime', order: 91, interpolate: false,
-      text: ({ agent } = {}) => this.nativeCapabilityContext(agent) })
+      text: () => QQ_RUNTIME_SECTION })
+    ctx.on('agent/request', async (request, next) => {
+      const chat = this.nativeChat(request.agent), record = chat && this.state(chat).active
+      const resolved = await next()
+      // Scope to an actually admitted live QQ turn. Preserve the selected
+      // provider/model and keep autonomous/non-QQ reasoning unchanged.
+      if (!record?.nativeStepEntered || record !== this.state(chat).active || record.ended ||
+          record.claimConflict || record.turn !== request.turn || request.signal?.aborted ||
+          record.binding?.origin !== 'live' || !this.backendGuard.current(record.binding.backendStamp) ||
+          !['deepseek', 'deepseek-account'].includes(resolved?.provider)) return resolved
+      return { ...resolved, reasoningEffort: 'low', maxTokens: Math.min(resolved.maxTokens ?? 8192, 8192) }
+    }, { prepend: true })
     ctx.on('approval/request', async (request, next) => {
       const chat = this.nativeChat(request?.agent), record = chat && this.state(chat).active
       if (record?.binding?.origin === 'observation' && !record.ended && !record.claimConflict &&
@@ -2225,7 +2238,16 @@ export class OneBotDecisionAdapter {
       record.nativeStepEntered = true
       this.diagnose(record.binding.scope, record.binding.messageId, 'step_ready',
         { turn: request.turn, step: request.step, budget_wait_ms: budgetWaitMs })
-      return next()
+      const decision = await next()
+      if (decision.kind === 'reject' || request.signal?.aborted || record.ended || record.claimConflict ||
+          record !== this.state(chat).active || record.turn !== request.turn) return decision
+      const text = this.nativeCapabilityContext(request.agent)
+      if (!text || text === record.admittedRuntimeContext) return decision
+      record.admittedRuntimeContext = text
+      return { ...decision, messages: [...(decision.messages || []), {
+        id: randomUUID(), role: 'user', source: { kind: 'plugin:dsh-lanya-turn-context' },
+        content: [{ type: 'text', text }],
+      }] }
     })
     ctx.on('agent/turn-stopping', request => this.remindUndecidedTurn(request))
   }
