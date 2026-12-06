@@ -61,6 +61,64 @@ test('one real decision leaves immutable evidence and a physical-hash completion
   assert.equal(acknowledgements, 1)
 })
 
+test('routine scanner health does not fsync on every poll or delay new evidence', async t => {
+  const root = fixture(t)
+  let clock = 1000000, calls = 0
+  t.mock.method(performance, 'now', () => clock)
+  const p = await pump(t, root, async () => {
+    calls++
+    return { completed: true, status: 'decided', decision_id: 'health-rate-limit' }
+  })
+  const reader = new DatabaseSync(path.join(root, 'consumer.sqlite'))
+  try {
+    const version = () => reader.prepare('PRAGMA data_version').get().data_version
+    const before = version()
+    for (let i = 0; i < 10; i++) { clock += 200; assert.equal((await p.drain()).processed, 0) }
+    assert.equal(version(), before, 'idle polls must not commit diagnostic-only writes')
+    clock += 5001
+    await p.drain()
+    assert.equal(version(), before + 1, 'an elapsed heartbeat commits once, not at every phase')
+    assert.equal(JSON.parse(reader.prepare('SELECT status_json FROM scanner_health').get().status_json).phase, 'ready')
+    write(root, event('health-rate-limit-live-evidence'))
+    assert.equal((await p.drain()).processed, 1)
+    assert.equal(calls, 1, 'health throttling never throttles actual work')
+    await p.stop()
+    assert.equal(JSON.parse(reader.prepare('SELECT status_json FROM scanner_health').get().status_json).phase, 'stopping',
+      'inline shutdown records its urgent stop before releasing the connection')
+    assert.equal(reader.prepare('SELECT COUNT(*) AS n FROM consumer').get().n, 0)
+  } finally { reader.close() }
+})
+
+test('a busy diagnostic database skips its report without blocking the chat thread', async t => {
+  const root = fixture(t), warnings = []
+  let clock = 1000000
+  t.mock.method(performance, 'now', () => clock)
+  const p = await pump(t, root, () => assert.fail('no observation was queued'), {
+    log: (_level, message) => warnings.push(message),
+  })
+  const writer = new DatabaseSync(path.join(root, 'consumer.sqlite'))
+  try {
+    writer.exec('BEGIN IMMEDIATE')
+    const originalOwner = writer.prepare('SELECT pid,nonce FROM consumer').get()
+    clock += 6000
+    const started = process.hrtime.bigint()
+    await p.drain()
+    const elapsed = Number(process.hrtime.bigint() - started) / 1e6
+    t.diagnostic('locked diagnostic drain elapsed_ms=' + elapsed.toFixed(3))
+    assert.ok(elapsed < 500, 'optional health metadata must not wait for the SQLite writer lock: ' + elapsed)
+    assert.deepEqual(writer.prepare('SELECT pid,nonce FROM consumer').get(), originalOwner)
+    assert.ok(warnings.some(value => value.startsWith('observation_scanner_health_failed:')))
+    writer.exec('ROLLBACK')
+    clock += 6000
+    await p.drain()
+    assert.equal(JSON.parse(writer.prepare('SELECT status_json FROM scanner_health').get().status_json).phase, 'ready')
+  } finally {
+    try { writer.exec('ROLLBACK') } catch {}
+    writer.close()
+    await p.stop()
+  }
+})
+
 test('failed model dispatch is retained with durable backoff and can recover', async (t) => {
   const root = fixture(t)
   const name = write(root, event('retry'))

@@ -625,17 +625,27 @@ export function createObservationPump({ directory, dispatch, acknowledge = async
   // write. Never invoke that turn again merely because file RPC was lost.
   const unsettledWrites = new Map()
   let lastReportAt = 0
+  let lastReportAttemptAt = null
 
   function reportScanner(phase, error = null) {
     if (!leaseDb) return
+    const monotonic = performance.now()
+    const urgent = error !== null || ['error', 'stopping', 'stopped'].includes(phase)
+    // This is diagnostic metadata, not the consumer lease or a delivery
+    // receipt. FULL-sync writes on every scan transition blocked the shared
+    // chat thread; contention must not add a SQLite busy wait to a reply.
+    if (!urgent && lastReportAttemptAt !== null && monotonic - lastReportAttemptAt < 5000) return
+    lastReportAttemptAt = monotonic
     const at = Date.now()
     const value = { version: 1, phase, at, owner_pid: process.pid, active_scopes: inFlightCount,
       invalid_evidence: invalidEvidence.size, error, ...scanner?.status() }
     try {
+      leaseDb.exec('PRAGMA busy_timeout=0')
       leaseDb.prepare('INSERT OR REPLACE INTO scanner_health(id,pid,updated_at,status_json) VALUES (1,?,?,?)')
         .run(process.pid, at, JSON.stringify(value))
       lastReportAt = performance.now()
     } catch (failure) { log('warn', 'observation_scanner_health_failed:' + failure.name) }
+    finally { leaseDb.exec('PRAGMA busy_timeout=2500') }
   }
   let inFlightCount = 0
 
@@ -864,7 +874,8 @@ export function createObservationPump({ directory, dispatch, acknowledge = async
           rescanRequested = false
           backlog.clear()
           scanInProgress = true
-          reportScanner('scanning')
+          // A short scan reports its final state below. Long scans still
+          // refresh progress from the bounded per-file yield loop.
           try {
             const terminals = []
             let terminalBytes = 0
@@ -1035,6 +1046,7 @@ export function createObservationPump({ directory, dispatch, acknowledge = async
       if (stopping) await stopping
       if (!stopped || busy) return false
       stopped = false
+      lastReportAttemptAt = null
       fullRescanRequested = true
       scanner = scanMode === 'worker' ? backgroundScanner(base) : inlineScanner(base)
       try {
