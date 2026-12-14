@@ -714,17 +714,23 @@ class RuntimeCapabilitiesTests(unittest.TestCase):
             self.assertIn('温和', live['tools']['qq_expression']['tone']['voice'])
             tone = live['tools']['qq_expression']['tone']
             self.assertIn('Expression preference only', tone['authority'])
-            self.assertIn('接对方这句话里的一个具体点', tone['voice'])
+            self.assertIn('光应声', tone['voice'])
             self.assertIn('不催回', tone['care'])
-            self.assertIn('半句话接得上就够', tone['naturalness'])
-            self.assertIn('对方刚核对是周五', tone['examples']['correction']['context'])
+            self.assertIn('没问办法就不支招', tone['care'])
+            self.assertIn('先附和再点评', tone['rhythm'])
+            self.assertIn('正常用标点', tone['rhythm'])
+            self.assertIn('问几件事就答到几件', tone['naturalness'])
+            self.assertIn('别推测别人没说过', tone['grounding'])
+            self.assertNotIn('examples', tone)
+            self.assertNotIn('examples', full['tools']['qq_expression']['conversation_style'])
             if scope.startswith('group:'):
                 review = self.module.build_context(str(self.root), 'fixture', scope, context_mode='group_review')
                 self.assertEqual(tone, review['tools']['qq_expression']['tone'])
             for key in ('finish', 'group_pacing'):
                 self.assertEqual(full['tools']['qq_expression'][key], live['tools']['qq_expression'][key])
-            self.assertIn('没有具体对象或下一步', live['tools']['qq_expression']['finish'])
-            self.assertIn('具体且做得到的约定', live['tools']['qq_expression']['finish'])
+            self.assertIn('没找到不等于没发生', live['tools']['qq_expression']['finish'])
+            self.assertIn('做完了才说做完', live['tools']['qq_expression']['finish'])
+            self.assertIn('纯表情发完就结束', live['tools']['qq_expression']['finish'])
             self.assertIn('十分钟', live['tools']['qq_expression']['group_pacing'])
             initiative = full['tools']['entertainment']['self_direction']
             self.assertIn('confirmed progress', initiative['initiative'])
