@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveRuntime, processReminders, localDay, acquireReminderLock } from '../plugin/lib/runtime.js'
-import { apply, launchScript, biliSchedule } from '../plugin/lib/index.js'
+import { apply, completePromptOrder, launchScript, biliSchedule } from '../plugin/lib/index.js'
 
 test('unified Bili notifications run without enabling independent entertainment', () => {
   const project = { decisions: { mode: 'unified' }, bilibili: { social: { reply: true } } }
@@ -56,12 +56,15 @@ test('plugin sections can evaluate synchronously during activation', (t) => {
   fs.mkdirSync(path.join(root, 'Custom character'))
   fs.writeFileSync(path.join(root, 'Custom character', 'lanya-config.json'), JSON.stringify({ adminQQ: ['123456789'], adminCall: 'owner' }))
   const sections = []
+  const hooks = []
   apply({
+    on(...args) { hooks.push(args) },
     effect(fn, label) { if (!label.includes('scheduler')) fn() },
     systemPrompt: { section(spec) { sections.push(spec.text()); return () => {} } },
     inject() {},
     logger: { info() {} }
   }, { workDir: root, schedulerEnabled: false })
+  assert.deepEqual(hooks, [['system-prompt/assemble', completePromptOrder, { prepend: true }]])
   assert.ok(sections.some((text) => text.includes('123456789')))
 })
 

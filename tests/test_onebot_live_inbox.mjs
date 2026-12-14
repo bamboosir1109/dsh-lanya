@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import nativeIdleWake from './fixtures/native_idle_wake/native-methods.mjs'
+import { createSdkInbox } from './sdk_inbox.mjs'
 import { createDecisionPolicy } from '../plugin/lib/decision-policy.js'
 
 if (!vm.SourceTextModule) {
@@ -5450,13 +5451,12 @@ test('actual installed SDK inbox and preStep method await claim-bound admission'
   skip: !process.env.LANYA_TEST_AGENT_LOOP_FILE && 'Explicit readonly SDK source fixture not supplied',
 }, async t => {
   const h = await fixture(t), raw = fs.readFileSync(process.env.LANYA_TEST_AGENT_LOOP_FILE, 'utf8')
-  const inboxStart = raw.indexOf('var ReactLoopInbox = class {'), inboxEnd = raw.indexOf('//#endregion', inboxStart)
-  const stepStart = raw.indexOf('\tasync preStep(target, position) {'), stepEnd = raw.indexOf('\n\t/** Whether the assembled tool schemas', stepStart)
-  assert.ok(inboxStart >= 0 && inboxEnd > inboxStart && stepStart >= 0 && stepEnd > stepStart)
+  const stepStart = raw.indexOf('\tasync preStep(target, position) {'), stepClose = raw.indexOf('\n\t}', stepStart)
+  assert.ok(stepStart >= 0 && stepClose > stepStart)
   // Execute the unchanged installed class/method bytes. Projection storage,
   // assembly and fused plugin dispatch are inert, explicit host seams.
-  const Inbox = vm.runInNewContext(raw.slice(inboxStart, inboxEnd) + '\nReactLoopInbox')
-  const Step = vm.runInNewContext('class Step {\n' + raw.slice(stepStart, stepEnd) + '\n}; Step', {
+  const Step = vm.runInNewContext('class Step {\n' + raw.slice(stepStart, stepClose + 3) + '\n}; Step', {
+    ToolStep: { capture: () => ({}) },
     assembleContextFor: () => ({}), renderContextSections: () => [], joinContextSections: () => '',
   })
   const state = { 'next-turn': [], 'next-step': [] }, durable = []
@@ -5475,7 +5475,7 @@ test('actual installed SDK inbox and preStep method await claim-bound admission'
     for (const hook of [...h.deps.nativeHooks.get(name) || []].reverse()) { const tail = next; next = () => hook({ agent: h.agent, ...data }, tail) }
     return next()
   } }
-  const inbox = new Inbox({ stateOf: () => state }, session, dispatch)
+  const inbox = createSdkInbox(raw, state, session, dispatch)
   h.agent.inbox = inbox
   h.agent.followup = message => inbox.append('next-turn', message)
   await h.receive('sdk earlier'); await h.receive('sdk latest')
@@ -5491,6 +5491,7 @@ test('actual installed SDK inbox and preStep method await claim-bound admission'
   }
   const step = Object.assign(new Step(), {
     id: 'inert-sdk', phase: { kind: 'running', abort: new AbortController() }, inbox,
+    model: { current: () => ({ provider: 'fixture', model: 'fixture' }) },
     loopCtx: { systemPrompt: { assemble: async () => ({}) } },
     runtimeContext: { project: () => undefined }, dispatch,
   })

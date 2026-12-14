@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import vm from 'node:vm'
+import { createSdkInbox } from './sdk_inbox.mjs'
 import { recoverPendingInbox, recoveryDirectoryRecord, recoveryMessageHash } from '../plugin/lib/qq-inbox-recovery.js'
 
 const sha = raw => createHash('sha256').update(raw).digest('hex')
@@ -213,9 +213,6 @@ test('unchanged installed SDK Inbox.remove produces the exact canceled event wit
   skip: !process.env.LANYA_TEST_AGENT_LOOP_FILE && 'Explicit readonly SDK source fixture not supplied',
 }, () => {
   const source = fs.readFileSync(process.env.LANYA_TEST_AGENT_LOOP_FILE, 'utf8')
-  const start = source.indexOf('var ReactLoopInbox = class {'), end = source.indexOf('//#endregion', start)
-  assert.ok(start >= 0 && end > start)
-  const Inbox = vm.runInNewContext(source.slice(start, end) + '\nReactLoopInbox')
   const f = fixture()
   try {
     const state = { 'next-turn': clone(f.inbox.nextTurn), 'next-step': [] }, discarded = []
@@ -226,7 +223,7 @@ test('unchanged installed SDK Inbox.remove produces the exact canceled event wit
       state[data.target].splice(data.start, data.removedCount || 0, ...data.inserted)
       return event
     }
-    f.chat.agent.inbox = new Inbox({ stateOf: () => state }, session, {
+    f.chat.agent.inbox = createSdkInbox(source, state, session, {
       emit: (name, data) => { if (name === 'agent/inbox/discarded') discarded.push(data.message.id) },
     })
     const result = f.run(), receipt = f.result()
