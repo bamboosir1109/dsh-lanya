@@ -40,7 +40,8 @@ class ServerHelperTests(unittest.TestCase):
         server = project if installed else project / "server"
         scripts.mkdir(parents=True, exist_ok=True)
         server.mkdir(exist_ok=True)
-        shutil.copy2(REPO / "scripts" / "project_conf.py", scripts / "project_conf.py")
+        for name in ("project_conf.py", "qq_backend.py", "qq_backend_selection.py"):
+            shutil.copy2(REPO / "scripts" / name, scripts / name)
         for name in ("make_snapshots.py", "meme_sources.py"):
             shutil.copy2(REPO / "server" / name, server / name)
         shutil.copy2(REPO / "server" / "panel-server.py",
@@ -79,6 +80,23 @@ class ServerHelperTests(unittest.TestCase):
         stolen = next(group for group in groups if group["source"] == "stolen")
         self.assertEqual(stolen["files"], ["fixture.png"])
         self.assertEqual(memes.meme_path("stolen", "happy", "fixture.png"), str(collection / "fixture.png"))
+
+    def test_merged_lookup_uses_one_source_snapshot_and_refuses_ambiguity(self):
+        helper, server = self.fixture(False)
+        with patch.dict(sys.modules, {"project_conf": helper}):
+            memes = load_module(server / "meme_sources.py", "fixture_memes")
+        roots = [self.work / name for name in ("first", "second")]
+        catalog = [(root.name, root.name, str(root), True) for root in roots]
+        for root in roots:
+            (root / "happy").mkdir(parents=True)
+        path = roots[0] / "happy" / "face.jpg"
+        path.write_bytes(b"image")
+        with patch.object(memes, "sources", return_value=catalog) as discover:
+            self.assertEqual(memes.meme_path("merged", "happy", "face.jpg"), str(path))
+            discover.assert_called_once_with()
+        (roots[1] / "happy" / "face.jpg").write_bytes(b"image")
+        self.assertIsNone(memes.meme_path("merged", "happy", "face.jpg", catalog=catalog))
+        self.assertIsNone(memes.meme_path("first", "../happy", "face.jpg", catalog=catalog))
 
 
 if __name__ == "__main__":

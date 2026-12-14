@@ -15,7 +15,19 @@ let root, native, indexText, bridgeText, Context
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082', 'hex')
 before(async () => {
   root = mkdtempSync(join(tmpdir(), 'lanya-meme-native-'))
-  const code = `import sys\nfrom pathlib import Path\nsys.path.insert(0,str(Path(sys.argv[1])/'scripts'))\nimport patch_meme_qq_picker as p\nf=Path(sys.argv[1])/'tests/fixtures/meme_qq_picker';out=Path(sys.argv[2])\nfor name in ('index.js','memes.js','bridge.js'): (out/name).write_bytes(p.transform(name,(f/name).read_bytes()))\n(out/p.MODULE).write_bytes(p.SOURCE.read_bytes())`
+  const code = `
+import sys
+from pathlib import Path
+repo, out = map(Path, sys.argv[1:3])
+sys.path[:0] = [str(repo / 'scripts'), str(repo / 'tests')]
+import patch_meme_qq_picker as p
+from native_sources import picker_bridge
+fixture = repo / 'tests/fixtures/meme_qq_picker'
+for name in ('index.js', 'memes.js', 'bridge.js'):
+    source = picker_bridge() if name == 'bridge.js' else (fixture / name).read_bytes()
+    (out / name).write_bytes(p.transform(name, source))
+(out / p.MODULE).write_bytes(p.SOURCE.read_bytes())
+`
   execFileSync(process.env.PYTHON || 'python', ['-B', '-c', code, REPO, root])
   writeFileSync(join(root,'package.json'),' {"type":"module"}')
   const sdk=join(root,'node_modules/@deepseek-ai/dsh-tools');mkdirSync(sdk,{recursive:true})

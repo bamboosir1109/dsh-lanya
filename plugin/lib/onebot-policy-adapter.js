@@ -7,7 +7,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createDecisionPolicy, canonicalScope, autonomousRestState, FRIEND_RECONNECT_WINDOW_MS } from './decision-policy.js'
 import { createObservationPump, validateObservation, observationFreshness, ObservationForegroundBusy, ObservationBudgetDeferred } from './observation-queue.js'
 import { AutonomyPlanner } from './autonomy-intents.js'
@@ -621,6 +621,147 @@ function targetScope(params, supplied) {
     : user !== undefined ? canonicalScope('private:' + String(user)) : supplied ? canonicalScope(supplied) : null
   if (!actual || (supplied && actual !== canonicalScope(supplied))) throw new PolicyDeliveryError('suppressed', 'scope_mismatch')
   return actual
+}
+
+// DSH compacts the replay surface before asking for a new response. After
+// repeated network failures the summarizer itself can overflow. Fold only
+// this plugin's obsolete guides and their adjacent internal timer prompts.
+// The original events remain in the native append-only session.
+export function compactQqGuides(session, scope, owner, before) {
+  const nodes = session?.surface?.nodes
+  if (!Array.isArray(nodes) || !Number.isSafeInteger(before) || !owner ||
+      typeof session.eventAt !== 'function' || typeof session.append !== 'function') return 0
+  const candidates = []
+  let chars = 0
+  for (let i = 0; i < nodes.length; i++) {
+    const seq = nodes[i]
+    if (!Number.isSafeInteger(seq) || seq >= before) continue
+    const event = session.eventAt(seq), message = event?.data
+    if (event?.type !== 'user/message' || event.seq !== seq || event.surfaceOp !== 'append' ||
+        message?.role !== 'user' || message.source?.kind !== 'plugin:dsh-lanya-turn-context' ||
+        message.content?.length !== 1 || message.content[0]?.type !== 'text') continue
+    const text = message.content[0].text
+    if (typeof text !== 'string' || !text.includes('QQ delivery protocol:') ||
+        /<(?:earlier_|interrupted_)/u.test(text)) continue
+    let start = i
+    const prior = i && session.eventAt(nodes[i - 1])
+    if (prior?.type === 'user/message' && prior.surfaceOp === 'append' && prior.seq === seq - 1 &&
+        prior.data?.role === 'user' && prior.data.source?.kind === 'plugin:dsh-lanya-observation' &&
+        prior.data.content?.length === 1 && prior.data.content[0]?.type === 'text') {
+      try {
+        const raw = prior.data.content[0].text.split('<system_observation>\n')[1].split('\n</system_observation>')[0]
+        const timer = validateObservation(JSON.parse(raw))
+        if (timer.scope === scope && timer.workspace_key === owner.workspace_key && timer.agent_key === owner.agent_key &&
+            timer.kind === 'activity.opportunity' && ['mind', 'main-review'].includes(timer.producer)) start--
+      } catch { /* An unrecognized observation is retained verbatim. */ }
+    }
+    chars += text.length
+    candidates.push({ start, end: i })
+  }
+  if (chars < 160_000 && candidates.length < 16) return 0
+  // Keep the newest prior guide as well as all current and queued input.
+  candidates.pop()
+  const spans = []
+  for (const item of candidates) {
+    const last = spans.at(-1)
+    if (last && last.end + 1 === item.start) last.end = item.end
+    else spans.push(item)
+  }
+  const ranges = spans.map(({ start, end }) => nodes.slice(start, end + 1))
+  for (const seqs of ranges) {
+    session.append('user/message', {
+      id: randomUUID(), role: 'user', source: { kind: 'plugin:dsh-lanya-turn-context' },
+      content: [{ type: 'text', text: 'Past QQ runtime guidance omitted. No user request, action result or permission.' }],
+    }, { surfaceOp: { op: 'replace', startSeq: seqs[0], endSeq: seqs.at(-1) }, sourceEventSeqs: seqs })
+  }
+  return candidates.length
+}
+
+// Only local, bounded JSON helpers may reuse an interpreter. No action,
+// media, full process probe or arbitrary configured script enters this pool.
+const REPLY_HELPERS = new Map([
+  ['memory_context.py', ['memory_index.py', 'memory_metadata.py']],
+  ['runtime_capabilities.py', ['project_conf.py']],
+  ['budget_runtime.py', ['project_conf.py', 'panel_autonomy.py']],
+])
+
+async function helperSignature(script, cwd, python) {
+  const dir = path.dirname(script)
+  const files = [path.basename(script), 'reply_worker.py', ...REPLY_HELPERS.get(path.basename(script))]
+  const stamps = await Promise.all(files.map(async file => {
+    const info = await fs.promises.lstat(path.join(dir, file), { bigint: true })
+    if (!info.isFile()) throw new Error('Helper must be a regular file')
+    return [info.dev, info.ino, info.size, info.mtimeNs].join(':')
+  }))
+  return createHash('sha256').update(JSON.stringify([python, script, cwd, stamps, process.env])).digest('hex')
+}
+
+class ReplyHelper {
+  constructor(pool, key, python, script, cwd) {
+    this.key = key
+    this.pool = pool
+    this.child = spawn(python, ['-B', script, '--reply-worker'], {
+      cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    this.closed = new Promise(resolve => this.child.once('close', resolve))
+    const failed = () => this.retire()
+    this.child.once('error', failed)
+    this.child.once('exit', failed)
+    this.child.stdin.on('error', failed)
+    this.child.stdout.on('error', failed)
+    this.child.stdout.on('data', chunk => this.receive(chunk))
+    pool.add(this)
+  }
+
+  request(body, timeout) {
+    clearTimeout(this.idle)
+    this.child.ref()
+    this.child.stdin.ref?.()
+    this.child.stdout.ref?.()
+    const id = randomUUID().replaceAll('-', '')
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.retire(), timeout)
+      this.pending = { id, resolve, reject, timer, size: 0, parts: [] }
+      try { this.child.stdin.write(id + ' ' + body + '\n', 'utf8') }
+      catch { this.retire() }
+    })
+  }
+
+  receive(chunk) {
+    const p = this.pending
+    if (!p || (p.size += chunk.length) > 2 * 1024 * 1024 + 34) return this.retire()
+    p.parts.push(chunk)
+    const end = chunk.indexOf(10)
+    if (end < 0) return
+    if (end !== chunk.length - 1) return this.retire()
+    const frame = Buffer.concat(p.parts).toString('utf8')
+    if (!frame.startsWith(p.id + ' ')) return this.retire()
+    let result
+    try { result = JSON.parse(frame.slice(33)) } catch { return this.retire() }
+    if (!plain(result)) return this.retire()
+    clearTimeout(p.timer)
+    this.pending = null
+    this.idle = setTimeout(() => this.retire(), 300_000)
+    this.idle.unref()
+    this.child.stdin.unref?.()
+    this.child.stdout.unref?.()
+    this.child.unref()
+    p.resolve(result)
+  }
+
+  retire() {
+    if (!this.pool.delete(this)) return this.closed
+    clearTimeout(this.idle)
+    this.child.ref()
+    if (this.pending) {
+      clearTimeout(this.pending.timer)
+      this.pending.reject(new Error('Reply helper result unavailable'))
+      this.pending = null
+    }
+    this.child.stdin.destroy()
+    this.child.kill()
+    return this.closed
+  }
 }
 
 export class OneBotDecisionAdapter {
@@ -1282,6 +1423,7 @@ export class OneBotDecisionAdapter {
     this.observations.clear()
     await pumpStopped
     await this.idleSweep
+    await this.closeHelpers()
   }
 
   async processInbound(inbound, run) {
@@ -2022,6 +2164,17 @@ export class OneBotDecisionAdapter {
     // prompt (the native DeepSeek provider uses in-history system updates).
     ctx.systemPrompt.section({ name: 'channel:dsh-lanya-runtime', order: 91, interpolate: false,
       text: () => QQ_RUNTIME_SECTION })
+    ctx.on('agent/pre-step', (request, next) => {
+      const chat = this.nativeChat(request.agent), record = chat && this.state(chat).active
+      if (request.step === 1 && record?.binding && !record.ended && !record.claimConflict &&
+          !request.signal?.aborted && record.turn === request.turn && record.binding.scope === chat.chatId) {
+        try {
+          const count = compactQqGuides(request.agent.session, chat.chatId, record.binding.owner, record.budgetStartSeq)
+          if (count) this.log('info', 'qq_historical_guides_folded:' + count)
+        } catch (error) { this.log('warn', 'qq_guide_fold_unavailable:' + error.name) }
+      }
+      return next()
+    }, { prepend: true })
     ctx.on('agent/request', async (request, next) => {
       const chat = this.nativeChat(request.agent), record = chat && this.state(chat).active
       const resolved = await next()
@@ -3556,16 +3709,43 @@ export class OneBotDecisionAdapter {
     }
   }
 
-  readTrustedHelper(script, request, { timeout = 5000, signal, cwd } = {}) {
+  async closeHelpers() {
+    const pools = this.replyHelpers
+    this.replyHelpers = null
+    if (pools) await Promise.all([...pools.values()].flatMap(pool => [...pool].map(worker => worker.retire())))
+  }
+
+  async readTrustedHelper(script, request, { timeout = 5000, signal, cwd } = {}) {
+    const file = path.basename(script)
+    const body = JSON.stringify(request)
+    const python = this.config.pythonExecutable || 'python'
+    if (!signal && path.isAbsolute(script) && REPLY_HELPERS.has(file) &&
+        (file !== 'runtime_capabilities.py' || request.context_mode === 'live_chat')) {
+      const limit = file === 'memory_context.py' ? 262144 : 65536
+      if (Buffer.byteLength(body) > limit) throw new Error('Oversized helper request')
+      const pools = this.replyHelpers ??= new Map()
+      const key = await helperSignature(script, cwd || process.cwd(), python).catch(() => null)
+      if (pools !== this.replyHelpers) throw new Error('Reply helpers stopped')
+      if (key) {
+        if (!pools.has(file)) pools.set(file, new Set())
+        const pool = pools.get(file)
+        for (const worker of pool) if (!worker.pending && worker.key !== key) void worker.retire()
+        let worker = [...pool].find(candidate => !candidate.pending)
+        if (!worker && pool.size < 2) worker = new ReplyHelper(pool, key, python, script, cwd)
+        // On a busy pool use the existing independent process. Never replay
+        // a frame after submission: a budget transaction may have committed.
+        if (worker) return worker.request(body, timeout)
+      }
+    }
     return new Promise((resolve, reject) => {
-      const child = execFile(this.config.pythonExecutable || 'python', ['-B', script, '--stdin-json'],
+      const child = execFile(python, ['-B', script, '--stdin-json'],
         { windowsHide: true, timeout, signal, cwd, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
           if (error) { reject(error); return }
           try { resolve(JSON.parse(stdout.replace(/^\uFEFF/, ''))) }
           catch (cause) { reject(cause) }
         })
       child.stdin.on('error', () => {})
-      child.stdin.end(JSON.stringify(request), 'utf8')
+      child.stdin.end(body, 'utf8')
     })
   }
 

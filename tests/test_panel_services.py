@@ -96,6 +96,12 @@ $script='C:\fixture space\napcat\lanya-panel-server.py';$hash='a'*64;$checks=0
 foreach($file in @('state.ps1','dafeiyu-state.ps1')){
  $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:LANYA_FIXTURE_SCRIPTS $file),[ref]$tokens,[ref]$errors)
  if(@($errors).Count){throw 'parse failed'}
+ if($file -eq 'state.ps1'){
+  $commands=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.CommandAst]},$true))
+  if($commands.Count -ne 2 -or $commands[0].Extent.Text -ne "& (Join-Path `$PSScriptRoot 'dafeiyu-state.ps1') @args"){throw 'wrong compatibility target'}
+  $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:LANYA_FIXTURE_SCRIPTS 'dafeiyu-state.ps1'),[ref]$tokens,[ref]$errors)
+  if(@($errors).Count){throw 'target parse failed'}
+ }
  $nodes=@($ast.FindAll({param($n)$n-is[Management.Automation.Language.FunctionDefinitionAst]-and$n.Name-eq'Get-WorksServiceRow'},$false));if($nodes.Count-ne1){throw 'function count'}
  . ([scriptblock]::Create($nodes[0].Extent.Text))
  $p=[pscustomobject]@{Name='python.exe';ProcessId=101;WorkingSetSize=10MB;CommandLine=('python "'+$script+'" --port 19388')}

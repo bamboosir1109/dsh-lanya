@@ -1,6 +1,6 @@
 {
   "name": "dsh-lanya",
-  "version": "1.4.0-dev.301",
+  "version": "1.4.0-dev.302",
   "description": "Modular QQ character integration kit for DSH: NapCatQQ/SnowLuma, Bilibili, GPT-SoVITS voice, revisable memory and autonomy. Companion services required.",
   "type": "module",
   "main": "plugin/lib/index.js",
@@ -31,6 +31,7 @@
     "tests/fixtures/**/*.mjs",
     "tests/fixtures/**/package.json",
     "tests/fixtures/**/provenance.json",
+    "tests/fixtures/meme_qq_picker/bridge.edits.json",
     "tests/fixtures/bili_video_content/*.json",
     "tests/fixtures/qq_backend/*.json",
     "tests/fixtures/**/decision-policy.provenance.json",

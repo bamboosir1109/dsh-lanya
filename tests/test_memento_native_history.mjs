@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { spawnSync, spawn } from 'node:child_process'
+import { spawnSync, spawn, execFileSync } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -14,6 +14,8 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'memento-native-history-
 after(() => fs.rmSync(temporary, { recursive: true, force: true }))
 const template = path.join(temporary, 'template')
 fs.cpSync(path.join(repo, 'tests/fixtures/memento_native_0_5_23'), template, { recursive: true })
+fs.writeFileSync(path.join(template, 'native-tool.mjs'),
+  execFileSync(process.env.PYTHON || 'python', ['-B', path.join(repo, 'tests/native_sources.py')], { windowsHide: true }))
 function python(args) {
   const result = spawnSync('python', ['-B', ...args], { encoding: 'utf8', windowsHide: true })
   assert.equal(result.status, 0, result.stderr)

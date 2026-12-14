@@ -1501,6 +1501,27 @@ def memory_maintenance(operation, body):
     return dict(result, selection=selection, view="maintenance")
 
 
+_management_index = None
+_management_lock = threading.Lock()
+
+
+def _rank_management(rows, query, limit):
+    """Reuse one small admin index only for identical, freshly validated rows."""
+    from memory_index import Index
+    global _management_index
+    if len(rows) > 512 or sum(len(str(row)) for row in rows) > 512 * 1024:
+        return Index.management(rows).search(query, limit=limit)
+    # Index.search writes per-query scoring notes. Serialize its use and
+    # recompute scores (including date validity) for every request.
+    with _management_lock:
+        entry = _management_index
+        if (entry is None or entry[0] != MEMENTO_DB or entry[1] != rows
+                or time.monotonic() - entry[2] >= 60):
+            entry = (MEMENTO_DB, rows, time.monotonic(), Index.management(rows))
+            _management_index = entry
+        return entry[3].search(query, limit=limit)
+
+
 def memory_records(query=None, limit=200, start=None, end=None, kind=None):
     """Administrator projection; never called to construct model context."""
     from memory_context import connect_readonly
@@ -1523,9 +1544,8 @@ def memory_records(query=None, limit=200, start=None, end=None, kind=None):
             projected = [row for row in projected if row["presentation"]["kind"] == kind]
         selected = projected
         if query:
-            from memory_index import Index
             by_id = {row["id"]: row for row in projected}
-            ranked = Index(entries=projected, management=True).search(query, limit=limit)
+            ranked = _rank_management(projected, query, limit)
             selected = [dict(by_id[hit["id"]], score=hit.get("score"),
                              matched_terms=hit.get("matched_terms", [])) for hit in ranked]
         else:
@@ -1577,123 +1597,23 @@ def memory_overview():
             "entries": entries, "snapshotOnly": snapshot_count > 0, "availability": availability}
 
 
-# -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-# 表情包的多来源支持（v2：补上 meme-packs 里那两个包）
-#
-# 之前只扫了 dafeiyu-001 一个包，所以 815 张里只显示 107 张。
-# 现在扫三个位置：
-#   .dsh/meme-packs/<pack>/memes/<tag>/   插件市场装的包（official-001 / whale-girl-emoji）
-#   dsh-meme/memes/dafeiyu-001/memes/<tag>/  大肥鱼那个包
-#   大肥鱼/memes/...                        她自己的
-#
-# ASCII-only 的标识符；注释里用中文没问题，这个文件是 python 不是 ps1。
+# Keep the indexed collection in sync with the snapshot service.
+if os.path.basename(HERE).lower() == "server":
+    sys.path.insert(0, HERE)
+import meme_sources
+from meme_sources import SKIP_DIRS
 
-import os
-
-IMG_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
-
-DSH_HOME = os.path.join(os.path.expanduser("~"), ".dsh")
-PACKS = os.path.join(DSH_HOME, "meme-packs")
-DSH_MEME = os.path.join(
-    DSH_HOME, "profiles", "desktop", "node_modules", "dsh-meme", "memes",
-    "dafeiyu-001", "memes")
 LANYA_MEMES = os.path.join(DATA, "memes")
-
-# 这些子目录是临时/回收区，不算分类
-SKIP_DIRS = {"rejected", "_scratch", "_stage", "_conv", "_tmpcls", "_archive"}
-
-# pack id -> 中文显示名（manifest 里有 name，但直接读文件更省事，读不到就用 id）
-PACK_LABELS = {
-    "official-001": "官方表情包",
-    "whale-girl-emoji": "鲸鱼娘",
-    "dafeiyu-001": "大肥鱼",
-}
-
-
-def _imgs(folder, recursive=False):
-    out = []
-    if not os.path.isdir(folder):
-        return out
-    if recursive:
-        for root, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-            for f in files:
-                if f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                    out.append(os.path.relpath(os.path.join(root, f), folder))
-    else:
-        for f in os.listdir(folder):
-            p = os.path.join(folder, f)
-            if os.path.isfile(p) and f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                out.append(f)
-    return sorted(out)
-
-
-def _pack_label(pack_id):
-    label = PACK_LABELS.get(pack_id)
-    if label:
-        return label
-    try:
-        import json
-        with open(os.path.join(PACKS, pack_id, "manifest.json"), "r", encoding="utf-8") as fh:
-            return json.load(fh).get("name") or pack_id
-    except Exception:
-        return pack_id
 
 
 def sources():
-    """(key, 显示名, 根目录, 是否按标签分目录)"""
-    out = []
-
-    # 1. meme-packs 下的每个包
-    if os.path.isdir(PACKS):
-        for pid in sorted(os.listdir(PACKS)):
-            memes_dir = os.path.join(PACKS, pid, "memes")
-            if os.path.isdir(memes_dir) and _imgs_count(memes_dir) > 0:
-                out.append((pid, _pack_label(pid), memes_dir, True))
-
-    # 2. 大肥鱼那个包（在插件目录下，不在 meme-packs）
-    if os.path.isdir(DSH_MEME):
-        out.append(("plugin", "大肥鱼", DSH_MEME, True))
-
-    # 3. 她自己的
-    out.append(("stolen", "收回来的", os.path.join(LANYA_MEMES, "stolen"), True))
-    out.append(("mine", "自己做的", LANYA_MEMES, False))
+    out = meme_sources.sources(LANYA_MEMES, received=False)
     out.append(("firefly", "firefly 那批", os.path.join(LANYA_MEMES, "firefly-2026-10-16"), False))
     return out
 
 
-def _imgs_count(folder):
-    n = 0
-    for root, dirs, files in os.walk(folder):
-        for f in files:
-            if f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                n += 1
-    return n
-
-
 def meme_groups():
-    groups = []
-    for key, label, root, tagged in sources():
-        if not os.path.isdir(root):
-            continue
-        if tagged:
-            for tag in sorted(os.listdir(root)):
-                d = os.path.join(root, tag)
-                if not os.path.isdir(d) or tag in SKIP_DIRS:
-                    continue
-                files = _imgs(d)
-                if files:
-                    groups.append({"source": key, "name": label, "tag": tag,
-                                   "count": len(files), "files": files})
-        else:
-            files = _imgs(root)
-            if files:
-                groups.append({"source": key, "name": label, "tag": label,
-                               "count": len(files), "files": files})
-    return groups
+    return meme_sources.meme_groups(sources())
 
 
 _ACT_LABEL = {
@@ -1855,39 +1775,7 @@ def meme_groups_with_tags():
 
 
 def meme_path(source, tag, name):
-    """Resolve a meme to a real file path, or None. Used by both the image
-    endpoint and delete - one resolver means they cannot disagree."""
-    if not source or not name:
-        return None
-    base = os.path.basename(str(name))
-    if (base != str(name) or base.startswith(".") or "/" in base or "\\" in base or ":" in base
-            or not base.lower().endswith(IMG_EXT)):
-        return None
-    if source == "merged":
-        # Old clients may use a display group; ambiguity never selects a file.
-        matches = [path for key, _label, _root, _tagged in sources() if key != "merged"
-                   if (path := meme_path(key, tag, base)) is not None]
-        return matches[0] if len(matches) == 1 else None
-
-    matches = [s for s in sources() if s[0] == source]
-    if len(matches) != 1:
-        return None
-    _key, _label, root, tagged = matches[0]
-    if tagged:
-        tagbase = os.path.basename(str(tag or ""))
-        if (not tagbase or tagbase != str(tag or "") or tagbase.startswith(".")
-                or tagbase in SKIP_DIRS or "/" in tagbase or "\\" in tagbase or ":" in tagbase):
-            return None
-        full = os.path.join(root, tagbase, base)
-    else:
-        full = os.path.join(root, base)
-    try:
-        real_root = os.path.normcase(os.path.realpath(root))
-        if os.path.commonpath([real_root, os.path.normcase(os.path.realpath(full))]) != real_root:
-            return None
-    except (OSError, ValueError):
-        return None
-    return full if os.path.isfile(full) else None
+    return meme_sources.meme_path(source, tag, name, catalog=sources())
 
 
 # -*- coding: utf-8 -*-

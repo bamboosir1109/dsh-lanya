@@ -51,7 +51,7 @@ class AutonomyPatchTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.plugin = self.root / 'plugin'
         shutil.copytree(ROOT / 'tests/fixtures/onebot_policy', self.plugin)
-        shutil.copyfile(ROOT / 'tests/fixtures/onebot_replay/lib/replay.js', self.plugin / 'lib/replay.js')
+        shutil.copyfile(ROOT / 'tests/fixtures/onebot_egress/lib/replay.js', self.plugin / 'lib/replay.js')
         self.sentinel = self.root / 'synthetic-private-policy.json'
         self.sentinel.write_bytes(b'{"synthetic_policy":"never-open-or-change"}\n')
         self.sentinel_before = self.sentinel.stat()

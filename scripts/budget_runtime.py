@@ -374,7 +374,7 @@ def operate(request, now=None):
         with _transaction(True) as connection:
             _config()
             connection.execute("INSERT OR REPLACE INTO budget_meta VALUES ('gate',?)", (_json({'at':stamp,'instance_id':request['instance_id'],'pid':request['pid'],
-                'adapter_source_sha256':request['adapter_source_sha256'], 'helper_source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                'adapter_source_sha256':request['adapter_source_sha256'], 'helper_source_sha256':MIGRATION_SOURCE_SHA256,
                 'backend_transport_bound':request.get('backend_transport_bound', False), 'backend_quote_bound':request.get('backend_quote_bound', False),
                 'account_activity_bound':request.get('account_activity_bound', False),
                 'owner_hash':_configured_owner_hash(), 'budget_contract':CONTRACT}),))
@@ -682,6 +682,13 @@ def migrate_cny(expected_fingerprint, archive_dir):
         connection.close()
 
 
+def _worker_request(raw):
+    # project_conf normally caches for the lifetime of a one-shot script.
+    # Always re-establish the owner before opening a new ledger transaction.
+    project_conf.load(reload=True)
+    return operate(json.loads(raw.decode('utf-8')))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stdin-json', action='store_true')
@@ -711,6 +718,9 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--reply-worker']:
+        from reply_worker import serve
+        raise SystemExit(serve(_worker_request, 65536))
     try:
         main()
     except Exception as error:

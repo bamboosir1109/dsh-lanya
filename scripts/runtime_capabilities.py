@@ -608,6 +608,14 @@ def build_context(cwd, agent_preset, conversation_key, *, process_probe=probe_pr
     return live_chat_guide(value) if context_mode == 'live_chat' else value
 
 
+def _request(raw):
+    request = json.loads(raw.decode("utf-8-sig"))
+    if (not isinstance(request, dict) or not {'cwd', 'agent_preset', 'conversation_key'} <= set(request)
+            or set(request) - {'cwd', 'agent_preset', 'conversation_key', 'context_mode'}):
+        raise CapabilityError("Only trusted owner and conversation metadata are accepted")
+    return build_context(**request)
+
+
 def main(argv=None):
     try:
         if (sys.argv[1:] if argv is None else argv) != ["--stdin-json"]:
@@ -615,11 +623,7 @@ def main(argv=None):
         raw = sys.stdin.buffer.read(64 * 1024 + 1)
         if len(raw) > 64 * 1024:
             raise CapabilityError("Capability request is oversized")
-        request = json.loads(raw.decode("utf-8-sig"))
-        if (not isinstance(request, dict) or not {'cwd', 'agent_preset', 'conversation_key'} <= set(request)
-                or set(request) - {'cwd', 'agent_preset', 'conversation_key', 'context_mode'}):
-            raise CapabilityError("Only trusted owner and conversation metadata are accepted")
-        print(json.dumps(build_context(**request), ensure_ascii=True))
+        print(json.dumps(_request(raw), ensure_ascii=True))
         return 0
     except (CapabilityError, OSError, ValueError, TypeError):
         print("CapabilityError: trusted runtime guide unavailable", file=sys.stderr)
@@ -627,4 +631,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--reply-worker"]:
+        from reply_worker import serve
+        raise SystemExit(serve(_request, 65536))
     raise SystemExit(main())

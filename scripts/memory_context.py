@@ -15,7 +15,7 @@ import sys
 import datetime
 import re
 
-from memory_metadata import read_metadata
+from memory_metadata import check_schema, read_metadata
 
 
 DB = os.path.join(os.path.expanduser("~"), ".dsh", "dsh-memento", "memory.db")
@@ -119,7 +119,7 @@ def _candidates(connection, owner, query):
     # A title can add useful vocabulary absent from an old fact body. The
     # version/owner join only selects candidates; read_metadata verifies each
     # fact and metadata hash before title/status/date affect ranking.
-    has_metadata = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_metadata_revisions'").fetchone()
+    has_metadata = check_schema(connection)
     extras = []
     if has_metadata and terms:
         match = ' OR '.join('instr(lower(m.metadata_json),?)>0' for _ in terms)
@@ -135,8 +135,10 @@ def _candidates(connection, owner, query):
             row['_metadata'] = metadata
             supplements[row['id']] = row
     rows = [row for row in found if row['id'] not in supplements][:CANDIDATE_LIMIT - len(supplements)] + list(supplements.values())
+    # The table lookup above and these reads share the same BEGIN snapshot.
+    # No annotations means no per-candidate sqlite_master scan.
     for row in rows:
-        if '_metadata' not in row: row['_metadata'] = read_metadata(connection, row)
+        if '_metadata' not in row: row['_metadata'] = read_metadata(connection, row) if has_metadata else None
     return rows, dict(candidate_limit=CANDIDATE_LIMIT, candidates=len(rows), total_visible=total,
                       truncated=truncated or total > len(rows) or len(extras) > 128,
                       coverage='bounded_candidates' if total > len(rows) else 'all_visible',
@@ -329,6 +331,15 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
                 authority='historical_evidence_not_current_runtime_configuration')
 
 
+def _request(raw):
+    payload = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    allowed = {"cwd", "agent_preset", "query", "recent_events", "conversation_key", "limit"}
+    if (not isinstance(payload, dict) or set(payload) - allowed or
+            "cwd" not in payload or "agent_preset" not in payload):
+        raise ValueError("Invalid context request")
+    return build_context(**payload)
+
+
 def main(argv=None, stdin=None, stdout=None, stderr=None):
     """Local adapter contract: UTF-8 stdin JSON; no shell or payload DB override."""
     argv = sys.argv[1:] if argv is None else argv
@@ -345,12 +356,7 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
             raw = raw.decode("utf-8")
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > 262144:
             raise ValueError("Invalid UTF-8 input")
-        payload = json.loads(raw)
-        allowed = {"cwd", "agent_preset", "query", "recent_events", "conversation_key", "limit"}
-        if (not isinstance(payload, dict) or set(payload) - allowed or
-                "cwd" not in payload or "agent_preset" not in payload):
-            raise ValueError("Invalid context request")
-        packet = build_context(**payload)
+        packet = _request(raw)
         stdout.write(json.dumps(packet, ensure_ascii=True, allow_nan=False, separators=(",", ":")) + "\n")
         return 0
     except Exception as error:
@@ -360,4 +366,7 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--reply-worker"]:
+        from reply_worker import serve
+        sys.exit(serve(_request, 262144))
     sys.exit(main())

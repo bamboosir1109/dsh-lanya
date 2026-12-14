@@ -10,6 +10,8 @@ from unittest import mock
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
+sys.path.insert(0, str(ROOT / 'tests'))
+from native_sources import picker_bridge
 import patch_meme_qq_picker as picker
 import patch_autonomy_continuity as continuity
 from patch_onebot_policy import PatchError
@@ -23,7 +25,7 @@ NATIVE=ROOT/'tests/fixtures/meme_qq_picker'
 
 class MemeLiveProviderCompilerTests(unittest.TestCase):
     def test_tagged_incremental_provider_and_registration_are_precise_and_idempotent(self):
-        generated = picker.transform('bridge.js', (NATIVE/'bridge.js').read_bytes())
+        generated = picker.transform('bridge.js', picker_bridge())
         addition = b'                    sendCandidate: (candidate, textFollows) => this.lanyaPolicy.sendSelectedMeme(candidate, textFollows, exec),\n'
         previous = generated.replace(addition, b'', 1)
         self.assertEqual(picker.extend_tagged_provider(previous), generated)
@@ -38,7 +40,7 @@ class MemeLiveProviderCompilerTests(unittest.TestCase):
 
     def test_incremental_provider_is_exact_idempotent_and_preserves_other_bytes(self):
         addition = b'                    selectionPolicy: this.lanyaPolicy.memeSelectionPolicy?.(exec),\n'
-        generated = picker.transform('bridge.js', (NATIVE/'bridge.js').read_bytes())
+        generated = picker.transform('bridge.js', picker_bridge())
         self.assertEqual(generated.count(addition), 1)
         previous = generated.replace(addition, b'', 1)
         patched = picker.extend_current_provider(previous)
