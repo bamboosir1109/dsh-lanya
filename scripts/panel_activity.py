@@ -60,7 +60,7 @@ NAMED_TOOL_LABELS = {
 }
 DECISION_VERDICTS = {'reply', 'idle', 'defer', 'tool_action'}
 HOST_CONTEXT_KINDS = {'agent-instructions', 'runtime-context', 'repeat-tool-reminder', 'compact-checkpoint',
-                      'plugin:dsh-lanya-decision-reminder'}
+                      'plugin:dsh-lanya-decision-reminder', 'plugin:dsh-lanya-turn-context'}
 CHINA = dt.timezone(dt.timedelta(hours=8))
 
 

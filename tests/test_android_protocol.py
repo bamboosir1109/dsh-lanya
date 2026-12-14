@@ -186,6 +186,32 @@ class AndroidProtocolTests(unittest.TestCase):
         self.assertEqual(self.worker.handle(job)["code"], "stale_view")
         self.assertEqual(len(self.writes()), 1)
 
+    def test_new_desktop_target_may_connect_once_when_adb_has_no_prior_transport(self):
+        target = "127.0.0.1:16384"
+        settings = {"android.serial": target, "android.agentTransport": "desktop_loopback",
+                    "android.adbServerPort": 15045}
+        for error, accepted in [(("error: no such device '%s'\r\n" % target).encode(), True),
+                                (b"error: no such device 'other'", False), (b"unavailable", False)]:
+            calls = []
+            def adb(argv, **kwargs):
+                args = argv[1:]
+                calls.append(args)
+                if args == ["disconnect", target]:
+                    return subprocess.CompletedProcess(argv, 1, b"", error)
+                if args == ["connect", target]:
+                    return subprocess.CompletedProcess(argv, 0, b"connected", b"")
+                self.assertEqual(args[:2], ["-s", target])
+                if args[2:] == ["get-state"]:
+                    return subprocess.CompletedProcess(argv, int(len(calls) == 1), b"device\n", b"")
+                if args[2:] == ["shell", "wm size"]:
+                    return subprocess.CompletedProcess(argv, 0, b"Physical size: 2x2\n", b"")
+                self.assertEqual(args[2:], ["exec-out", "screencap", "-p"])
+                return subprocess.CompletedProcess(argv, 0, self.image, b"")
+            with mock.patch.object(self.module, "get", side_effect=settings.get):
+                worker = self.module.AndroidWorker(run=adb, now=lambda: self.time)
+            self.assertEqual(worker.handle({"action": "shot", "serial": target})["ok"], accepted)
+            self.assertEqual(calls.count(["connect", target]), int(accepted))
+
     def test_desktop_reconnect_is_pinned_to_fresh_observation_after_an_uncertain_input(self):
         target = "127.0.0.1:16384"
         server = 15045

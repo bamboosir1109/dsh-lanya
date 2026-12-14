@@ -244,7 +244,9 @@ class Index:
             try:
                 tags = row.get("taglist")
                 if not isinstance(tags, list):
-                    tags = json.loads(row.get("tags") or "[]")
+                    tags = row.get("tags") or []
+                    if isinstance(tags, str):
+                        tags = json.loads(tags)
                 row["taglist"] = [tag for tag in tags if isinstance(tag, str)] if isinstance(tags, list) else []
             except (TypeError, ValueError):
                 row["taglist"] = []
@@ -329,7 +331,7 @@ class Index:
             evidence_at = timestamp(meta.get('occurred_at'))
             evidence_at = e['_fact_times'][1] if evidence_at is None else evidence_at
             age_d = max(0.0, (now - evidence_at) / 86400000.0) if evidence_at is not None else None
-            activity = meta.get('kind') == 'event' or bool(_BV.search(e['_body']) and re.search(r'看|视频|播放|观看|watched|video', e['_body'], re.I))
+            activity = meta.get('kind') == 'event' or e.get('source') == 'bili' or bool(_BV.search(e['_body']) and re.search(r'看|视频|播放|观看|watched|video', e['_body'], re.I))
             half_life = 14 if activity else 180 if meta.get('kind') == 'preference' else 60
             freshness = 0.75 if age_d is None else 0.55 + 0.45 * math.exp(-math.log(2) * age_d / half_life)
             score *= freshness
@@ -356,11 +358,14 @@ class Index:
         out = []
         seen = set()
         for sc, _, e in scored:
-            normalized = re.sub(r'\s+', ' ', e['_body']).strip().casefold()
-            video = _BV.findall(normalized)
-            key = ('video', e.get('role'), tuple(sorted(set(video)))) if e['_retrieval']['activity'] and video and not re.search(r'\d{4}[-/]\d{1,2}[-/]\d{1,2}', query) else ('text', e.get('role'), normalized)
-            if key in seen: continue
-            seen.add(key)
+            # Every editable row needs its own result, including identical
+            # wording recorded for different people or on different dates.
+            if not self.management_view:
+                normalized = re.sub(r'\s+', ' ', e['_body']).strip().casefold()
+                video = _BV.findall(normalized)
+                key = ('video', e.get('role'), tuple(sorted(set(video)))) if e['_retrieval']['activity'] and video and not re.search(r'\d{4}[-/]\d{1,2}[-/]\d{1,2}', query) else ('text', e.get('role'), normalized)
+                if key in seen: continue
+                seen.add(key)
             out.append({
                 "id": e["id"],
                 "text": e["text"],

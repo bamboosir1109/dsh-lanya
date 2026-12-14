@@ -579,6 +579,10 @@ class PanelActivityTests(unittest.TestCase):
 
     def test_only_complete_native_single_input_turns_have_a_known_origin(self):
         cases = [(['plugin:dsh-onebot', 'runtime-context', 'plugin:dsh-lanya-decision-reminder'], 'live'),
+                 (['plugin:dsh-onebot', 'plugin:dsh-lanya-turn-context'], 'live'),
+                 (['plugin:dsh-lanya-turn-context', 'plugin:dsh-lanya-observation'], 'observation'),
+                 (['plugin:dsh-lanya-turn-context'], 'unknown'),
+                 (['plugin:dsh-lanya-turn-context', 'plugin:dsh-onebot', 'plugin:dsh-onebot'], 'unknown'),
                  (['plugin:dsh-lanya-observation', 'agent-instructions', 'plugin:dsh-lanya-decision-reminder'], 'observation'),
                  (['plugin:dsh-lanya-observation', 'plugin:dsh-onebot'], 'unknown'),
                  (['plugin:dsh-lanya-decision-reminder'], 'unknown'), (['other'], 'unknown')]
@@ -588,9 +592,10 @@ class PanelActivityTests(unittest.TestCase):
                 self.event('user/message', {'source': {'kind': kind}, 'content': SECRET})
             self.call('bili_video_info', {'bvid': BV, 'title': expected}, args={'bvid': BV}, turn=turn)
             self.event('turn/end', {'turn': turn})
-        self.event('turn/start', {'turn': 6})
+        pending_turn = len(cases) + 1
+        self.event('turn/start', {'turn': pending_turn})
         self.event('user/message', {'source': {'kind': 'plugin:dsh-onebot'}})
-        self.call('read', {'text': SECRET}, turn=6)
+        self.call('read', {'text': SECRET}, turn=pending_turn)
         episodes = self.snapshot()['recentActivity']['episodes']
         self.assertEqual([row['trigger_origin'] for row in episodes],
                          ['unknown', *[expected for _, expected in reversed(cases)]])

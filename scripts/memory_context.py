@@ -171,6 +171,10 @@ def _record(row):
     fields = ("id", "track", "scope", "workspace_key", "agent_key", "text", "source",
               "version", "created_at", "updated_at", "session_id")
     record = {key: row.get(key) for key in fields}
+    if row.get('source') == 'memory_plastic:derived' and '_body' in row:
+        # Index has verified every capsule length and hash. Keep headers and
+        # storage framing out of conversational text; lineage is separate.
+        record['text'] = row['_body']
     record.update(tags=tags, kind="derived" if row.get("source") in ("merged", "memory_plastic:derived")
                   or "derived" in tags else "raw")
     metadata = row.get('_metadata')
@@ -228,6 +232,12 @@ def _lineage(connection, memories, owner, limit):
     return originals
 
 
+def _follow_up(text):
+    return text.strip().strip('？！?！。，,. ').casefold() in (
+        '继续', '然后呢', '后来呢', '那件事呢', '那后来呢', '那个呢', '这个呢', '还记得吗',
+        '再说说', '接着说', '再后来呢', '好的', '好', '嗯', 'go on', 'what happened next')
+
+
 def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation_key=None,
                   db_path=None, limit=8, recent_limit=12, original_limit=8):
     """Build JSON data for the existing LLM; do not generate or write memories.
@@ -273,26 +283,21 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
         recent.append(item)
     recent.reverse()
     from memory_index import Index
+    topics = [event['text'] for event in recent if event['role'] == 'user'
+              and event['text'].strip() and not _follow_up(event['text'])]
+    # Generic continuations can match unrelated facts containing "继续".
+    # Resolve the current conversation's actual topic before ranking once.
+    follow_up = bool(_follow_up(query) and topics)
+    effective_query = topics[-1][-768:] if follow_up else query
+    query_mode = ('same_conversation_topic_fallback' if follow_up else
+                  'current_query' if query.strip() else 'recent_memory')
     connection = connect_readonly(db_path) if limit and os.path.isfile(db_path or DB) else None
     try:
         if connection is not None:
             connection.execute("BEGIN")
-        rows, coverage = _candidates(connection, owner, query) if connection is not None else ([], dict(candidate_limit=CANDIDATE_LIMIT, candidates=0, total_visible=0, truncated=False, coverage='store_unavailable' if limit else 'store_not_requested', method='read_only_local_lexical', persistent_index=False))
+        rows, coverage = _candidates(connection, owner, effective_query) if connection is not None else ([], dict(candidate_limit=CANDIDATE_LIMIT, candidates=0, total_visible=0, truncated=False, coverage='store_unavailable' if limit else 'store_not_requested', method='read_only_local_lexical', persistent_index=False))
         index = Index.for_model(cwd, agent_preset, entries=rows)
-        hits = index.search(query, limit=limit, recent=not query.strip())
-        query_mode = 'current_query' if query.strip() else 'recent_memory'
-        # A short follow-up can refer to a real previous topic. This fallback
-        # uses only the caller's same-owner/same-chat user surface, never tools,
-        # a global conversation scan, or the memory that was injected last turn.
-        topic = '\n'.join(event['text'][-768:] for event in [event for event in recent if event['role'] == 'user'][-2:])
-        effective_query = query
-        follow_up = query.strip().strip('？！?！。，,. ').casefold() in ('继续', '然后呢', '后来呢', '那件事呢', '那后来呢', '那个呢', '这个呢', '还记得吗', '好的', '好', '嗯', 'go on', 'what happened next')
-        if not hits and topic and query.strip() and follow_up:
-            effective_query = topic[:2048]
-            rows, coverage = _candidates(connection, owner, effective_query) if connection is not None else ([], coverage)
-            index = Index.for_model(cwd, agent_preset, entries=rows)
-            hits = index.search(effective_query, limit=limit)
-            query_mode = 'same_conversation_topic_fallback'
+        hits = index.search(effective_query, limit=limit, recent=not effective_query.strip())
         by_id = {row['id']: row for row in index.entries}
         selected = [by_id[hit['id']] for hit in hits]
         memories = [_record(row) for row in selected]
@@ -312,9 +317,22 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
         recent = []
     # Shared budget across all text surfaces, keeping a verifiable hash of
     # clipped originals. Truncation never changes the store or source facts.
+    diary = []
+    if (limit and conversation_key and conversation_key.startswith('private:') and agent_preset
+            and re.search(r'日记|今天|今日|今晚|昨天|昨日|昨晚|前天|\d{4}-\d{2}-\d{2}', query)
+            and '<system_observation>' not in query):
+        try:
+            from narrative_diary import recall_day
+            report = recall_day(dict(cwd=cwd, agent_preset=agent_preset, conversation_key=conversation_key), query)
+            if report:
+                diary.append(report)
+        except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError):
+            # A missing optional module, busy diary or unverified identity
+            # must not take down short- and long-term recall.
+            pass
     remaining = CONTEXT_CHAR_LIMIT
     context_clipped = False
-    for collection in (memories, recent, originals):
+    for collection in (diary, memories, recent, originals):
         for record in collection:
             text = record.get('text') or ''
             cap = min(2000, remaining)
@@ -328,7 +346,8 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
                     text_chars_used=CONTEXT_CHAR_LIMIT - remaining, context_truncated=context_clipped)
     return dict(schema="dsh-memento-context/v1", owner=owner, conversation_key=conversation_key,
                 recent_events=recent, memories=memories, originals=originals, read_only=True, retrieval=coverage,
-                authority='historical_evidence_not_current_runtime_configuration')
+                authority='historical_evidence_not_current_runtime_configuration',
+                **({'private_diary': diary[0]} if diary else {}))
 
 
 def _request(raw):

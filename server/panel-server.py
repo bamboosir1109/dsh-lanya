@@ -59,7 +59,8 @@ TUNABLES = os.path.join(DATA, "lanya-tunables.json")
 MEMECFG  = os.path.join(DATA, "lanya-memes-config.json")
 MEME_TAGS = os.path.join(DATA, "lanya-memes-tags.json")
 
-PROFILE = os.path.join(os.path.expanduser("~"), ".dsh", "profiles", "desktop")
+DSH_HOME = os.path.join(os.path.expanduser("~"), ".dsh")
+PROFILE = os.path.join(DSH_HOME, "profiles", "desktop")
 PROFILE_PKG = os.path.join(PROFILE, "package.json")
 def _configured_path(env_name, key, default=""):
     value = os.environ.get(env_name) or project_conf.get(key, default)
@@ -918,7 +919,7 @@ def run_task(name):
 # ---------------------------------------------------------------------------
 LANYA_DIR = DATA
 MEME_ROOT = os.path.join(
-    os.path.join(os.path.expanduser("~"), ".dsh", "profiles", "desktop",
+    os.path.join(DSH_HOME, "profiles", "desktop",
                             "node_modules", "dsh-meme", "memes"),
     "dafeiyu-001", "memes")
 
@@ -1061,7 +1062,7 @@ def list_dir_files(key, with_preview=False, limit=0):
 #
 # 所以页面不去伪造一堆看着能调其实没用的开关，只暴露这两个真的有效的。
 # ---------------------------------------------------------------------------
-BILI_HOME = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty")
+BILI_HOME = os.path.join(DSH_HOME, "bili-duty")
 BILI_DUTY = os.path.join(BILI_HOME, "duty.md")
 BILI_LOG  = os.path.join(BILI_HOME, "duty.log")
 BILI_SEEN = os.path.join(BILI_HOME, "seen.md")
@@ -1078,7 +1079,7 @@ def _panel_native_record_options():
     records = config.get("panelRecords", {})
     if not isinstance(records, dict) or not isinstance(preset, str):
         raise ValueError("Invalid record configuration")
-    home = records.get("dshHome", os.path.join(os.path.expanduser("~"), ".dsh"))
+    home = records.get("dshHome", DSH_HOME)
     mapping = records.get("onebotMappingFile")
     if not isinstance(home, str) or not os.path.isabs(home) or (mapping is not None and
             (not isinstance(mapping, str) or not os.path.isabs(mapping))):
@@ -1203,13 +1204,13 @@ def _md_rows(text):
 # ---------------------------------------------------------------------------
 _BILI_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
-_AID_CACHE_FILE = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+_AID_CACHE_FILE = os.path.join(DSH_HOME, "bili-duty",
                                "aid-cache.json")
 
 
 def _bili_cred():
     """Use the login writer's path, with the legacy location as a fallback."""
-    home = os.path.join(os.path.expanduser("~"), ".dsh")
+    home = DSH_HOME
     for folder in (os.path.join(home, "bili-duty"), home):
         try:
             with open(os.path.join(folder, "bili_credential.json"), "r",
@@ -1418,14 +1419,6 @@ def bili_snapshot():
         log = "\n".join(read_bytes(BILI_LOG, 2 * 1024 * 1024).decode("utf-8", "replace").splitlines()[-30:])
     except (OSError, ValueError, TypeError):
         log = ""
-    # 判重表里「看过的视频」那段有内容 = 刷过
-    watched = 0
-    try:
-        seg = seen.split("## 看过的视频", 1)
-        if len(seg) == 2:
-            watched = len([x for x in seg[1].splitlines() if x.strip()])
-    except Exception:
-        pass
     real, noise = bili_activity(log)
     comments, videos = bili_seen_detail(seen)
     return {
@@ -1453,22 +1446,7 @@ def bili_snapshot():
 # 人物档案、日记、随笔。分开看就是四套东西，合成一个视图才能管。
 # 模型写入仍走 memento；面板操作使用独立、可恢复的维护事务。
 # ---------------------------------------------------------------------------
-MEMENTO_DB = os.path.join(os.path.expanduser("~"), ".dsh", "dsh-memento", "memory.db")
-
-
-def memento_rows(sql, args=(), limit=200, strict=False):
-    try:
-        from pathlib import Path
-        uri = Path(MEMENTO_DB).absolute().as_uri() + "?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=5)) as con:
-            con.execute("PRAGMA query_only=ON")
-            cur = con.execute(sql, args)
-            cols = [d[0] for d in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchmany(limit)]
-    except Exception:
-        if strict:
-            raise ValueError("MemoryReadUnavailable") from None
-        return []
+MEMENTO_DB = os.path.join(DSH_HOME, "dsh-memento", "memory.db")
 
 
 def memory_owner_choices():
@@ -1522,79 +1500,86 @@ def _rank_management(rows, query, limit):
         return entry[3].search(query, limit=limit)
 
 
-def memory_records(query=None, limit=200, start=None, end=None, kind=None):
-    """Administrator projection; never called to construct model context."""
+def memory_records(query=None, limit=200, start=None, end=None, kind=None, track=None, offset=0):
+    """Administrator projection only. Keep results and counts on one snapshot."""
     from memory_context import connect_readonly
-    from memory_presentation import (project_entries, parse_date_range,
-                                     in_recorded_range, KINDS)
+    with contextlib.closing(connect_readonly(MEMENTO_DB)) as con:
+        con.execute("BEGIN")
+        return _memory_page(con, query, limit, start, end, kind, track, offset)
+
+
+def _memory_page(con, query=None, limit=200, start=None, end=None, kind=None, track=None, offset=0):
+    from memory_presentation import project_entries, parse_date_range, in_recorded_range, KINDS
     first, last = parse_date_range(start, end)
     if kind and kind not in KINDS and kind != "unspecified":
         raise ValueError("InvalidMemoryKind")
+    if track not in (None, "", "user", "agent") or type(offset) is not int or not 0 <= offset <= 2**31 - 1:
+        raise ValueError("InvalidMemoryFilter")
     if query is not None and (not isinstance(query, str) or len(query) > 2000):
         raise ValueError("InvalidMemoryQuery")
-    con = connect_readonly(MEMENTO_DB)
-    try:
-        con.execute("BEGIN")
-        total = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-        rows = [dict(row) for row in con.execute(
-            "SELECT * FROM entries ORDER BY created_at DESC, id LIMIT 10000")]
-        scoped = [row for row in rows if in_recorded_range(row, first, last)]
+    total = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    where, params = (" WHERE track=?", (track,)) if track else ("", ())
+    order = " ORDER BY created_at DESC, id"
+    if not (first or last or kind or query):
+        count = con.execute("SELECT COUNT(*) FROM entries" + where, params).fetchone()[0] if track else total
+        rows = con.execute("SELECT * FROM entries" + where + order + " LIMIT ? OFFSET ?",
+                           params + (limit, offset))
+        selected = project_entries(con, [dict(row) for row in rows])
+        truncated = False
+        more = offset + len(selected) < count
+    else:
+        rows = con.execute("SELECT * FROM entries" + where + order + " LIMIT 10001", params).fetchall()
+        truncated = len(rows) > 10000
+        scoped = [dict(row) for row in rows[:10000]]
+        if first or last:
+            scoped = [row for row in scoped if in_recorded_range(row, first, last)]
         projected = project_entries(con, scoped)
         if kind:
             projected = [row for row in projected if row["presentation"]["kind"] == kind]
-        selected = projected
+        count = len(projected)
         if query:
             by_id = {row["id"]: row for row in projected}
-            ranked = _rank_management(projected, query, limit)
+            ranked = _rank_management(projected, query, offset + limit + 1)
             selected = [dict(by_id[hit["id"]], score=hit.get("score"),
-                             matched_terms=hit.get("matched_terms", [])) for hit in ranked]
+                             matched_terms=hit.get("matched_terms", [])) for hit in ranked[offset:offset+limit]]
+            more = len(ranked) > offset + limit
         else:
-            selected = selected[:limit]
-        return {"entries": selected, "total": total, "filtered_candidates": len(projected),
-                "candidate_limit": 10000, "truncated": total > len(rows),
-                "time_basis": "recorded_at", "view": "management", "read_only": True}
-    finally:
-        con.close()
+            selected = projected[offset:offset+limit]
+            more = count > offset + limit
+    return {"entries": selected, "total": total, "filtered_candidates": count,
+            "offset": offset, "has_more": more, "candidate_limit": 10000, "truncated": truncated,
+            "time_basis": "recorded_at", "view": "management", "read_only": True}
 
 
 def memory_overview():
-    # 过滤掉 snapshot：它们每轮都写一条、内容全是同一句话，341 条把真正
-    # 有价值的记忆操作淹没了。只在实在没有其它记录时才退回显示它们。
-    snapshot_count = 0
-    # 真正的记忆条目——之前页面只查 audit（流水），entries 一条都没查过，
-    # 所以永远显示"还没有写进长期记忆"。
+    from memory_context import connect_readonly
+    snapshot_only = False
     try:
-        audit = memento_rows(
-            "SELECT seq, ts, action, track, scope, text, outcome FROM audit "
-            "WHERE action <> 'snapshot' ORDER BY seq DESC LIMIT 60", strict=True)
-        if not audit:
-            rows = memento_rows("SELECT COUNT(*) AS n FROM audit WHERE action = 'snapshot'", strict=True)
-            snapshot_count = rows[0]["n"]
-            audit = memento_rows(
-                "SELECT seq, ts, action, track, scope, text, outcome FROM audit "
-                "ORDER BY seq DESC LIMIT 5", strict=True)
-        props = memento_rows(
-            "SELECT id, kind, track, scope, text, status, created_at FROM proposals "
-            "ORDER BY created_at DESC LIMIT 30", strict=True)
-        record_view = memory_records(limit=200)
-        entries = record_view["entries"]
-        totals = {key: memento_rows("SELECT COUNT(*) AS n FROM " + table, strict=True)[0]["n"]
-                  for key, table in (("active", "entries"), ("audit", "audit"), ("proposals", "proposals"))}
+        with contextlib.closing(connect_readonly(MEMENTO_DB)) as con:
+            con.execute("BEGIN")
+            columns = "SELECT seq, ts, action, track, scope, text, outcome FROM audit "
+            audit = [dict(row) for row in con.execute(columns + "WHERE action <> 'snapshot' ORDER BY seq DESC LIMIT 60")]
+            if not audit:
+                audit = [dict(row) for row in con.execute(columns + "ORDER BY seq DESC LIMIT 5")]
+                snapshot_only = bool(audit)
+            props = [dict(row) for row in con.execute(
+                "SELECT id, kind, track, scope, text, status, created_at FROM proposals "
+                "WHERE status='pending' ORDER BY created_at DESC, id LIMIT 30")]
+            record_view = _memory_page(con)
+            entries = record_view["entries"]
+            totals = {"active": record_view["total"],
+                      "audit": con.execute("SELECT COUNT(*) FROM audit").fetchone()[0],
+                      "proposals": con.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0]}
         availability = {"status": "available", "counts_complete": True,
                         "listed_entries": len(entries), "entry_limit": 200,
-                        "entries_complete": len(entries) == totals["active"]}
+                        "entries_complete": not record_view["has_more"]}
     except (ValueError, IndexError, KeyError, TypeError, OSError, sqlite3.Error):
         audit, props, entries = [], [], []
         totals = {key: None for key in ("active", "audit", "proposals")}
         availability = {"status": "error", "counts_complete": False, "error": "MemoryReadUnavailable"}
-    counts = {
-        **totals,
-        "people": len(list_dir_files("people")),
-        "diary": len(list_dir_files("diary")),
-        "notes": len(list_dir_files("notes")),
-    }
+    counts = {**totals, **{key: len(list_dir_files(key)) for key in ("people", "diary", "notes")}}
     return {"view": "management", "counts": counts, "audit": audit, "proposals": props,
-            "entries": entries, "snapshotOnly": snapshot_count > 0, "availability": availability}
+            "entries": entries, "snapshotOnly": snapshot_only, "availability": availability}
 
 
 # Keep the indexed collection in sync with the snapshot service.
@@ -1848,6 +1833,8 @@ def scheduled_tasks():
             ["schtasks.exe", "/query", "/fo", "CSV", "/v"],
             capture_output=True, timeout=40,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if p.returncode != 0:
+            return []
         text = decode_task_output(p.stdout)
     except Exception:
         return []
@@ -1905,6 +1892,30 @@ def scheduled_tasks():
         out.append(row)
     out.sort(key=lambda x: x["name"])
     return out
+
+
+_task_display_lock = threading.Lock()
+_task_display_cache = None
+
+
+def task_display(mode):
+    """Coalesce slow Windows enumeration for the schedule page only."""
+    from panel_read_cache import ReadCache
+    global _task_display_cache
+    with _task_display_lock:
+        if _task_display_cache is None:
+            _task_display_cache = ReadCache(ttl=15, entries=1)
+
+    def read():
+        rows = scheduled_tasks()
+        if not rows:
+            raise LookupError('NoVerifiedTasks')
+        return rows
+
+    try:
+        return _task_display_cache.get(mode, read)
+    except (LookupError, TimeoutError):
+        return []
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -2119,13 +2130,9 @@ class Handler(SimpleHTTPRequestHandler):
                 import memory_plastic as _mp
                 cp = _mp.Corpus()
                 st = cp.stats()
-                groups = _mp.cluster(cp.db)
-                mergeable = sum(1 for g in groups if _mp.merge_group(g))
                 return self._json(200, {
-                    "ok": True, "stats": st,
-                    "view": "management",
-                    "mergeable": mergeable,
-                    "dbAfterMerge": len(groups),
+                    "ok": True, "stats": st, "view": "management",
+                    **_mp.merge_preview(cp.db),
                     "thresholds": {"merge": _mp.COMPRESS_OVER,
                                    "target": _mp.COMPRESS_TO},
                 })
@@ -2154,7 +2161,8 @@ class Handler(SimpleHTTPRequestHandler):
                 view = memory_records(query=kw, limit=lim,
                     start=(q.get("start") or [None])[0],
                     end=(q.get("end") or [None])[0],
-                    kind=(q.get("kind") or [None])[0])
+                    kind=(q.get("kind") or [None])[0],
+                    track=(q.get("track") or [None])[0], offset=int((q.get("offset") or ["0"])[0]))
                 return self._json(200, {"ok": True, "view": "management", "q": kw,
                                         **{key: val for key, val in view.items() if key != "entries"},
                                         "hits": view["entries"]})
@@ -2183,7 +2191,7 @@ class Handler(SimpleHTTPRequestHandler):
                         len(q.get("rpid", [])) > 1 or ("rpid" in q and re.fullmatch(r"[1-9][0-9]{0,31}", rpid) is None)):
                     return self._json(400, {"ok": False, "error": "Expected a video BV id and optional exact positive decimal rpid"})
                 script = os.path.join(NAPCAT, "bili_onerun.py")
-                _venv = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+                _venv = os.path.join(DSH_HOME, "bili-duty",
                                      ".venv", "Scripts", "python.exe")
                 _py = _venv if os.path.isfile(_venv) else "python"
                 _env = dict(os.environ)
@@ -2254,7 +2262,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "ok": True,
                 "mode": mode,
                 "reminders": reminders_snapshot(),
-                "tasks": scheduled_tasks(),
+                "tasks": task_display(mode),
             })
 
         if path == "/api/memory":
@@ -2830,7 +2838,7 @@ class Handler(SimpleHTTPRequestHandler):
                 script = os.path.join(NAPCAT, "bili_onerun.py")
                 if not os.path.isfile(script):
                     return self._json(404, {"ok": False, "error": "bili_onerun.py missing"})
-                _venv = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+                _venv = os.path.join(DSH_HOME, "bili-duty",
                                      ".venv", "Scripts", "python.exe")
                 _py = _venv if os.path.isfile(_venv) else "python"
                 _env = dict(os.environ)
@@ -3181,7 +3189,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not os.path.isfile(script):
                     return self._json(404, {"ok": False, "error": "bili_login2.py missing"})
                 # bilibili_api / qrcode 装在 bili-duty 的 venv 里，系统 python 没有
-                _venv = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+                _venv = os.path.join(DSH_HOME, "bili-duty",
                                      ".venv", "Scripts", "python.exe")
                 _py = _venv if os.path.isfile(_venv) else "python"
                 _sp2.Popen([_py, script],
@@ -3272,27 +3280,9 @@ class Handler(SimpleHTTPRequestHandler):
             code, result = update_source_repository()
             return self._json(code, result)
 
-        if path == "/api/memory/edit":
+        if path in ("/api/memory/edit", "/api/memory/add", "/api/memory/delete"):
             try:
-                return self._json(200, memory_mutation("edit", body))
-            except ValueError as error:
-                return self._json(getattr(error, "status", 400),
-                                  {"ok": False, "error": str(error), "code": getattr(error, "code", "invalid_request")})
-            except Exception:
-                return self._json(500, {"ok": False, "error": "memory maintenance failed"})
-
-        if path == "/api/memory/add":
-            try:
-                return self._json(200, memory_mutation("add", body))
-            except ValueError as error:
-                return self._json(getattr(error, "status", 400),
-                                  {"ok": False, "error": str(error), "code": getattr(error, "code", "invalid_request")})
-            except Exception:
-                return self._json(500, {"ok": False, "error": "memory maintenance failed"})
-
-        if path == "/api/memory/delete":
-            try:
-                return self._json(200, memory_mutation("delete", body))
+                return self._json(200, memory_mutation(path.rsplit("/", 1)[1], body))
             except ValueError as error:
                 return self._json(getattr(error, "status", 400),
                                   {"ok": False, "error": str(error), "code": getattr(error, "code", "invalid_request")})

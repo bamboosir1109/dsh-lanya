@@ -948,21 +948,25 @@ test('daily range and actual date button select details without editing settings
 })
 
 test('actual input and change listeners exclude read filters while retaining real settings edits on every page', () => {
-  const h = harness({ functions: ['renderRecordSync'] })
+  const h = harness({ functions: ['renderRecordSync', 'markPageEdit'] })
   for (const event of ['input', 'change']) {
     const start = h.source.indexOf("document.addEventListener('" + event + "',")
-    const end = h.source.indexOf('\n});', start)
+    const end = h.source.indexOf(';', start)
     assert.ok(start >= 0 && end > start)
-    h.run(h.source.slice(start, end + 4))
+    h.run(h.source.slice(start, end + 1))
     const listener = h.events.get(event)
     assert.equal(typeof listener, 'function')
+    h.context.currentPage = 'memory'
+    h.context.dirtyPages.clear()
+    listener({target: { matches: () => true, closest: selector => selector === '.mem-editor' }})
+    assert.equal(h.context.dirtyPages.has('memory'), false)
     for (const [id, tag, page, shouldEdit] of [
       ['spendRange', 'select', 'money', false], ['spendSelectedDate', 'select', 'money', false], ['activityJournalDate', 'select', 'activity', false],
       ['memSearch', 'input', 'memory', false], ['memDateStart', 'input', 'memory', false], ['memDateEnd', 'input', 'memory', false],
       ['memKind', 'select', 'memory', false], ['memoryDiaryDay', 'input', 'memory', false], ['memoryDiaryQuery', 'input', 'memory', false],
       ['bAutonomy', 'input', 'money', true], ['bReserve', 'input', 'money', true],
       ['syntheticBudgetOption', 'select', 'money', true], ['activityInterval', 'input', 'activity', true],
-      ['memOwner', 'select', 'memory', true], ['persona', 'textarea', 'persona', true]
+      ['memOwner', 'select', 'memory', false], ['memNew', 'input', 'memory', true], ['persona', 'textarea', 'persona', true]
     ]) {
       h.context.currentPage = page; h.context.dirtyPages.clear(); h.context.pageEdits.clear()
       const target = { matches(selectors) { return selectors.split(',').some(selector => selector === tag || selector === '#' + id) } }

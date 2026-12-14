@@ -444,6 +444,18 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
 #memOwner{display:block;min-height:44px}#memNew{min-width:0!important}#memFilter{flex-wrap:wrap}
 #memHits{font:inherit;white-space:normal;background:transparent;border:0;padding:0;max-height:none;margin:18px 0}
 #memPropList,#memHits{gap:12px}
+#page-memory .mem-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:12px;margin:14px 0}
+#page-memory .mem-fields label{display:grid;gap:5px;color:var(--fg2);font-size:13px;min-width:0}
+#page-memory .mem-fields :is(select,input){box-sizing:border-box;max-width:100%;width:100%;min-width:0;margin:0}
+#page-memory .mem-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+#page-memory .mem-review{border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:16px 0;background:var(--surface-tint)}
+#page-memory .mem-review summary{cursor:pointer;font-weight:600;line-height:1.8}
+#page-memory .mem-review pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.8}
+#page-memory .mem-review details{border-top:1px solid var(--line);padding:8px 0}
+#page-memory #memHits{white-space:normal;background:transparent;max-height:none;overflow:visible;padding:0;border:0;font:inherit}
+#page-memory #memHits .frow{margin:10px 0}
+#page-memory .frow[data-editing="1"]{grid-template-columns:minmax(0,1fr)}
+#page-memory .mem-editor{width:100%;min-width:0}
 :is(#memPropList,#memHits) .frow{display:grid;grid-template-columns:minmax(0,1fr) 40px 32px;align-items:start;gap:10px;padding:20px;border:1px solid var(--line);border-radius:15px;background:var(--surface-tint);margin:0 0 12px}
 :is(#memPropList,#memHits) .fmain{display:block;min-width:0}
 :is(#memPropList,#memHits) .fname{display:block;white-space:normal;overflow:visible;font-size:15px;font-weight:650;line-height:1.75;color:var(--fg);overflow-wrap:anywhere}
@@ -834,6 +846,21 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
   <div class="card">
     <h3>长期记忆</h3>
     <p class="note" id="memLongNote">读取中…</p>
+    <details class="mem-review" id="memReview" hidden>
+      <summary id="memReviewTitle">待核对的会话摘要</summary>
+      <p class="note">摘要可能截断或包含误解。展开只会查看原文，不会自动写入记忆。确认无误的部分可另行填写到下方。</p>
+      <div id="memReviewRows"></div>
+    </details>
+    <template id="memFieldsTemplate">
+      <div class="mem-fields">
+        <label>主题<input data-field="title" maxlength="80" placeholder="留空则摘取正文"></label>
+        <label>类型<select data-field="kind"><option value="">暂不指定</option><option value="fact">事实</option><option value="preference">偏好</option><option value="event">经历</option><option value="rule">规则</option><option value="reflection">感想</option><option value="uncertain">待核对</option></select></label>
+        <label>发生日期<input type="date" data-field="occurred_at"></label>
+        <label>有效至<input type="date" data-field="valid_until"></label>
+        <label>状态<select data-field="status"><option value="">默认</option><option value="active">适用</option><option value="uncertain">待核对</option><option value="superseded">已有更正</option></select></label>
+        <label>重要程度<input type="number" min="0" max="100" data-field="importance" placeholder="0 至 100，可不填"></label>
+      </div>
+    </template>
     <div id="memOwnerControls">
       <label for="memOwner">记忆范围（轨道 / 层级 / 工作区 / agent）</label>
       <select id="memOwner" style="width:100%;margin:8px 0" onchange="memOwnerChange()">
@@ -843,18 +870,23 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
     </div>
     <div class="search-toolbar">
       <input type="text" id="memNew" placeholder="让她记住一件事（短句，别写作文）"
-             style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')addMemory()">
+             style="flex:1;min-width:220px" onkeydown="if(!event.isComposing && event.key==='Enter')addMemory()">
       <button class="pri" id="memAdd" onclick="addMemory()" disabled>记住</button>
     </div>
-    <p class="note">先在上方选择记忆范围，再添加；修改和移除按条目原范围及版本校验。</p>
+    <details id="memNewOptions" class="mem-review">
+      <summary>补充主题、发生日期和有效期</summary>
+      <div id="memNewFields"></div>
+    </details>
+    <p class="note">选择范围后再添加。只有明确知道日期时才填写，记录时间会自动保留。</p>
     <div class="search-toolbar">
       <input type="text" id="memSearch" placeholder="搜话题、人、作品或一件事…" style="flex:1;min-width:160px"
              onkeydown="if(event.key==='Enter') memSmartSearch()">
-      <button class="pri" onclick="memSmartSearch()">搜</button>
+      <button class="pri" onclick="memSmartSearch()">搜索</button>
+      <button onclick="resetMemorySearch()">重置</button>
       <div class="tabs" id="memFilter" style="margin:0">
         <div class="tab on" data-t="all">全部</div>
-        <div class="tab" data-t="user">关于爸爸</div>
-        <div class="tab" data-t="agent">我自己的</div>
+        <div class="tab" data-t="user">用户相关</div>
+        <div class="tab" data-t="agent">她的记忆</div>
       </div>
     </div>
     <div class="spend-toolbar" style="margin:10px 0">
@@ -864,7 +896,7 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
     </div>
     <p class="note">记录时间表示何时存入，发生时间只显示明确标注的日期。没有独立主题的条目使用正文摘录作标题，原文保留。</p>
     <div class="out" id="memOut"></div>
-    <div class="out" id="memHits" aria-live="polite"></div>
+    <div class="out" id="memHits" aria-live="polite" style="display:none"></div>
     <div class="filelist" id="memPropList"></div>
     <div style="margin-top:10px;display:flex;gap:8px">
       <button onclick="memGraph()">看关系图</button>
@@ -1269,19 +1301,23 @@ function renderRecordSync(){
   const button = $('recordRefresh');
   if(button) button.disabled = refreshingPages.has(currentPage);
 }
-document.addEventListener('input', event => {
-  if(event.target.matches?.('input,textarea,select') && !event.target.matches('input.fchk[type="checkbox"],#fileSearch,#memSearch,#memDateStart,#memDateEnd,#memKind,#memoryDiaryDay,#memoryDiaryQuery,#spendRange,#spendSelectedDate,#activityJournalDate')) { dirtyPages.add(currentPage); pageEdits.set(currentPage, (pageEdits.get(currentPage) || 0) + 1); renderRecordSync(); }
-});
-document.addEventListener('change', event => {
-  if(event.target.matches?.('input,textarea,select') && !event.target.matches('input.fchk[type="checkbox"],#fileSearch,#memSearch,#memDateStart,#memDateEnd,#memKind,#memoryDiaryDay,#memoryDiaryQuery,#spendRange,#spendSelectedDate,#activityJournalDate')) { dirtyPages.add(currentPage); pageEdits.set(currentPage, (pageEdits.get(currentPage) || 0) + 1); renderRecordSync(); }
-});
+function markPageEdit(event){
+  const el = event.target;
+  if(!el.matches?.('input,textarea,select') || el.closest?.('.mem-editor')
+    || el.matches('input.fchk[type="checkbox"],#fileSearch,#memSearch,#memOwner,#memDateStart,#memDateEnd,#memKind,#memoryDiaryDay,#memoryDiaryQuery,#spendRange,#spendSelectedDate,#activityJournalDate')) return;
+  dirtyPages.add(currentPage);
+  pageEdits.set(currentPage, (pageEdits.get(currentPage) || 0) + 1);
+  renderRecordSync();
+}
+document.addEventListener('input',markPageEdit);
+document.addEventListener('change',markPageEdit);
 
 async function refreshCurrentPage(manual){
   const page = currentPage;
   if(document.hidden || refreshingPages.has(page)) return;
   refreshingPages.add(page); renderRecordSync();
   try{
-    const editing = dirtyPages.has(page) || (page === 'memory' && !!document.querySelector('#memPropList textarea'));
+    const editing = dirtyPages.has(page) || (page === 'memory' && !!document.querySelector('#memPropList textarea, #memHits textarea'));
     const loaders = {
       overview:refreshOverview, system:refreshOverview, bili:loadBili,
       activity:async () => { await Promise.all([loadLive(), loadAutonomySettings(editing)]); },
@@ -3042,28 +3078,58 @@ let fileCache = [];
 let fileShown = 0;
 const FILE_PAGE = 60, FILE_LIMIT = 1000;
 
-// 记忆总览：把 memento 的审计流水、待审提议，和其他记忆来源的计数拉到一页。
-// 只读——写记忆要走 memento 自己的流程，别在这儿绕过它。
-function startEditMemory(row, e){
+function memoryFields(container, entry){
+  const p = entry?.presentation || {};
+  const form = $('memFieldsTemplate').content.cloneNode(true);
+  for(const field of form.querySelectorAll('[data-field]')){
+    const key = field.dataset.field;
+    const value = key === 'title' && p.title_origin !== 'metadata' ? null : p[key];
+    if(value != null){
+      if(field.type === 'date' && String(value).length > 10){
+        field.value = String(value).slice(0,10);
+        field.title = '保留完整时刻 ' + value + '，只有更改日期才会替换它';
+      }else field.value = String(value);
+    }
+    field.dataset.original = field.value;
+    if(field.tagName === 'SELECT' && field.value) field.options[0].disabled = true;
+  }
+  container.replaceChildren(form);
+}
+memoryFields($('memNewFields'));
+
+function startEditMemory(row, entry){
   if(row.dataset.editing === '1') return;
+  if(document.querySelector('#page-memory [data-editing="1"]')){
+    show('memOut', '请先保存或取消正在编辑的记忆。'); return;
+  }
   row.dataset.editing = '1';
-  const old = e.text || '';
-  row.innerHTML = '<div class="fmain" style="flex:1">'
-    + '<textarea class="fchk" style="width:100%;height:60px;padding:8px;'
-    + 'border-radius:8px;border:1px solid var(--line);background:var(--bg);'
-    + 'color:var(--fg);font-size:12.5px;font-family:inherit">'
-    + old.replace(/</g, '&lt;') + '</textarea>'
-    + '</div>'
-    + '<button class="sm" style="margin-left:6px">存</button>'
-    + '<button class="fdel">×</button>';
-  const ta = row.querySelector('textarea');
-  row.querySelector('.sm').onclick = function(){
-    saveMemoryEdit(e, ta.value);
+  ++memorySearchGeneration;
+  const card = row.closest('.card');
+  const paused = Array.from(card.querySelectorAll('input,select,button,#memFilter'))
+    .filter(el => !row.contains(el) && !el.inert);
+  for(const el of paused) el.inert = true;
+  function finish(){
+    delete row.dataset.editing;
+    for(const el of paused) el.inert = false;
+    row.replaceChildren(...previous);
+  }
+  const previous = Array.from(row.childNodes);
+  const editor = document.createElement('div'); editor.className = 'mem-editor';
+  const area = document.createElement('textarea'); area.value = entry.text || '';
+  area.setAttribute('aria-label', '记忆正文');
+  const fields = document.createElement('div'); memoryFields(fields, entry);
+  const buttons = document.createElement('div'); buttons.className = 'mem-actions';
+  const save = document.createElement('button'); save.className = 'pri'; save.textContent = '保存修改';
+  const cancel = document.createElement('button'); cancel.textContent = '取消';
+  cancel.onclick = finish;
+  save.onclick = async () => {
+    editor.inert = true;
+    try{
+      await saveMemoryEdit(entry, area.value, fields, finish);
+    }finally{ editor.inert = false; }
   };
-  row.querySelector('.fdel').onclick = function(){
-    deleteMemory(e);
-  };
-  ta.focus();
+  buttons.append(save,cancel); editor.append(area,fields,buttons);
+  row.replaceChildren(editor); area.focus();
 }
 
 function memoryEntrySelection(entry){
@@ -3073,22 +3139,49 @@ function memoryEntrySelection(entry){
   }
   return {track:entry.track, scope:entry.scope, workspace_key:entry.workspace_key, agent_key:entry.agent_key};
 }
-async function saveMemoryEdit(entry, text){
+function changedMemoryFields(container){
+  const metadata = {};
+  for(const field of container?.querySelectorAll('[data-field]') || []){
+    const key = field.dataset.field, value = field.value.trim();
+    if(!field.checkValidity()) throw new Error('请检查主题、日期和重要程度');
+    if(value === field.dataset.original) continue;
+    if(!value){
+      if(key === 'kind' || key === 'status') continue;
+      metadata[key] = null;
+    }else metadata[key] = key === 'importance' ? Number(value) : value;
+  }
+  return Object.keys(metadata).length ? {metadata} : {};
+}
+
+async function reloadMemoryRecords(){
+  if(typeof recordRequests !== 'undefined'){
+    for(const [key,pending] of recordRequests){
+      if(/^(?:live|read):\/memory(?:$|\/owners|\/search|\/corpus)/.test(key)){
+        pending.invalidated = true; recordRequests.delete(key);
+      }
+    }
+  }
+  await loadMemoryOverview();
+  if($('memHits')?.style.display === 'block') await memSmartSearch();
+}
+
+async function saveMemoryEdit(entry, text, fields, finish){
   const t = String(text || '').trim();
-  if(!t){ show('memOut', '不能存空的。'); return; }
+  if(!t){ show('memOut', '不能存空的。'); return false; }
   try{
     const j = await api('/memory/edit', {
       method:'POST', headers:{'content-type':'application/json'},
-      body: JSON.stringify({ id: entry.id, text: t, selection: memoryEntrySelection(entry), expected_version: entry.version })
+      body: JSON.stringify({ id: entry.id, text: t, selection: memoryEntrySelection(entry),
+        expected_version: entry.version, ...changedMemoryFields(fields) })
     });
-    if(!j.ok) throw new Error(j.error || '失败');
-    show('memOut', '改好了。');
-    loadMemoryOverview();
-  }catch(e){ show('memOut', '没改成：' + e.message); }
+    if(!j.ok) throw new Error(j.error || '修改失败');
+    finish?.();
+    show('memOut', '已更新，上一版仍保留在恢复记录里。');
+    await reloadMemoryRecords(); return true;
+  }catch(e){ show('memOut', '未保存。' + e.message); return false; }
 }
 
-// 记忆搜索/筛选：纯前端过滤已有的行，不改渲染逻辑。
-// 每行记着自己的 track 和文本，过滤时直接看这两个。
+// 记忆搜索/筛选：范围和日期由服务端先筛选，前端仅统计当前页。
 function filterMem(){
   const searching = $('memHits')?.style.display === 'block';
   const kw = searching ? '' : (($('memSearch') || {}).value || '').trim().toLowerCase();
@@ -3125,7 +3218,7 @@ document.addEventListener('click', function(ev){
     x.classList.toggle('on', x === t);
   });
   window.__memFilter = t.dataset.t;
-  filterMem();
+  memSmartSearch();
 });
 
 async function addMemory(){
@@ -3133,17 +3226,25 @@ async function addMemory(){
   const text = inp ? inp.value.trim() : '';
   if(!text){ show('memOut', '先写点什么。'); return; }
   const selection = memSelectedOwner();
-  if(!selection){ show('memOut', '请在下方明确选择记忆范围后再添加。'); return; }
+  if(!selection){ show('memOut', '请在上方选择记忆范围后再添加。'); return; }
+  if(addMemory.pending) return;
+  addMemory.pending = true;
+  const button = $('memAdd');
+  if(button) button.disabled = true;
   try{
     const j = await api('/memory/add', {
       method:'POST', headers:{'content-type':'application/json'},
-      body: JSON.stringify({ text: text, selection: selection })
+      body: JSON.stringify({ text, selection, ...changedMemoryFields($('memNewFields')) })
     });
     if(!j.ok) throw new Error(j.error || '失败');
-    if(inp) inp.value = '';
-    show('memOut', '记住了：' + text);
-    loadMemoryOverview();
-  }catch(e){ show('memOut', '没记住：' + e.message); }
+    if(inp && inp.value.trim() === text){
+      inp.value = '';
+      if($('memNewFields')) memoryFields($('memNewFields'));
+    }
+    show('memOut', '已保存到所选记忆范围。');
+    await reloadMemoryRecords();
+  }catch(e){ show('memOut', '未保存。' + e.message); }
+  finally{ addMemory.pending = false; if(button) button.disabled = !memSelectedOwner(); }
 }
 
 async function deleteMemory(entry){
@@ -3153,9 +3254,9 @@ async function deleteMemory(entry){
       body: JSON.stringify({ id: entry.id, selection: memoryEntrySelection(entry), expected_version: entry.version })
     });
     if(!j.ok) throw new Error(j.error || '失败');
-    show('memOut', '已归档移除，可用变更记录恢复：' + String(j.change_id || ''));
-    loadMemoryOverview();
-  }catch(e){ show('memOut', '删不掉：' + e.message); }
+    show('memOut', '已移除，恢复时请使用变更编号 ' + String(j.change_id || ''));
+    await reloadMemoryRecords();
+  }catch(e){ show('memOut', '未能移除。' + e.message); }
 }
 
 // 服务端检索：BM25 + 中文 bigram，比子串过滤准得多。
@@ -3292,25 +3393,40 @@ function appendMemoryRecord(container, entry){
   const edit = document.createElement('button'); edit.className = 'sm'; edit.textContent = '改';
   edit.onclick = event => {event.stopPropagation(); startEditMemory(row, entry)}; row.appendChild(edit);
   const remove = document.createElement('button'); remove.className = 'fdel'; remove.title = '忘掉这条'; remove.textContent = '×';
-  remove.onclick = event => {event.stopPropagation(); deleteMemory(entry)}; row.appendChild(remove);
+  remove.onclick = async event => {
+    event.stopPropagation();
+    if(!confirm('要移除这条记忆吗？原文会保留在恢复记录里。')) return;
+    remove.disabled = true;
+    try{ await deleteMemory(entry); }finally{ remove.disabled = false; }
+  }; row.appendChild(remove);
   container.appendChild(row); return row;
 }
 
 let memorySearchGeneration = 0;
-async function memSmartSearch(){
+function resetMemorySearch(){
+  for(const id of ['memSearch','memDateStart','memDateEnd','memKind']) $(id).value = '';
+  window.__memFilter = 'all';
+  document.querySelectorAll('#memFilter .tab').forEach(tab => tab.classList.toggle('on',tab.dataset.t === 'all'));
+  return memSmartSearch();
+}
+
+async function memSmartSearch(offset = 0){
+  if(document.querySelector?.('#page-memory [data-editing="1"]')) return;
   const generation = ++memorySearchGeneration;
   const box = $('memHits');
   const kw = (($('memSearch') || {}).value || '').trim();
   const start = $('memDateStart')?.value || '', end = $('memDateEnd')?.value || '', kind = $('memKind')?.value || '';
-  const active = !!(kw || start || end || kind);
+  const track = globalThis.__memFilter || 'all';
+  const active = !!(kw || start || end || kind || track !== 'all' || offset);
   if($('memPropList')) $('memPropList').style.display = active ? 'none' : '';
   if(box){ box.style.display = active ? 'block' : 'none'; box.textContent = ''; }
-  if(!active) return;
+  if(!active){ filterMem(); return; }
   if(start && end && end < start){ if(box) box.textContent = '止日不能早于起日。'; return; }
   if(box) box.textContent = '正在检索…';
   try{
     const j = await api('/memory/search?q=' + encodeURIComponent(kw) + '&limit=50'
-      + '&start=' + encodeURIComponent(start) + '&end=' + encodeURIComponent(end) + '&kind=' + encodeURIComponent(kind),
+      + '&start=' + encodeURIComponent(start) + '&end=' + encodeURIComponent(end) + '&kind=' + encodeURIComponent(kind)
+      + '&offset=' + offset + (track === 'all' ? '' : '&track=' + encodeURIComponent(track)),
                         null, true);
     if(generation !== memorySearchGeneration) return;
     if(!j.ok){ if(box) box.textContent = '搜不了：' + (j.error || ''); return; }
@@ -3320,9 +3436,15 @@ async function memSmartSearch(){
     }
     if(box) box.innerHTML = '';
     const note = document.createElement('p'); note.className = 'note';
-    note.textContent = '匹配 ' + j.hits.length + ' 条' + (j.hits.length >= 50 ? '，本次最多显示 50 条，可缩小条件' : '')
-      + (j.truncated ? '；候选读取已达上限，结果不代表全部记忆' : '');
+    note.textContent = '第 ' + (offset+1) + ' 至 ' + (offset + j.hits.length) + ' 条'
+      + (j.truncated ? '，候选已达上限，请缩小时间范围' : '');
     box.appendChild(note); j.hits.forEach(entry => appendMemoryRecord(box, entry)); filterMem();
+    for(const [label,target] of [['上一页',offset-50],['下一页',offset+50]]){
+      if(target < 0 || (target > offset && !j.has_more)) continue;
+      const btn = document.createElement('button'); btn.textContent = label;
+      btn.onclick = async () => { await memSmartSearch(target); box.scrollIntoView({block:'start'}); };
+      box.appendChild(btn);
+    }
   }catch(e){ if(generation === memorySearchGeneration && box) box.textContent = '检索暂时失败，请稍后再试。'; }
 }
 
@@ -3385,10 +3507,13 @@ async function memGraph(){
 }
 
 async function loadMemoryOverview(background){
+  if(document.querySelector?.('#page-memory [data-editing="1"]')) return;
+  const generation = loadMemoryOverview.generation = (loadMemoryOverview.generation || 0) + 1;
   if(!background) await memOwnersLoad();
   try{
     const j = await api('/memory', null, true);
-    if(!j.ok) return;
+    if(generation !== loadMemoryOverview.generation || document.querySelector?.('#page-memory [data-editing="1"]')) return;
+    if(!j.ok) throw new Error('memory unavailable');
     const m = j.memory || {};
     const c = m.counts || {};
 
@@ -3400,40 +3525,33 @@ async function loadMemoryOverview(background){
       noteRecord('/memory', 'error'); return;
     }
 
-    // 用中文说清楚长期记忆到底是什么状态，不再甩英文技术日志
-    const note = $('memLongNote');
-    if(note){
-      if((c.active || 0) > 0){
-        note.textContent = '她已经沉淀了 ' + c.active + ' 条长期记忆。';
-      }else if((c.proposals || 0) > 0){
-        note.textContent = '还没有真正写进长期记忆的条目，但有 '
-          + c.proposals + ' 条待审的会话摘要在排队。下面列出来了，'
-          + '核对来源和内容后再决定保留。';
-      }else{
-        note.textContent = '她目前没有沉淀下来的长期记忆——'
-          + '聊天记录和日记在管用，但自动记忆这一层还空着。';
+    setText('memLongNote', '长期记忆共 ' + c.active + ' 条，按记录时间从近到远显示。');
+    const review = $('memReview');
+    if(review && (!background || !review.open)){
+      review.hidden = !c.proposals;
+      setText('memReviewTitle', '待核对的摘要 · ' + c.proposals + ' 份' + (c.proposals > 30 ? '，显示最新 30 份' : ''));
+      const rows = $('memReviewRows'); rows.replaceChildren();
+      for(const item of m.proposals || []){
+        const detail = document.createElement('details');
+        const label = document.createElement('summary');
+        const date = new Date(item.created_at);
+        label.textContent = (Number.isFinite(date.getTime()) ? memoryDisplayTime(date.toISOString()) : '未记录时间')
+          + ' · ' + (item.track === 'user' ? '用户相关' : '她的摘要');
+        const body = document.createElement('pre'); body.textContent = item.text || '';
+        detail.append(label,body); rows.appendChild(detail);
       }
     }
-
-    // 真正的记忆条目：这是「长期记忆能用」的核心，必须列出来
     const pl = $('memPropList');
     if(pl){
       const ents = m.entries || [];
       pl.innerHTML = '';
       if(ents.length){
-        // 还有提议的话先提示一句
-        const np = (m.proposals || []).length;
-        if(np){
-          const n = document.createElement('div');
-          n.className = 'dsc';
-          n.style.padding = '4px 12px 8px';
-          n.textContent = '另外有 ' + np + ' 条待审会话摘要，需要核对来源和内容。';
-          pl.appendChild(n);
-        }
         ents.forEach(entry => appendMemoryRecord(pl, entry));
         if(m.availability?.entries_complete === false){
           const limited = document.createElement('p'); limited.className = 'note';
-          limited.textContent = '当前列出最近 ' + ents.length + ' 条，共 ' + c.active + ' 条；可按主题或日期检索。'; pl.appendChild(limited);
+          limited.textContent = '已显示最近 ' + ents.length + ' 条，共 ' + c.active + ' 条。'; pl.appendChild(limited);
+          const more = document.createElement('button'); more.textContent = '继续看更早的记录';
+          more.onclick = () => memSmartSearch(ents.length); pl.appendChild(more);
         }
       }else{
         const n = document.createElement('div');
@@ -3442,7 +3560,9 @@ async function loadMemoryOverview(background){
         pl.appendChild(n);
       }
     }
-  }catch(e){ }
+  }catch(e){
+    if(generation === loadMemoryOverview.generation) setText('memLongNote','记忆暂时无法读取，已保留页面内容。');
+  }
 }
 
 let fileLoadGeneration = 0;

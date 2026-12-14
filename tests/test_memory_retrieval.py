@@ -115,6 +115,10 @@ class MemoryRetrievalTests(unittest.TestCase):
         self.assertEqual(packet['retrieval']['query_mode'], 'same_conversation_topic_fallback')
         self.assertEqual([row['id'] for row in packet['memories']], ['promise'])
         self.assertNotIn('foreign', [row['id'] for row in packet['recent_events']])
+        self.insert('distractor', text='继续收拾房间。')
+        again = self.context_for('继续！', conversation_key='private:fixture', recent_events=[
+            event, dict(event, id='last', text='然后呢？'), foreign])
+        self.assertEqual([row['id'] for row in again['memories']], ['promise'])
         self.assertEqual(next(row['evidence'] for row in packet['recent_events'] if row['role'] == 'assistant'), 'assistant_report_not_delivery')
         repeated = self.context_for('蓝色雨伞', conversation_key='private:fixture', recent_events=[event, dict(assistant, text=event['text'])])
         self.assertEqual({row['role'] for row in repeated['recent_events']}, {'user', 'assistant'})

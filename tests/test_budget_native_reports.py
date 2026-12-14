@@ -166,6 +166,23 @@ class NativeDailyReportTests(unittest.TestCase):
         self.save('private')
         self.assertIsNone(self.report()['days'][-1]['total'])
 
+    def test_turn_context_counts_as_neither_a_second_origin_nor_an_input(self):
+        for role in ('private', 'group'):
+            rows = self.rows[role][1]
+            context = copy.deepcopy(rows[2])
+            context['data']['source']['kind'] = 'plugin:dsh-lanya-turn-context'
+            rows.insert(3, context)
+            for seq, row in enumerate(rows[1:]):
+                row['seq'] = seq
+            self.save(role)
+        today = self.report()['days'][-1]
+        self.assertEqual((today['autonomy'], today['group'], today['total']), (0.01, 0.02, 0.03))
+        self.rows['private'][1][2]['data']['source']['kind'] = 'plugin:dsh-lanya-turn-context'
+        self.save('private')
+        today = self.report()['days'][-1]
+        self.assertIsNone(today['total'])
+        self.assertEqual(today['unclassified_count'], 1)
+
     def test_mismatched_ledger_is_null_not_silently_repriced(self):
         value = json.loads(self.ledger.read_text()); value['days'][self.day]['sessions'][0]['apiCost'] = 99
         self.write(self.ledger, value)

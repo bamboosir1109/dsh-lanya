@@ -13,8 +13,10 @@ import time
 import urllib.parse
 import urllib.request
 
-ROUTES = ('/service-health', '/state', '/budget/summary', '/budget', '/bili', '/live',
+ROUTES = ('/service-health', '/android/status', '/voice-status', '/state',
+          '/budget/summary', '/budget', '/bili', '/live', '/autonomy',
           '/autonomy/settings', '/activity/journal', '/memory', '/memory/diary',
+          '/memory/search?limit=1', '/memory/owners', '/memory/graph', '/memory/corpus',
           '/memes', '/memes/config', '/works', '/files?dir=diary', '/tools',
           '/schedule', '/persona', '/config', '/qq/backend', '/qq/backend/status',
           '/qq/backend/health', '/qq/profile', '/qq/friends', '/qq/groups')
@@ -62,12 +64,29 @@ def validate(route, value):
     """Return healthy/degraded or raise; partial estimates are not zero costs."""
     _need(isinstance(value, dict))
     bare = route.split('?')[0]
-    if bare != '/state' and bare != '/activity/journal':
+    if bare not in ('/state', '/activity/journal', '/android/status'):
         _need(value.get('ok') is True)
     degraded = False
     if bare == '/state':
         _need(_timestamp(value.get('at')) and isinstance(value.get('components'), list)
               and isinstance(value.get('plugins'), list) and isinstance(value.get('memory'), dict))
+    elif bare == '/android/status':
+        if value.get('ok') is True:
+            _need(value.get('status') == 'observed' and value.get('shot_id')
+                  and all(type(value.get(k)) is int and value[k] > 0 for k in ('width', 'height'))
+                  and _amount(value.get('age_seconds')) and _amount(value.get('max_age'))
+                  and value['age_seconds'] <= value['max_age'])
+        else:
+            _need(value.get('ok') is False and (value.get('status'), value.get('code')) in
+                  (('pending', 'pending'), ('error', 'capture_required'), ('error', 'stale_view')))
+            degraded = True
+    elif bare == '/voice-status':
+        voice = value.get('voice') or {}
+        _need(voice.get('schema') == 'dsh-voice-status/v1' and voice.get('read_only') is True
+              and (voice.get('executor') or {}).get('installed') is True)
+        engine = voice.get('engine') or {}
+        degraded = (engine.get('observation_state') != 'fresh' or not engine.get('process_count')
+                    or (voice.get('daemon_required') and not voice.get('daemon_process_count')))
     elif bare in ('/budget', '/budget/summary'):
         budget = value.get('budget'); _budget(budget)
         if bare == '/budget':
@@ -100,10 +119,30 @@ def validate(route, value):
     elif bare == '/memory':
         memory = value.get('memory') or {}
         _need((memory.get('availability') or {}).get('status') == 'available' and isinstance(memory.get('entries'), list))
+    elif bare in ('/memory/search', '/memory/owners', '/memory/graph', '/memory/corpus'):
+        _need(value.get('view') == 'management')
+        if bare == '/memory/search':
+            _need(value.get('read_only') is True and type(value.get('has_more')) is bool
+                  and isinstance(value.get('hits'), list) and len(value['hits']) <= 1
+                  and type(value.get('total')) is int and value['total'] >= len(value['hits']))
+            degraded = value.get('truncated') is True
+        elif bare == '/memory/owners':
+            _need(isinstance(value.get('owners'), list))
+        elif bare == '/memory/graph':
+            _need(isinstance(value.get('nodes'), list) and isinstance(value.get('edges'), list))
+        else:
+            count = (value.get('stats') or {}).get('db')
+            _need(type(count) is int and type(value.get('dbAfterMerge')) is int
+                  and 0 <= value['dbAfterMerge'] <= count and type(value.get('mergeable')) is int
+                  and 0 <= value['mergeable'] <= count - value['dbAfterMerge'])
     elif bare == '/memory/diary':
         diary = value.get('diary') or {}
         _need(diary.get('status') in ('ok', 'empty', 'partial', 'not_started'))
         degraded = diary['status'] == 'partial'
+    elif bare == '/autonomy':
+        autonomy = value.get('autonomy') or {}
+        _need(autonomy.get('mode') == 'unified' and autonomy.get('status'))
+        degraded = not all(autonomy.get(k) is True for k in ('scheduler_verified', 'consumer_verified'))
     elif bare == '/autonomy/settings':
         _need((value.get('settings') or {}).get('availability') == 'available')
     elif bare in ('/memes', '/tools', '/works', '/files'):

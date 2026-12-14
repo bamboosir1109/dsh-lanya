@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.302 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.303 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> 当前为 **v1.4.0-dev.302 开发预览**。安卓操作与原生 2048 的开发进展见 [Android](docs/ANDROID.md)。公开主页与安装说明见默认分支 [main](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> 当前为 **v1.4.0-dev.303 开发预览**。新版支持[按日期回忆日记、编辑记忆和筛选记录](docs/MEMORY.md)。安卓操作与原生 2048 的开发进展见 [Android](docs/ANDROID.md)。公开主页与安装说明见默认分支 [main](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
 > 这是插件与配套服务的集成包，QQ 后端、B 站及语音引擎需分别安装配置，详见[组件接入表](docs/INTEGRATIONS.md)。
 >
@@ -138,7 +138,7 @@ QQ 群 / 私聊 ── QQ 后端 ── 主 LLM ── 工具与自主活动
 | 组件 | 当前集成方式 |
 |---|---|
 | QQ 平台连接 | **NapCatQQ / SnowLuma** 二选一，通过共用 OneBot v11 边界接入 |
-| 记忆与日记 | 对接 **memento**，补充可塑注释、范围检索、压缩和来源记录 |
+| 记忆与日记 | 对接 **memento**，支持同会话追问、主私聊按日期回忆日记、可塑注释、筛选与可恢复整理 |
 | B 站 | 对接 **dsh-bili-scroll** 与配套内容工具，读取字幕、画面与互动通知 |
 | 语音表达 | 对接本地 **GPT-SoVITS**，合成校验后再发送到当前 QQ 会话 |
 | 更多本机工具 | 独立浏览器、2048、真实 Android 截图操作；按需安装并核对可用状态 |

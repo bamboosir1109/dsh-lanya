@@ -309,6 +309,7 @@ class RuntimeConfigTests(unittest.TestCase):
         server.mkdir(exist_ok=True)
         target = server / "panel-server.py"
         shutil.copy2(REPO / "server" / "panel-server.py", target)
+        shutil.copy2(REPO / "server" / "meme_sources.py", server / "meme_sources.py")
         helper = self.python_config()
         with patch.dict(sys.modules, {"project_conf": helper}), patch.object(sys, "path", list(sys.path)):
             return load_module(target, "fixture_panel")

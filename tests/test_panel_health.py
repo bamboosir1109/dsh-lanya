@@ -12,6 +12,34 @@ import panel_health as health
 
 
 class PanelHealthTests(unittest.TestCase):
+    def test_feature_routes_do_not_trust_http_success_alone(self):
+        for route in ('/autonomy', '/voice-status', '/android/status', '/memory/owners',
+                      '/memory/search?limit=1', '/memory/graph', '/memory/corpus'):
+            self.assertIn(route, health.ROUTES)
+            with self.subTest(route=route), self.assertRaises(ValueError):
+                health.validate(route, dict(ok=True, view='management'))
+        result = dict(ok=True, view='management', stats=dict(db=4), dbAfterMerge=3, mergeable=1)
+        self.assertEqual(health.validate('/memory/corpus', result), 'healthy')
+        with self.assertRaises(ValueError):
+            health.validate('/memory/corpus', dict(result, mergeable=2))
+        self.assertEqual(health.validate('/autonomy', dict(ok=True, autonomy=dict(
+            mode='unified', status='scheduled', scheduler_verified=True, consumer_verified=False))), 'degraded')
+
+    def test_screenshot_freshness_and_voice_engine_are_separate_from_delivery(self):
+        frame = dict(ok=True, status='observed', shot_id='frame', age_seconds=1, max_age=10, width=9, height=16)
+        self.assertEqual(health.validate('/android/status', frame), 'healthy')
+        with self.assertRaises(ValueError):
+            health.validate('/android/status', dict(frame, age_seconds=11))
+        with self.assertRaises(ValueError):
+            health.validate('/android/status', dict(ok=False, status='offline', code='offline'))
+        self.assertEqual(health.validate('/android/status',
+                         dict(ok=False, status='error', code='stale_view')), 'degraded')
+        voice = dict(schema='dsh-voice-status/v1', read_only=True, executor=dict(installed=True),
+                     engine=dict(observation_state='fresh', process_count=1), daemon_required=False)
+        self.assertEqual(health.validate('/voice-status', dict(ok=True, voice=voice)), 'healthy')
+        voice['engine']['process_count'] = 0
+        self.assertEqual(health.validate('/voice-status', dict(ok=True, voice=voice)), 'degraded')
+
     def budget(self):
         base=dict(schema='unified-budget/v2',availability='available',currency='CNY',numeric_scale=1,
                   basis='owner_confirmed_numeric_cny_estimate')

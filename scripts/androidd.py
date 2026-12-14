@@ -225,6 +225,13 @@ class AndroidWorker:
         except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as error:
             raise AndroidError("offline", "ADB unavailable or timed out") from error
         if response.returncode:
+            # On a fresh isolated ADB server the target has never registered.
+            # Removing that absent transport is already complete. Still require
+            # an explicit connect and get-state for this exact desktop serial.
+            if (self.desktop_loopback and not device and args == ("disconnect", self.serial)
+                    and (response.stderr or b"").strip() ==
+                    ("error: no such device '%s'" % self.serial).encode("ascii")):
+                return b""
             raise AndroidError("offline", "ADB command failed for the configured serial")
         return response.stdout
 
