@@ -80,20 +80,9 @@ if ($null -ne $prevLimit -and $prevLimit -gt 0) {
   $Limit = $prevLimit
 } else {
   $Limit = [double](Get-ProjectConfValue 'budget.dailyLimit' 1.0)
-}$logPath   = Join-Path $dafeiyuDir 'budget.log'
-# The owner's QQ. This was the literal string "YOUR_ADMIN_QQ" - a placeholder
-# from a sanitising pass - so alerts, shared notes and voice messages were all
-# addressed to a user that does not exist ("cannot get user info" from NapCat).
-$adminQQ = ''
-try {
-  $cf = Join-Path (Split-Path -Parent $PSScriptRoot) ($dataDirName + '\lanya-config.json')
-  if (Test-Path $cf) {
-    $cj = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json
-    $a = $cj.adminQQ
-    if ($a -is [array]) { if ($a.Count -gt 0) { $adminQQ = [string]$a[0] } }
-    elseif ($a) { $adminQQ = [string]$a }
-  }
-} catch { }
+}
+$logPath   = Join-Path $dafeiyuDir 'budget.log'
+$adminQQ = (Get-LanyaRecipients -DataFolder $dafeiyuDir).Admin
 
 function Write-Log([string]$m) {
   $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m

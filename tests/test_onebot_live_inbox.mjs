@@ -9,7 +9,8 @@ import vm from 'node:vm'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
-import nativeIdleWake from './fixtures/native_idle_wake/native-methods.mjs'
+import previousNative from './fixtures/native_idle_wake/native-methods.mjs'
+import currentNative from './fixtures/native_idle_wake/native-v03.mjs'
 import { createSdkInbox } from './sdk_inbox.mjs'
 import { createDecisionPolicy } from '../plugin/lib/decision-policy.js'
 
@@ -592,7 +593,7 @@ test('native next-step host context preserves one transport claim across reminde
   await h.receive('synthetic question')
   h.start(); assert.equal((await h.preStep()).kind,'enter')
   const original = h.bridge.lanyaPolicy.state(h.chat).active.binding
-  for(const kind of ['repeat-tool-reminder','agent-instructions','runtime-context','compact-checkpoint']) {
+  for(const kind of ['repeat-tool-reminder','agent-instructions','runtime-context','compact-checkpoint','skill-catalog']) {
     h.emitClaim({id:'native-'+kind,role:'user',source:{kind},content:[{type:'text',text:'synthetic host context'}]})
     assert.equal((await h.preStep()).kind,'enter')
     assert.equal(h.bridge.lanyaPolicy.state(h.chat).active.binding,original)
@@ -746,6 +747,31 @@ test('a question finishing after the next private model step began is available 
     assert.equal(h.pending.length, 0)
     assert.equal(h.calls.filter(call => /^send_/.test(call.action)).length, outcome === 'idle' ? 0 : 1)
   })
+})
+
+test('admission diagnostics separate bridge work, turn order, context and durable policy without input text', async t => {
+  const scope = 'group:777', h = await fixture(t, { contextualGroupScope: scope })
+  const adapter = h.bridge.lanyaPolicy, policy = adapter.policy
+  const owner = adapter.trustedOwner.bind(adapter), record = policy.recordInbound
+  adapter.trustedOwner = async key => { h.advance(17); return owner(key) }
+  policy.recordInbound = value => { h.advance(41); return record(value) }
+  const gate = defer()
+  adapter.inboundAdmissions.set(scope, gate.promise)
+  const inbound = { kind:'group', chatId:scope, messageId:'admission-test', userId:'101', text:'cannot leak this',
+    segments:[{type:'at',data:{qq:String(h.deps.config.botQQ)}},{type:'text',data:{text:'cannot leak this'}}] }
+  const done = adapter.processInbound(inbound, () => {
+    h.advance(32)
+    const result = adapter.observeInbound(inbound)
+    h.advance(13)
+    gate.resolve()
+    return result
+  })
+  assert.equal((await done).accepted, true)
+  const raw = fs.readFileSync(path.join(h.directory, 'interaction-health.jsonl'), 'utf8')
+  assert.doesNotMatch(raw, /cannot leak this|admission-test/)
+  const row = raw.trim().split('\n').map(JSON.parse).find(r => r.phase === 'admitted')
+  assert.deepEqual([row.inbound_prepare_ms, row.bridge_prepare_ms, row.admission_wait_ms, row.context_prepare_ms,
+    row.policy_record_ms], [103, 32, 13, 17, 41])
 })
 
 test('admission commits serialize per scope and a rejected storage call releases its tail', async t => {
@@ -2464,9 +2490,12 @@ test('conflicting owned observation batch rejects every consumed completion incl
 })
 
 async function nativeDriverFixture(t, options = {}) {
-  const h = await fixture(t, options), steps = [], nativeEvents = []
+  const h = options.host ?? await fixture(t, options), steps = [], nativeEvents = []
   const hash = text => createHash('sha256').update(text).digest('hex')
-  assert.equal(nativeIdleWake.source_module_sha256, '00c4814d63f3d1e2754eb09144832d19b30499d6ea444730473f740b587948c2')
+  const nativeIdleWake = options.currentSDK ? currentNative : previousNative
+  assert.equal(nativeIdleWake.source_module_sha256, options.currentSDK
+    ? '0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0'
+    : '00c4814d63f3d1e2754eb09144832d19b30499d6ea444730473f740b587948c2')
   for (const [key, value] of Object.entries(nativeIdleWake.agentMethods)) assert.equal(hash(value), nativeIdleWake.snippet_sha256[key])
   assert.equal(hash(nativeIdleWake.inboxClass), nativeIdleWake.snippet_sha256.inboxClass)
   assert.equal(hash(nativeIdleWake.helper), nativeIdleWake.snippet_sha256.helper)
@@ -2475,7 +2504,7 @@ async function nativeDriverFixture(t, options = {}) {
   // Session.append notifies synchronously, matching the reviewed native code.
   const { Driver, Inbox } = vm.runInNewContext(nativeIdleWake.helper + '\n' + nativeIdleWake.inboxClass +
     '\nclass Driver {\n' + Object.values(nativeIdleWake.agentMethods).join('\n') + '\n}\n({ Driver, Inbox: ReactLoopInbox })', {
-    AbortController, assembleContextFor: () => ({}), renderContextSections: () => [], joinContextSections: () => '',
+    AbortController, ToolStep: { capture: () => ({}) }, assembleContextFor: () => ({}), renderContextSections: () => [], joinContextSections: () => '',
     assertNever: value => { throw new Error('Unexpected fixture branch: ' + String(value)) },
     errorChain: error => error.message, LlmError: class extends Error {},
     ToolCallRecovery: class { observe() {} results() { return [] } },
@@ -2511,7 +2540,13 @@ async function nativeDriverFixture(t, options = {}) {
   h.agent.loopCtx = { agents: { withInitiator: (_agent, run) => run() },
     systemPrompt: { assemble: async () => { await options.assemble?.(); return {} } } }
   h.agent.runtimeContext = { project: () => undefined }
-  h.agent.inbox = new Inbox({ stateOf: () => nativePending }, h.agent.session, h.agent.dispatch)
+  const projection = options.currentSDK ? () => ({ queues: nativePending, claim: { pending: [], interrupted: [] } })
+    : { stateOf: () => nativePending }
+  if (options.currentSDK) {
+    h.agent.lifetimeSignal = new AbortController().signal
+    h.agent.model = { current: () => ({ provider: 'fixture', model: 'fixture' }) }
+  }
+  h.agent.inbox = new Inbox(projection, h.agent.session, h.agent.dispatch)
   // A deterministic clock for the native group buffer, without real sleeps.
   h.bridge.lanyaPolicy.groupBufferPause = async ms => { h.advance(ms) }
   h.agent.step = async () => {
@@ -4721,6 +4756,42 @@ test('native burst stops stale model steps and waits for old accounting before w
   assert.equal(h.agent.inbox.hasPending,false)
 })
 
+test('DSH 0.3 concurrent activity pressure on three QQ scopes', async t => {
+  const { pressure } = await import('./leisure_pressure.mjs')
+  await pressure(t, nativeDriverFixture, { rounds: process.env.LANYA_LOAD_MATRIX === '1' ? 30 : 2 })
+})
+
+test('DSH 0.3 wakes a newer admitted message after the previous turn yields', async t => {
+  for (const group of [true, false]) await t.test(group ? 'group' : 'private', async t => {
+    const h = await nativeDriverFixture(t, { currentSDK: true })
+    const adapter = h.bridge.lanyaPolicy
+    if (group) {
+      const scope = 'group:303'
+      h.bridge.chats.delete(h.chat.chatId); h.chat.chatId = scope
+      h.bridge.chats.set(scope, h.chat); h.bridge.bySession.set(h.agent.session.id, scope)
+    }
+    const gate = defer(), step = h.agent.step
+    h.agent.step = async () => {
+      const result = await step()
+      if (h.steps.length !== 1) return result
+      await gate.promise
+      return null
+    }
+    const extra = group ? { message_type: 'group', group_id: 303, user_id: 202 } : {}
+    await h.receive('first', { ...extra, message_id: 70 })
+    await driverSettled(h, () => h.steps.length === 1)
+    await h.receive('last', { ...extra, message_id: 71 })
+    const [queued] = h.agent.inbox.nextTurn
+    assert.ok(queued)
+    gate.resolve()
+    await driverSettled(h, () => h.agent.status === 'idle' && h.steps.length === 2)
+    assert.equal(h.steps[1].claimedId, queued.id)
+    assert.equal(h.agent.inbox.nextTurn.length, 0)
+    assert.deepEqual(h.nativeEvents.filter(e => e.type === 'turn/end').map(e => e.data.reason.kind), ['blocked', 'completed'])
+    if (group) assert.ok(adapter.groupPreSteps.has(h.agent))
+  })
+})
+
 test('a superseded native turn wakes queued QQ input with compaction instructions still pending', async t => {
   for (const kind of ['agent-instructions', 'host:web']) await t.test(kind, async t => {
     let h, assemblies = 0
@@ -4890,6 +4961,8 @@ test('actual native inbox keeps host instructions and repeated-tool context sepa
     if(event.type==='step/end' && event.data.step===1) host.agent.inbox.append('next-step',
       {id:'sdk-repeat-reminder',role:'user',source:{kind:'repeat-tool-reminder'},content:[{type:'text',text:'fixture reminder'}]})
   }})
+  h.agent.inbox.append('next-step',{id:'sdk-skills',role:'user',source:{kind:'skill-catalog',form:'catalog',entries:[]},
+    content:[{type:'text',text:'fixture skill refresh'}]})
   h.agent.inbox.append('next-step',{id:'sdk-compaction-instructions',role:'user',source:{kind:'agent-instructions'},
     content:[{type:'text',text:'fixture reassembled context'}]})
   await h.receive('synthetic directed question')
@@ -4955,6 +5028,39 @@ test('native first-step unresolved prior reservation closes only the unused obse
   assert.equal(snapshot.current.ticket, null)
   assert.equal(snapshot.deliveries.length, 0)
   assert.equal(h.calls.filter(call => /^(send_|upload_)/.test(call.action)).length, 0)
+})
+
+test('only the original private greeting can retire a refused zero-step review', async t => {
+  for (const mode of ['original', 'other-peer', 'other-day', 'invalid-date', 'source', 'prior', 'kind']) await t.test(mode, async t => {
+    const h = await nativeDriverFixture(t), adapter = h.bridge.lanyaPolicy
+    const peer = h.chat.chatId.slice(8), date = mode === 'invalid-date' ? '2024-02-31' : '2024-02-29'
+    const event = await primaryEvent(h, 'greet:' + date + ':' + peer)
+    Object.assign(event, { kind: 'social_review', producer: 'greet', payload: { date, prior_conversation: true } })
+    if (mode === 'other-peer') event.event_id += '0'
+    if (mode === 'other-day') event.payload.date = '2024-03-01'
+    if (mode === 'source') event.producer = 'main-review'
+    if (mode === 'prior') event.payload.prior_conversation = 1
+    if (mode === 'kind') event.kind = 'reminder.due'
+    adapter.budgetProvider = async request => {
+      h.requests.push(structuredClone(request))
+      return { allowed: false, category: 'autonomy', limited: true, reason: 'previous_turn_unresolved' }
+    }
+    if (mode === 'original') {
+      const result = await adapter.dispatchObservation(event)
+      assert.equal(result.status, 'no_decision')
+      assert.equal(result.reason, 'native_admission_refused')
+      assert.equal(result.native_turn_completed, false)
+      assert.equal(result.decision_id, undefined)
+      await adapter.acknowledgeObservation(event, result)
+    } else await assert.rejects(adapter.dispatchObservation(event), /before a real decision/)
+    await driverSettled(h)
+    assert.deepEqual(h.requests.map(item => item.operation), ['reserve'])
+    assert.equal(h.steps.length, 0)
+    assert.equal(h.calls.filter(call => /^(send_|upload_)/.test(call.action)).length, 0)
+    const snapshot = await adapter.policy.snapshot(event.scope)
+    assert.equal(snapshot.observations.length, mode === 'original' ? 0 : 1)
+    assert.equal(snapshot.current.ticket, null)
+  })
 })
 
 test('other native admission failures reject rather than claim the unresolved-reservation lifecycle', async t => {

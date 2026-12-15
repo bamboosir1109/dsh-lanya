@@ -34,6 +34,11 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         paths = {entry["path"] for entry in json.loads(result.stdout)[0]["files"]}
         required = {
+            "scripts/life_executor.py", "scripts/life_state.py", "scripts/life_guard.py", "scripts/life_reader.py",
+            "scripts/life_android.py", "scripts/life_browser.py", "scripts/life_board.py", "scripts/life_desktop.py", "scripts/life_panel.py",
+            "scripts/life_brief.py", "tests/test_life_executor.py", "tests/test_life_android.py",
+            "tests/test_life_desktop.py", "tests/test_life_panel.py", "tests/test_life_browser.py", "tests/test_life_state.py",
+            "tests/leisure_pressure.mjs", "tests/fixtures/native_idle_wake/native-v03.mjs",
             "scripts/memory_metadata.py", "scripts/memory_presentation.py", "scripts/narrative_diary.py",
             "scripts/patch_memento_metadata.py", "plugin/lib/memento-metadata.mjs", "plugin/lib/narrative-diary.js",
             "tests/test_memory_metadata.py", "tests/test_memory_presentation.py", "tests/test_memory_retrieval.py",
@@ -52,7 +57,7 @@ class PackageTests(unittest.TestCase):
             "games/2048/index.html", "games/2048/game.js", "games/2048/app.js",
             "docs/INSTALL.md", "docs/ARCHITECTURE.md", "docs/MAINTENANCE.md", "docs/LIMITATIONS.md",
             "docs/config.example.json", "docs/persona.example.md",
-            "docs/ROADMAP.md", "docs/MEMORY.md", "docs/ANDROID.md", "docs/DECISIONS.md",
+            "docs/ROADMAP.md", "docs/MEMORY.md", "docs/ANDROID.md", "docs/LEISURE.md", "docs/DECISIONS.md",
             "docs/DEVLOG.md", "scripts/patch_onebot_autonomy.py",
             "plugin/lib/decision-policy.js", "plugin/lib/onebot-policy-adapter.js",
             "plugin/lib/observation-queue.js", "plugin/lib/observation-producer.js",

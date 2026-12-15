@@ -15,7 +15,7 @@ import sys
 import datetime
 import re
 
-from memory_metadata import check_schema, read_metadata
+from memory_metadata import check_schema, read_metadata, _read_metadata_row
 
 
 DB = os.path.join(os.path.expanduser("~"), ".dsh", "dsh-memento", "memory.db")
@@ -103,6 +103,18 @@ def _candidates(connection, owner, query):
              "AND (e.scope='user-global' OR (e.scope='workspace' AND e.workspace_key=?))")
     params = [owner['agent_key'], owner['workspace_key']]
     total = connection.execute('SELECT COUNT(*) FROM entries e WHERE ' + where, params).fetchone()[0]
+    if not connection.in_transaction:
+        raise ValueError("Candidate retrieval needs one read snapshot")
+    has_metadata = check_schema(connection)
+    if total <= CANDIDATE_LIMIT:
+        # No truncation means the lexical SQL preselection cannot change membership.
+        # A stable order lets the serial worker reuse tokenization on an exact match.
+        rows = [dict(row) for row in connection.execute(
+            "SELECT e.* FROM entries e WHERE " + where + " ORDER BY e.updated_at DESC,e.id", params)]
+        for row in rows:
+            row["_metadata"] = _read_metadata_row(connection, row) if has_metadata else None
+        return rows, dict(candidate_limit=CANDIDATE_LIMIT, candidates=len(rows), total_visible=total,
+                          truncated=False, coverage="all_visible", method="read_only_local_lexical", persistent_index=False)
     terms = list(query_terms(query))[:32]
     clauses = ['CASE WHEN instr(lower(e.text),?)>0 OR instr(lower(e.tags),?)>0 THEN 1 ELSE 0 END' for _ in terms]
     rank_params = [part for term in terms for part in (term, term)]
@@ -119,7 +131,6 @@ def _candidates(connection, owner, query):
     # A title can add useful vocabulary absent from an old fact body. The
     # version/owner join only selects candidates; read_metadata verifies each
     # fact and metadata hash before title/status/date affect ranking.
-    has_metadata = check_schema(connection)
     extras = []
     if has_metadata and terms:
         match = ' OR '.join('instr(lower(m.metadata_json),?)>0' for _ in terms)
@@ -129,7 +140,7 @@ def _candidates(connection, owner, query):
         extras = [dict(row) for row in connection.execute(sql, params + terms)]
     supplements = {}
     for row in extras[:128]:
-        metadata = read_metadata(connection, row)
+        metadata = _read_metadata_row(connection, row)
         declared = ' '.join(str(metadata.get(key) or '') for key in ('title', 'occurred_at', 'valid_from', 'valid_until')) if metadata else ''
         if metadata and any(term in declared.casefold() for term in terms):
             row['_metadata'] = metadata
@@ -138,7 +149,7 @@ def _candidates(connection, owner, query):
     # The table lookup above and these reads share the same BEGIN snapshot.
     # No annotations means no per-candidate sqlite_master scan.
     for row in rows:
-        if '_metadata' not in row: row['_metadata'] = read_metadata(connection, row) if has_metadata else None
+        if '_metadata' not in row: row['_metadata'] = _read_metadata_row(connection, row) if has_metadata else None
     return rows, dict(candidate_limit=CANDIDATE_LIMIT, candidates=len(rows), total_visible=total,
                       truncated=truncated or total > len(rows) or len(extras) > 128,
                       coverage='bounded_candidates' if total > len(rows) else 'all_visible',
@@ -238,8 +249,34 @@ def _follow_up(text):
         '再说说', '接着说', '再后来呢', '好的', '好', '嗯', 'go on', 'what happened next')
 
 
+class PreparedFacts:
+    """One bounded, process-local index for immutable, revalidated long-term rows only."""
+    def __init__(self):
+        self._last = None
+
+    def index(self, index_cls, cwd, preset, rows):
+        # The database is re-read under the current owner on every request. No mtime-only hits.
+        # Strict serialized content also distinguishes SQLite int, float, text and null.
+        cacheable = bool(rows) and sum(len(r.get("text") or "") for r in rows) <= 192_000
+        key = None
+        if cacheable:
+            try:
+                packet = json.dumps(rows, ensure_ascii=False, separators=(",",":"), allow_nan=False).encode("utf8")
+                if len(packet) <= 1024*1024:
+                    key = (cwd, preset, hashlib.sha256(packet).digest())
+            except (TypeError, ValueError, UnicodeError):
+                pass
+        if key and self._last and self._last[0] == key:
+            return self._last[1]
+        self._last = None
+        index = index_cls.for_model(cwd, preset, entries=rows)
+        if key:
+            self._last = (key,index)
+        return index
+
+
 def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation_key=None,
-                  db_path=None, limit=8, recent_limit=12, original_limit=8):
+                  db_path=None, limit=8, recent_limit=12, original_limit=8, _prepared=None):
     """Build JSON data for the existing LLM; do not generate or write memories.
 
     recent_events come from a trusted caller's current conversation queue, not
@@ -296,7 +333,8 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
         if connection is not None:
             connection.execute("BEGIN")
         rows, coverage = _candidates(connection, owner, effective_query) if connection is not None else ([], dict(candidate_limit=CANDIDATE_LIMIT, candidates=0, total_visible=0, truncated=False, coverage='store_unavailable' if limit else 'store_not_requested', method='read_only_local_lexical', persistent_index=False))
-        index = Index.for_model(cwd, agent_preset, entries=rows)
+        index = (_prepared.index(Index, cwd, agent_preset, rows) if _prepared is not None else
+                 Index.for_model(cwd, agent_preset, entries=rows))
         hits = index.search(effective_query, limit=limit, recent=not effective_query.strip())
         by_id = {row['id']: row for row in index.entries}
         selected = [by_id[hit['id']] for hit in hits]
@@ -350,13 +388,13 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
                 **({'private_diary': diary[0]} if diary else {}))
 
 
-def _request(raw):
+def _request(raw, prepared=None):
     payload = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
     allowed = {"cwd", "agent_preset", "query", "recent_events", "conversation_key", "limit"}
     if (not isinstance(payload, dict) or set(payload) - allowed or
             "cwd" not in payload or "agent_preset" not in payload):
         raise ValueError("Invalid context request")
-    return build_context(**payload)
+    return build_context(**payload, _prepared=prepared)
 
 
 def main(argv=None, stdin=None, stdout=None, stderr=None):
@@ -387,5 +425,6 @@ def main(argv=None, stdin=None, stdout=None, stderr=None):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--reply-worker"]:
         from reply_worker import serve
-        sys.exit(serve(_request, 262144))
+        prepared = PreparedFacts()
+        sys.exit(serve(lambda raw: _request(raw, prepared), 262144))
     sys.exit(main())

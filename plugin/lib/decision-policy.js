@@ -16,6 +16,7 @@ const VERDICTS = new Set(['reply', 'silence', 'resume', 'defer', 'idle', 'tool_a
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const acknowledgeBatch = Symbol('acknowledgeBatch')
+const inspectState = Symbol('inspectState')
 const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value)
 const CONTACT_INTERVAL_MS = 60 * 60_000
 const REST_REASONS = new Set(['autonomy_rest', 'observation_expired'])
@@ -375,8 +376,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
     }
   }
 
-  function write(state) {
-    validateState(state)
+  function persist(serialized) {
     ordinary(file)
     const temp = file + '.tmp-' + process.pid + '-' + randomUUID()
     let fd
@@ -384,7 +384,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
     try {
       fd = fs.openSync(temp, 'wx', 0o600)
       created = true
-      fs.writeFileSync(fd, JSON.stringify(state) + '\n', 'utf8')
+      fs.writeFileSync(fd, serialized + '\n', 'utf8')
       fs.fsyncSync(fd)
       fs.closeSync(fd); fd = undefined
       fs.renameSync(temp, file)
@@ -397,6 +397,13 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
   }
 
   return {
+    // Read-only projections are internal. Each one still takes the cross-
+    // process lock and validates all scopes on fresh bytes. No cached permit
+    // or caller-supplied callback can skip the mutation/commit contract.
+    async [inspectState](fn) {
+      const release = await acquire()
+      try { return fn(read()) } finally { release() }
+    },
     async [acknowledgeBatch](fn) {
       const release = await acquire()
       try {
@@ -404,7 +411,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
         // This callback only removes matched observations. An empty match
         // leaves the already validated state untouched.
         const results = fn(state)
-        if (results.some(result => result.acknowledged === true)) write(state)
+        if (results.some(result => result.acknowledged === true)) persist(JSON.stringify(validateState(state)))
         return results
       } finally { release() }
     },
@@ -413,11 +420,15 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
       try {
         const state = read()
         let committed = JSON.stringify(state)
-        const commit = () => { write(state); committed = JSON.stringify(state) }
+        const commit = () => {
+          const next = JSON.stringify(validateState(state))
+          persist(next)
+          committed = next
+        }
         const result = fn(state, commit)
         if (result && typeof result.then === 'function') throw new PolicyStateError('Storage callbacks must be synchronous')
-        validateState(state)
-        if (JSON.stringify(state) !== committed) commit()
+        const next = JSON.stringify(validateState(state))
+        if (next !== committed) persist(next)
         return result
       } finally { release() }
     },
@@ -440,7 +451,12 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
   }
   const store = storage || createJsonPolicyStorage({ stateFile })
   if (typeof store.transact !== 'function') throw new PolicyStateError('storage.transact is required')
-  const transaction = (fn) => store.transact((state, commit) => { validateState(state); return fn(state, commit) })
+  // The built-in store validates on read. Supplied stores still use the
+  // original checked transaction, including for read-only requests.
+  const transaction = storage
+    ? fn => store.transact((state, commit) => { validateState(state); return fn(state, commit) })
+    : fn => store.transact(fn)
+  const inspect = storage ? transaction : fn => store[inspectState](fn)
 
   function scopeState(state, scope, create = false) {
     canonicalScope(scope)
@@ -500,7 +516,7 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
   return {
     async proactiveStatus(scope) {
       canonicalScope(scope)
-      return transaction(state => ({ ...autonomousRestState(now()),
+      return inspect(state => ({ ...autonomousRestState(now()),
         ...(scope.startsWith('private:') ? privateContactState(scopeState(state, scope), now(), undefined, scope === autonomousPrivateScope)
           : { allowed: true, reason: 'group_not_private_contact_limited' }) }))
     },
@@ -610,7 +626,7 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
     },
 
     async replyReviewCandidates() {
-      return transaction(state => {
+      return inspect(state => {
         const at = now()
         return Object.entries(state.scopes).filter(([, value]) => replyReviewReady(value, at))
           .map(([scope, value]) => ({ scope, revision: value.revision, messageId: value.current.messageId,
@@ -843,11 +859,11 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
       })
     },
 
-    async check(ticket, options = {}) { return transaction((state) => inspectTicket(state, ticket, options)) },
+    async check(ticket, options = {}) { return inspect((state) => inspectTicket(state, ticket, options)) },
 
     async snapshot(scope) {
       canonicalScope(scope)
-      return transaction((state) => clone(scopeState(state, scope) || null))
+      return inspect((state) => clone(scopeState(state, scope) || null))
     },
 
     /** Local plan/proposal publication only. Hold the existing revision lock
@@ -856,7 +872,7 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
       canonicalScope(scope)
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || typeof requireOpen !== 'boolean' ||
           typeof check !== 'function' || typeof run !== 'function' || run.constructor?.name === 'AsyncFunction') throw new PolicyStateError('Synchronous revision-bound local publication required')
-      return transaction(state => {
+      return inspect(state => {
         const current = scopeState(state, scope)
         if (!current?.current || current.revision !== expectedRevision || requireOpen && current.mode === 'silent' || check() !== true) throw new PolicyStateError('Stale or silent source revision')
         const value = run()

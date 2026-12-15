@@ -421,8 +421,11 @@ def consume(worker, args):
     atomic_json(worker.result, {"seq": last_seq, "serial": worker.serial, "ok": False,
         "status": "error", "code": "capture_required", "note": "Capture a new screenshot to begin",
         "shot": "", "shot_id": ""})
+    leisure = None
     while True:
         if worker.cmd.exists():
+            if leisure:
+                leisure.device.invalidate()
             claimed = worker.cmd.with_name("cmd.claim-" + uuid.uuid4().hex + ".json")
             try:
                 # Claim one complete producer file atomically; never unlink a new job.
@@ -444,6 +447,16 @@ def consume(worker, args):
             atomic_json(worker.result, result)
         if args.once:
             return 0
+        if (worker.work.parent / "leisure.sqlite3").is_file():
+            try:
+                if leisure is None:
+                    from life_android import AndroidQueue
+                    leisure = AndroidQueue(worker)
+                leisure.poll()
+            except Exception:
+                # Never let optional app exploration take down manual screenshots.
+                if leisure:
+                    leisure.device.invalidate()
         time.sleep(0.25)
 
 

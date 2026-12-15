@@ -15,6 +15,7 @@ function log() {
     append('turn/start', { turn })
     append('user/message', { source: { kind: origin }, get content() { throw new Error('private body accessed') } })
     append('user/message', { source: { kind: 'runtime-context' }, get content() { throw new Error('context body accessed') } })
+    append('user/message', { source: { kind: 'skill-catalog', form: 'catalog', entries: [] }, get content() { throw new Error('catalog body accessed') } })
   }
   const tool = (turn, name, args, value, { error = false, raw = false } = {}) => {
     const callId = 'synthetic-call-' + events.length

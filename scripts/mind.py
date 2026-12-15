@@ -588,6 +588,23 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
                     "and only consider the current topic. Use the current conversation's decision and ticket. "
                     "Leisure and private plans belong to the primary session; do not start a second copy here.")}
     diary = _diary_hint(primary)
+    controlled = os.path.lexists(os.path.join(DATA, "leisure.sqlite3"))
+    visit = (
+        "你有自己的日常。先看这次有什么真的想接着做的，结合最近的聊天、记忆和工具实测。"
+        "一个片段可以勾起一个问题，读过一篇文章也可以自己试做点东西。选一件感兴趣的小事，想好做到哪里就停。"
+        "有劲就接着做，没进展可以换个方向，想休息也行。别机械轮换，不用给别人汇报进度。"
+        "网页阅读、游戏、安卓和画板只用 trusted_runtime_capabilities.tools.life_activity，"
+        "先查 enabled 和 recent。选择 qq_decide(tool_action) 后再操作，一轮只做一小段。"
+        "沿用对应的 intent_id，有续玩记录就带 resume 先 observe，看清当前画面再决定。"
+        "没有授权或遇到登录就停，待办由工具记录。之后若仍需要帮忙，只在符合联系条件的自主轮决定前用 remind。"
+        "暂停或工具不可用时不走命令行、文件队列或手工入口。B 站继续用已注册的专用工具。"
+        "记下实际做到了哪一步和还想试什么。用当前会话的 qq_intent 保存。 "
+        if controlled else
+        "Try a small real game, a short video, a creative project or an Android app with a specific goal. "
+        "Use tools.android.agent_navigation. On a real login block, use android_phone request_login "
+        "and consider ask_owner on a later eligible opportunity. Check the fresh screen before each action. "
+        "Use local games and scoped activity notes only as listed by trusted_runtime_capabilities.tools.entertainment. "
+    )
     return {"legacy_plan_reference": mind.get("plan"),
             "mood": mind.get("mood"), "interrupts": hits,
             "activity_role": "internal_leisure",
@@ -608,20 +625,9 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
                 "earlier activity. Its old budget reservation remains unresolved; do not clear it, assume "
                 "the earlier activity did not happen, or repeat an uncertain external action. Read current "
                 "confirmed state before choosing a fresh activity or social response. "
-                "This primary private conversation owns internal leisure: actively consider continuing "
-                   "one small real game, browsing Bilibili, making something or using a configured Android app "
-                   "for a concrete personal goal. Choose an app when you have something specific to explore "
-                   "or a meaningful next step. Use tools.android.agent_navigation and keep a short visit. "
-                   "When a real login blocks progress, remember the purpose through android_phone request_login "
-                   "and consider ask_owner on a later eligible opportunity. "
-                   "Prefer a concrete small activity over repeatedly planning to act later when the tools "
-                   "and situation permit it; idle/defer is still valid when there is a real reason. "
-                   "The user wants more initiative: having no QQ message to send is not a reason to "
-                   "skip a real internal activity. If tools are available and no concrete rest or "
-                   "foreground task blocks it, do one small step now instead of another plan-only turn. "
-                   "Use trusted_runtime_capabilities.tools.entertainment for available games, real local "
-                   "URLs, Bilibili tools and the activity-notes location. Read fresh screenshots before "
-                   "game moves; use real recommendation/detail/subtitle tools before claiming video content. "
+                + visit +
+                   "When there is a useful step available, try it instead of repeating the plan. "
+                   "Daytime internal activities do not need an outgoing QQ message. "
                    "For Bilibili, consult the trusted bilibili guide and prefer the registered bili_observe_video "
                    "for one actual page and bounded timestamped segment, with real frame images when visuals matter. "
                    "Consider the real bili_social_inbox and fresh bili_thread before answering other people's "
@@ -643,8 +649,7 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
                     "private route; refusal or unknown delivery stops without retry or group fallback. "
                     "Actual group search and applying to join are unavailable; do not treat handling an inbound "
                     "join request or opening a share link as applying to a new group. "
-                "Keep scoped plan/progress notes in this same agent session and only the activity-notes "
-                "location supplied by the trusted guide. Do not edit mind.json, decision-inbox, scheduler, "
+                "Keep plans in this same agent session. Do not edit mind.json, decision-inbox, scheduler, "
                 "policy, agent/profile or configuration files to arrange activities or mark completion. "
                 "When qq_intent is registered, read this scope's intentions with action=list, then create or "
                 "CAS-update concise goals, confirmed progress and next_step using the returned intent_id and "

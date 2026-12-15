@@ -68,6 +68,88 @@ class NativeProjectionCacheTests(unittest.TestCase):
             with self.assertRaises(activity.ActivityUnavailable):self.read()
             self.assertEqual(scan.call_count,2)
 
+    def test_tail_updates_open_calls_origin_and_rewrites_without_chat_bytes(self):
+        b = self.base
+        b.event('turn/start', {'turn': 2})
+        b.event('user/message', {'source': {'kind': 'plugin:dsh-lanya-observation'}, 'content': fixture.SECRET})
+        b.call('qq_decide', {'accepted': True}, args={'verdict': 'idle'}, turn=2)
+        result = b.rows.pop()
+        b.write()
+        pending = self.read()
+        self.assertEqual(pending[-1]['status'], 'pending')
+        for cached in activity._TOOL_CACHE._values.values():
+            self.assertNotIn(fixture.SECRET.encode(), cached[1])
+            self.assertNotIn(b'call-4', cached[1])
+        b.rows.append(result)
+        b.event('turn/end', {'turn': 2})
+        b.write()
+        with mock.patch.object(activity, '_json', wraps=activity._json) as parse:
+            records = self.read()
+            # Only two new event rows (arguments/result bodies are separate JSON).
+            self.assertEqual(sum(isinstance(row.args[0], bytes) and b'"seq":' in row.args[0]
+                                 for row in parse.call_args_list), 2)
+        self.assertEqual((records[-1]['trigger_origin'], records[-1]['status']), ('observation', 'accepted'))
+        self.assertEqual(pending[-1]['status'], 'pending')
+        rewritten = json.loads(json.dumps(result['data']))
+        rewritten['message']['content'] = []
+        seq = result['seq']
+        b.event('tool/result', rewritten, surfaceOp={'op': 'replace', 'startSeq': seq, 'endSeq': seq},
+                sourceEventSeqs=[seq])
+        b.write()
+        self.assertEqual(self.read(), records)
+        b.event('tool/result', rewritten, surfaceOp={'op': 'replace', 'startSeq': seq, 'endSeq': seq},
+                sourceEventSeqs=[seq])
+        b.write()
+        with self.assertRaises(activity.ActivityUnavailable):
+            self.read()
+
+    def test_rewritten_prefix_truncation_and_aggregate_limits_force_revalidation(self):
+        b = self.base
+        self.read()
+        b.call('qq_decide', {'accepted': True})
+        b.write()
+        with mock.patch.object(activity, 'MAX_ROWS', len(b.rows) - 1):
+            with self.assertRaisesRegex(activity.ActivityUnavailable, 'source_limit'):
+                self.read()
+        self.assertEqual(len(self.read()), 2)
+        old = b.path.read_bytes()
+        b.path.write_bytes(old.replace(b'Public fixture', b'Updated fixture'))
+        self.assertEqual(self.read()[0]['video']['title'], 'Updated fixture')
+        b.path.write_bytes(old.replace(b'"seq": 0', b'"seq": 7, "seq": 0'))
+        with self.assertRaisesRegex(activity.ActivityUnavailable, 'malformed_source'):
+            self.read()
+        b.rows.clear()
+        b.write()
+        self.assertEqual(self.read(), [])
+        b.header['id'] = 'someone-else'
+        b.write()
+        with self.assertRaisesRegex(activity.ActivityUnavailable, 'owner_mismatch'):
+            self.read()
+
+    def test_compressed_append_and_repacked_prefix_match_full_projection(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest('requires zstandard')
+        b = self.base
+        raw = b.path.read_bytes()
+        b.call('qq_decide', {'accepted': False})
+        full = b.write()
+        expected = self.read()
+        compress = zstandard.ZstdCompressor().compress
+        b.path = b.path.with_suffix('.zstd')
+        b.path.write_bytes(compress(raw))
+        self.assertEqual(len(self.read()), 1)
+        with b.path.open('ab') as stream:
+            stream.write(compress(full[len(raw):]))
+        self.assertEqual(self.read(), expected)
+        b.path.write_bytes(compress(full.replace(b'Public fixture', b'Repacked fixture')))
+        self.assertEqual(self.read()[0]['video']['title'], 'Repacked fixture')
+        with b.path.open('ab') as stream:
+            stream.write(compress(b'{"seq":4'))
+        with self.assertRaises(activity.ActivityUnavailable):
+            self.read()
+
     def test_changed_owner_and_lost_read_access_do_not_reuse_cache(self):
         self.read()
         with self.assertRaises(activity.ActivityUnavailable):

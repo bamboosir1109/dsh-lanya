@@ -62,6 +62,92 @@ class BudgetRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(budget.BudgetError, 'invalid_budget_cost_receipt'):
             self.run_op(origin='live', turn_key='d' * 64, operation='settle', receipt=receipt)
 
+    def test_ledger_refuses_hardlinked_wal_before_open_or_reuse(self):
+        self.configure(autonomy=3)
+        self.assertTrue(self.run_op()["allowed"])
+        other = self.root / "unrelated"
+        other.write_bytes(b"keep this intact")
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(suffix=suffix):
+                link = self.data / ("autonomy-budget.sqlite" + suffix)
+                os.link(other, link)
+                try:
+                    with self.assertRaisesRegex(budget.BudgetError, "unsafe_budget_path"):
+                        budget.LedgerWorker.binding()
+                    with self.assertRaisesRegex(budget.BudgetError, "unsafe_budget_path"):
+                        self.run_op(operation="check")
+                    self.assertEqual(other.read_bytes(), b"keep this intact")
+                finally:
+                    link.unlink()
+
+    def test_persistent_worker_rechecks_limits_owner_and_ledger_after_other_writers(self):
+        self.configure(autonomy=3)
+        budget.project_conf.load=lambda **kwargs:None
+        worker=budget.LedgerWorker()
+        self.addCleanup(worker.close)
+        def call(op="reserve",**extra):
+            return worker.run(json.dumps(dict(self.request,operation=op,**extra)).encode())
+        with patch.object(budget.time,"time",return_value=self.now/1000):
+            self.assertTrue(call()["allowed"])
+            if worker.connection is not None:
+                self.assertEqual(worker.connection.execute("PRAGMA synchronous").fetchone()[0],2)
+                self.assertEqual(worker.connection.execute("PRAGMA journal_mode").fetchone()[0],"wal")
+            self.assertTrue(call("check")["allowed"])
+            self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["reserved_cny"],0.05)
+            receipt=dict(api_cost_cny=0.9,start_seq=1,end_seq=2,calls=1,priced=True,budget_contract=budget.CONTRACT)
+            self.assertTrue(self.run_op(operation="settle",receipt=receipt)["settled"])
+            self.assertTrue(call("settle",receipt=receipt)["duplicate"])
+            self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["spent_cny"],0.9)
+            with self.assertRaisesRegex(budget.BudgetError,"owner_conflict"):
+                call("check",conversation_key="private:202")
+            self.configure(autonomy=0.9)
+            self.assertFalse(call(turn_key="f"*64)["allowed"])
+            self.configure(autonomy=3)
+            self.assertTrue(call(turn_key="f"*64)["allowed"])
+            self.configure(autonomy=0.9)
+            self.assertFalse(call(turn_key="c"*64)["allowed"])
+            worker.close()
+            self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["reserved_cny"],0.05)
+
+    def test_worker_crash_keeps_unsettled_reservation_and_never_doubles_spending(self):
+        self.configure(autonomy=3)
+        child = (
+            "import sys,os,json;sys.path.insert(0,sys.argv[1]);import budget_runtime as b;"
+            "b.project_conf.data_dir=lambda:sys.argv[2];b.project_conf.work_dir=lambda:sys.argv[3];"
+            "b.project_conf.get=lambda key,default=None:'fixture' if key=='decisions.agentPreset' else default;"
+            "b.project_conf.load=lambda **kwargs:None;b.time.time=lambda:int(sys.argv[4])/1000;"
+            "w=b.LedgerWorker();assert w.run(sys.stdin.buffer.read())['allowed'];os._exit(0)"
+        )
+        proc=subprocess.run([sys.executable,"-B","-c",child,str(REPO/"scripts"),str(self.data),str(self.root),str(self.now)],
+                            input=json.dumps(self.request).encode(),capture_output=True,timeout=15,
+                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertFalse(self.run_op(instance_id="d"*64)["allowed"])
+        info=budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]
+        self.assertEqual((info["spent_cny"],info["reserved_cny"],info["unknown_count"]),(0,0.05,1))
+        receipt=dict(api_cost_cny=0.9,start_seq=1,end_seq=2,calls=1,priced=True,budget_contract=budget.CONTRACT)
+        for again in (False,True):
+            self.assertEqual(self.run_op(operation="settle",receipt=receipt)["duplicate"],again)
+        with budget._transaction() as db:
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0],"ok")
+        self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["spent_cny"],0.9)
+
+    def test_worker_keeps_competing_reservations_within_daily_limit(self):
+        self.configure(autonomy=0.1)
+        budget.project_conf.load=lambda **kwargs:None
+        def reserve(i):
+            worker=budget.LedgerWorker()
+            try:
+                return [worker.run(json.dumps(dict(self.request,turn_key=hashlib.sha256(
+                    str((i,j)).encode()).hexdigest())).encode())["allowed"] for j in range(2)]
+            finally:
+                worker.close()
+        with patch.object(budget.time,"time",return_value=self.now/1000), ThreadPoolExecutor(4) as pool:
+            results=list(pool.map(reserve,range(4)))
+        self.assertEqual(sum(map(sum,results)),2)
+        info=budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]
+        self.assertEqual((info["reserved_cny"],info["unknown_count"]),(0.1,2))
+
     def test_snapshot_missing_is_read_only_and_not_historical_zero(self):
         value = budget.get_snapshot(self.now)
         self.assertEqual(value['schema'], 'unified-budget/v2')

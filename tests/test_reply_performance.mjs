@@ -111,6 +111,35 @@ test('timeout and mismatched response never trigger a transparent second request
   await assert.rejects(read(scope, { timeout: 150 }), /unavailable/)
 })
 
+test('cold live context overlaps budget imports without submitting or duplicating a transaction', async t => {
+  const { dir, adapter } = helpers(t)
+  const capability = path.join(dir, 'runtime_capabilities.py')
+  const ledger = path.join(dir, 'budget_runtime.py')
+  adapter.config.budgetRuntimeScript = ledger
+  for (const name of ['project_conf.py', 'panel_autonomy.py', 'life_brief.py', 'life_state.py']) {
+    fs.writeFileSync(path.join(dir, name), '')
+  }
+  const fake = [
+    'import os,sys,json',
+    'from pathlib import Path',
+    'from reply_worker import serve',
+    'def run(raw):',
+    '    with open(Path(__file__).with_suffix(".calls"), "a") as f: f.write("x")',
+    '    return {"pid":os.getpid()}',
+    'serve(run,65536)',
+  ].join('\n')
+  for (const script of [capability, ledger]) fs.writeFileSync(script, fake)
+  await Promise.all([1, 2].map(() => adapter.readTrustedHelper(capability, { context_mode: 'live_chat' })))
+  const pool = adapter.replyHelpers.get('budget_runtime.py')
+  assert.equal(pool.size, 1)
+  const expectedPid = [...pool][0].child.pid
+  const marker = path.join(dir, 'budget_runtime.calls')
+  assert.equal(fs.existsSync(marker), false)
+  const response = await adapter.readTrustedHelper(ledger, { operation: 'reserve' })
+  assert.equal(response.pid, expectedPid)
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'x')
+})
+
 test('a running budget helper rechecks its owner even when the script did not change', async t => {
   const { dir, adapter } = helpers(t)
   const config = path.join(dir, 'project.json')

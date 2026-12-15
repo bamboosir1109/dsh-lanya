@@ -345,7 +345,7 @@ test('edits made while a save is waiting remain dirty after its old response', a
   assert.equal(h.context.dirtyPages.has('persona'), true)
 })
 
-const LOADERS = ['refreshOverview', 'loadBili', 'loadLive', 'loadAutonomySettings', 'loadActivityBudget', 'loadBudget', 'loadTools',
+const LOADERS = ['refreshOverview', 'loadReplyTimes', 'loadBili', 'loadLive', 'loadAutonomySettings', 'loadActivityBudget', 'loadBudget', 'loadTools',
   'loadMemes', 'loadMemoryOverview', 'loadMemoryDiary', 'loadFiles', 'loadWorks', 'loadSchedule', 'loadConversationPolicy',
   'loadNapcat', 'loadQQBackendPage', 'loadQQBackendSettings', 'loadPersona', 'loadConfig', 'loadBrand', 'loadSystem', 'loadMemeConfig', 'loadBiliCred']
 function refreshHarness(extra = {}) {
@@ -527,6 +527,31 @@ test('actual boot polls the visible records every fifteen seconds and pauses whi
   h.context.document.hidden = false
   h.events.get('visibilitychange')(); await Promise.resolve(); await Promise.resolve()
   assert.equal(h.counts.get('loadBili'), 3)
+  assert.equal(h.counts.get('refreshOverview'), 1)
+  assert.deepEqual(h.args.get('refreshOverview'), [true])
+  h.context.goto('overview')
+  assert.equal(h.counts.get('refreshOverview'), 2)
+  assert.deepEqual(h.args.get('refreshOverview'), [])
+})
+
+test('overview paints unverified metadata first and ignores a late preview after navigation', async () => {
+  const slow = deferred(), calls = [], rendered = []
+  const h = harness({ functions: ['refreshOverview'], extra: {
+    overviewGeneration: 0, overviewVerifiedAt: 0, renderOverview: data => rendered.push(data),
+    renderVoiceStatus() {}, loadActivityBudget: async () => {}, api: async path => {
+      calls.push(path)
+      if(calls.length === 1) return slow.promise
+      return path.endsWith('preview=1') ? 'preview' : 'verified'
+    }
+  }})
+  const background = h.context.refreshOverview(true)
+  await h.context.refreshOverview()
+  slow.resolve('late')
+  await background
+  assert.deepEqual(calls, ['/state?preview=1', '/state?preview=1', '/state'])
+  assert.deepEqual(rendered, ['preview', 'verified'])
+  await h.context.refreshOverview()
+  assert.deepEqual(rendered, ['preview', 'verified', 'verified'])
 })
 
 test('first memory status render uses the real top-level selection initialization before a file response', async () => {
@@ -544,15 +569,23 @@ test('first memory status render uses the real top-level selection initializatio
 
 const RECORD_HELPERS = ['recordOpenDetails', 'recordDetails', 'recordText', 'recordState', 'recordContent', 'recordReply', 'biliRecordTime', 'biliVideoLink']
 const BILI_RENDERERS = [...RECORD_HELPERS, 'renderMainBili']
-const ACTIVITY_RENDERERS = [...RECORD_HELPERS, 'renderActivityHistory', 'renderAutonomyPlans']
+const ACTIVITY_RENDERERS = [...RECORD_HELPERS, 'renderActivityHistory', 'renderAutonomyPlans', 'showPlanProgress']
 const JOURNAL_READERS = ['biliRecordTime', 'activityJournalStatus', 'loadActivityJournal']
 const treeText = node => [node.textContent || '', ...node.children.map(treeText)].join(' ')
 
 test('autonomy plans are plain agent reports and unavailable refresh cannot keep stale plans', () => {
-  const h = harness({ functions: ['renderAutonomyPlans'] })
+  const episode='e'.repeat(32)
+  const h = harness({ functions: ['renderAutonomyPlans','showPlanProgress'],
+    extra:{recentExploration:[{episode,started:1800000000100,description:'已核实第 2 步'}]} })
+  h.context.document.querySelectorAll=()=>h.node('autonomyPlansList').children.flatMap(
+    row=>row.children.filter(child=>child.dataset?.episode))
   h.context.renderAutonomyPlans({schema:'dsh-autonomy-plans-panel/v1',read_only:true,private:true,
     summary_is_agent_report:true,status:'ok',plans:[{role:'primary',status:'active',goal:'<img src=x onerror=bad()>',
-      reason:'想看看',next_step:'读取真实资料',agent_summary:'尚未完成',updated_at:1800000000000}]})
+      episode,reason:'想看看',next_step:'读取真实资料',agent_summary:'尚未完成',updated_at:1800000000000}]})
+  assert.match(treeText(h.node('autonomyPlansList')), /已核实第 2 步/)
+  h.context.recentExploration=[]
+  h.context.showPlanProgress()
+  assert.doesNotMatch(treeText(h.node('autonomyPlansList')), /已核实第 2 步/)
   assert.match(treeText(h.node('autonomyPlansList')), /<img src=x onerror=bad\(\)>/)
   assert.doesNotMatch(h.node('autonomyPlansList').innerHTML, /<img/)
   assert.match(h.node('autonomyPlansNote').textContent, /不代表事情已经完成/)
@@ -1083,6 +1116,52 @@ test('unavailable budget and failed refresh retain the previous editable values 
   assert.equal(h.node('budgetSave').disabled, true)
   assert.equal(h.node('mState').textContent, '预算状态未确认')
   assert.match(h.node('moneyOut').textContent, /读取失败/)
+})
+
+test('the money page shows live limits while the historical chart is pending and ignores stale previews',async()=>{
+  const pending=deferred(), preview=deferred(), paths=[]
+  const confirmed=budgetData({daily_spending:spendingData([spendingDay('2026-11-01')])})
+  const h=harness({functions:BUDGET_RENDERERS.concat('loadBudget'),extra:{
+    api:async path=>{paths.push(path);return path==='/budget'?pending.promise:preview.promise}
+  }})
+  const loading=h.context.loadBudget(false)
+  preview.resolve({ok:true,budget:budgetData()})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.node('bAutonomy').value,'1')
+  assert.match(h.node('mDailyAvailability').textContent,/正在核对/)
+  assert.doesNotMatch(h.node('mDailyTotal').textContent,/¥/)
+  h.node('bAutonomy').value='0.7';h.context.pageEdits.set('money',1)
+  pending.resolve({ok:true,budget:confirmed})
+  await loading
+  assert.equal(h.node('mDailyTotal').textContent,'¥1.0200')
+  assert.equal(h.node('bAutonomy').value,'0.7')
+  await h.context.loadBudget(true)
+  assert.deepEqual(paths,['/budget/summary','/budget','/budget'])
+  const late=deferred()
+  h.context.budgetSettingsRevision=null
+  h.context.api=async path=>path==='/budget'?{ok:true,budget:confirmed}:late.promise
+  await h.context.loadBudget(false)
+  const live=h.node('mDailyAvailability').textContent
+  late.resolve({ok:true,budget:budgetData()})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.node('mDailyAvailability').textContent,live)
+})
+
+test('saving limits invalidates previews still waiting alongside the full ledger',async()=>{
+  const late=deferred(), paths=[]
+  const h=harness({functions:API_FUNCTIONS,extra:{currentPage:'money'},fetch:async (url,req)=>{
+    if(req.method==='POST') return response({ok:true})
+    paths.push(url)
+    return paths.length===1 ? late.promise : response({ok:true,budget:{availability:'available',revision:'fresh'}})
+  }})
+  const first=h.context.api('/budget/summary',null,true)
+  await h.context.api('/budget',{method:'POST'})
+  const newer=await h.context.api('/budget/summary',null,true)
+  assert.equal(paths.length,2)
+  assert.equal(newer.budget.revision,'fresh')
+  late.resolve(response({ok:true,budget:{availability:'available',revision:'stale'}}))
+  await first
+  assert.equal(h.context.recordRequests.size,0)
 })
 
 test('a late read cannot reset budget fields that were edited while it was waiting', async () => {

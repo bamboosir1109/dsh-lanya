@@ -1,5 +1,5 @@
 """Local panel adapter for androidd's single-slot queue. Never invokes ADB."""
-import errno
+from runtime_capabilities import lock_held as worker_running
 import hashlib
 import json
 import math
@@ -21,35 +21,7 @@ class PanelAndroidError(ValueError):
         self.code, self.http_status = code, http_status
 
 
-def worker_running(path):
-    """Probe the OS lock, never mistake a leftover lock file for a worker."""
-    try:
-        stream = Path(path).open("r+b")
-    except FileNotFoundError:
-        return False
-    with stream:
-        locked = False
-        try:
-            if os.name == "nt":
-                import msvcrt
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            locked = True
-            return False
-        except OSError as error:
-            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                return True
-            raise
-        finally:
-            if locked:
-                if os.name == "nt":
-                    stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(stream, fcntl.LOCK_UN)
+
 
 
 class AndroidPanel:

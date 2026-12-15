@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.306 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.307 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> 当前为 **v1.4.0-dev.306 开发预览**。修复 DSH 0.3 在私聊、群提及和漏回补偿时因推理强度冲突而拒绝请求的问题。参阅 [QQ 回复排查](docs/INTERACTION-RELIABILITY.md#普通文字的单次决定)和[桌面版恢复步骤](docs/MAINTENANCE.md#桌面版升级后的检查)。另见[聊天语气](docs/persona.example.md)、[记忆与日记](docs/MEMORY.md)、[安卓操作](docs/ANDROID.md)和 [main 安装说明](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> 当前为 **v1.4.0-dev.307 开发预览**。在「自主活动 → 日常探索」启用独立网页或安卓。主模型可自己选一段读物、试几步游戏，收到 QQ 来信先让路，回来再核对进度。桌面仅支持你主动交出的专用画板。见[开启与暂停](docs/LEISURE.md)、[回复排查](docs/INTERACTION-RELIABILITY.md)、[记忆与日记](docs/MEMORY.md)和 [main 安装说明](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
 > 这是插件与配套服务的集成包，QQ 后端、B 站及语音引擎需分别安装配置，详见[组件接入表](docs/INTEGRATIONS.md)。
 >
@@ -81,7 +81,7 @@
   </tr>
   <tr>
     <td valign="top"><h3>🎭 真实表情与自然接话</h3>按已有标签选择真实表情，可只发图，一轮最多一张。合并近期输入判断接话或安静，支持引用理解、持续静默和恢复。<br><br><a href="docs/INTERACTION-RELIABILITY.md">了解会话链路 →</a></td>
-    <td valign="top"><h3>🌤 自主活动与工具</h3>结合兴趣、记忆与近况，选择浏览、游戏或主动联系。浏览器与 Android 截图操作按环境接入，休息、预算、静默与联系间隔继续生效。<br><br><a href="docs/CAPABILITIES.md">了解自主工具 →</a></td>
+    <td valign="top"><h3>🌤 自主活动与工具</h3>从最近的兴趣出发，读文章、在模拟器里探索应用，或继续一局 2048。控制台能看到实际棋盘、动作结果和待办，随时可以暂停。<br><br><a href="docs/LEISURE.md">了解日常探索 →</a></td>
   </tr>
   <tr>
     <td valign="top"><h3>🧩 按需组合与扩展</h3>DSH 插件、QQ 连接、本机执行器与外部插件分别接入。复用同一主 LLM、可信能力上下文和会话边界，为自己的角色增添工具与服务。<br><br><a href="#integrations">查看集成方式 →</a></td>
@@ -141,7 +141,8 @@ QQ 群 / 私聊 ── QQ 后端 ── 主 LLM ── 工具与自主活动
 | 记忆与日记 | 对接 **memento**，支持同会话追问、主私聊按日期回忆日记、可塑注释、筛选与可恢复整理 |
 | B 站 | 对接 **dsh-bili-scroll** 与配套内容工具，读取字幕、画面与互动通知 |
 | 语音表达 | 对接本地 **GPT-SoVITS**，合成校验后再发送到当前 QQ 会话 |
-| 更多本机工具 | 独立浏览器、2048、真实 Android 截图操作；按需安装并核对可用状态 |
+| 网页与游戏 | 专用 Chromium 阅读公开网页，2048 校验棋盘与得分，重开后按可靠存档继续 |
+| 安卓与桌面 | [可见的 Android 模拟器](docs/ANDROID.md)、中文输入回读、应用授权与撤销、需本人交接的 Windows 画板 |
 
 扩展沿用 DSH 的插件与工具机制，结合本项目的可信能力说明、本机执行器和活动记录接入。新的平台动作仍需实现对应适配并验证权限、结果与故障处理；没有默认附带任意插件的自动兼容。
 
@@ -181,7 +182,7 @@ dsh plugin --profile desktop add ("link:" + $repo)
 
 ### 03 · 启动，核对真实收件
 
-按安装手册启动，在 `http://127.0.0.1:19388/lanya-panel.html` 打开控制台，查看「QQ 接入」和「部件与插件」，再用自己的 QQ 客户端核对消息。
+按安装手册启动，在 `http://127.0.0.1:19388/lanya-panel.html` 打开控制台。在「QQ 接入」查看连接，在「部件与插件 → QQ 回复耗时」分开查看管理员私聊、好友私聊和群里 @ 的等待时间。实际显示请用收件端 QQ 核对。
 
 安装器只复制文件。**拉取源码 → 部署本机服务 → 加载 DSH 插件**需要分别完成，刷新页面不会升级常驻进程。升级前阅读[维护手册](docs/MAINTENANCE.md)，保留自己的身份、人设与运行配置。
 

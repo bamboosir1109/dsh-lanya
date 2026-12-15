@@ -56,6 +56,20 @@ class MindScheduleTests(unittest.TestCase):
     def state(self):
         return json.loads(Path(self.mind.MIND).read_text(encoding="utf-8"))
 
+    def test_protected_opportunity_uses_one_current_device_guide_and_keeps_groups_separate(self):
+        location = Path(self.mind.DATA) / "leisure.sqlite3"
+        location.parent.mkdir(parents=True, exist_ok=True)
+        self.assertIn("android_phone", self.mind._observation_payload({}, [])["instruction"])
+        location.touch()
+        primary = self.mind._observation_payload({}, [])["instruction"]
+        for hint in ("life_activity", "intent_id", "resume", "observe", "remind", "tool_action", "bili_observe_video"):
+            self.assertIn(hint, primary)
+        for word in ("android_phone", "agent_navigation", "activity-notes"):
+            self.assertNotIn(word, primary)
+        self.assertNotIn("life_activity", self.mind._observation_payload({}, [], primary=False)["instruction"])
+        self.ask.assert_not_called()
+        self.deliver.assert_not_called()
+
     def test_autonomous_payload_offers_private_social_choice_without_changing_group_or_send_authority(self):
         primary = self.mind._observation_payload({"plan": None, "mood": "fixture"}, [], primary=True)
         group = self.mind._observation_payload({"plan": None, "mood": "fixture"}, [], primary=False)

@@ -25,6 +25,25 @@ class PanelHealthTests(unittest.TestCase):
         self.assertEqual(health.validate('/autonomy', dict(ok=True, autonomy=dict(
             mode='unified', status='scheduled', scheduler_verified=True, consumer_verified=False))), 'degraded')
 
+    def test_private_panel_readers_validate_device_setup_and_sample_count(self):
+        devices = dict(browser=True, android=True, desktop=False)
+        data = dict(schema='dsh-leisure/v1',revision=1,settings=dict(devices,paused=False),
+                    installed=devices,permissions=[],requests=[],activity=[],workers={})
+        timing = dict(ok=True, since_ms=1, until_ms=86400001, channels={}, partial=False)
+        for route, payload in [('/leisure',dict(ok=True,leisure=data)),('/reply-times',timing)]:
+            self.assertIn(route,health.ROUTES)
+            with self.assertRaises(ValueError):
+                health.validate(route,dict(ok=True))
+            self.assertEqual(health.validate(route,payload),'healthy')
+        data['installed']['android']=False
+        self.assertEqual(health.validate('/leisure',dict(ok=True,leisure=data)),'degraded')
+        sample=dict(samples=2,p50_ms=500,p95_ms=None)
+        timing['channels']['friend']=dict(long_open=1,accepted=sample)
+        self.assertEqual(health.validate('/reply-times',timing),'degraded')
+        sample['p95_ms']=900
+        with self.assertRaises(ValueError):
+            health.validate('/reply-times',timing)
+
     def test_screenshot_freshness_and_voice_engine_are_separate_from_delivery(self):
         frame = dict(ok=True, status='observed', shot_id='frame', age_seconds=1, max_age=10, width=9, height=16)
         self.assertEqual(health.validate('/android/status', frame), 'healthy')

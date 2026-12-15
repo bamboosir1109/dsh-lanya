@@ -46,7 +46,9 @@ class InstallTests(unittest.TestCase):
         for relative in ("lanya-panel-server.py", "make_snapshots.py", "meme_sources.py",
                          "project_conf.py", "project_conf.ps1", "mind.py", "groupwatch.prompt.txt",
                          "budget_runtime.py", "budget_reports.py", "budget-native-report.mjs", "panel_autonomy.py",
-                         "panel_activity.py", "activity_journal.py"):
+                         "panel_activity.py", "activity_journal.py", "life_executor.py", "life_android.py",
+                         "life_state.py", "life_brief.py", "life_browser.py", "life_board.py", "life_guard.py",
+                         "life_reader.py", "life_desktop.py", "life_panel.py"):
             self.assertTrue((runtime / relative).is_file(), relative)
         for name in ("lanya-panel.html", "theme-light.css", "phone.html"):
             self.assertTrue((data / "made" / name).is_file(), name)
@@ -59,7 +61,7 @@ class InstallTests(unittest.TestCase):
         settings["panelPort"] = 23456
         project.write_text(json.dumps(settings), encoding="utf-8")
         protected = [project, runtime / "persona.md", data / "lanya-config.json",
-                     data / "lanya-tunables.json", data / "activities.json"]
+                     data / "lanya-tunables.json", data / "activities.json", data / "leisure.sqlite3"]
         for path in protected[1:]:
             path.write_text("local sentinel content\n", encoding="utf-8")
         before = {path: path.read_bytes() for path in protected}

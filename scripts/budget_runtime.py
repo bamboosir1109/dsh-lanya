@@ -149,12 +149,30 @@ def _clock(now=None):
     return now, dt.datetime.fromtimestamp(now / 1000, TIMEZONE).date().isoformat()
 
 
+def _ledger_files(path, *, missing=False):
+    """Check the database and every adjacent file SQLite may open. A check-only call creates none."""
+    path = _ordinary(path, missing=missing)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            info = Path(str(path) + suffix).lstat()
+        except FileNotFoundError:
+            if suffix or missing:
+                continue
+            raise BudgetError() from None
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                getattr(info, "st_file_attributes", 0) & 0x400):
+            raise BudgetError("unsafe_budget_path")
+    return path
+
+
 def _connect(write=False):
     _, path = _paths()
-    _ordinary(path, missing=write)
+    path = _ledger_files(path, missing=write)
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(str(path), timeout=5)
+        # A turn may have a real external effect. Keep each committed reservation durable in WAL, too.
+        connection.execute("PRAGMA synchronous=FULL")
     else:
         connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=5)
     connection.row_factory = sqlite3.Row
@@ -187,9 +205,11 @@ def _validate_db(connection, create=False, schema=SCHEMA):
 
 
 @contextmanager
-def _transaction(write=False):
-    connection = _connect(write)
+def _transaction(write=False, *, existing=None):
+    connection = existing if existing is not None else _connect(write)
     try:
+        if existing is not None:
+            connection.execute('PRAGMA query_only=' + ('OFF' if write else 'ON'))
         connection.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         _validate_db(connection, create=write)
         yield connection
@@ -197,7 +217,8 @@ def _transaction(write=False):
     finally:
         if connection.in_transaction:
             connection.rollback()
-        connection.close()
+        if existing is None:
+            connection.close()
 
 
 def _bucket_summary(connection, config, day, owner, category):
@@ -341,7 +362,7 @@ def _owner(request):
     return _hash(normalized(os.path.abspath(cwd)) + '\0' + normalized(preset.strip())), scope, 'autonomy' if origin == 'observation' else scope.split(':')[0]
 
 
-def operate(request, now=None):
+def operate(request, now=None, *, _session=None):
     # A still-running v1 adapter cannot silently add USD-labelled receipts after
     # the one-time change of this project's nominal amount convention.
     if not isinstance(request, dict) or not _is_contract(request.get('budget_contract')):
@@ -389,7 +410,7 @@ def operate(request, now=None):
     operation = request['operation']
     # A send check observes committed state. Taking the writer slot here
     # would queue every message part behind unrelated reservations and settlements.
-    with _transaction(write=operation != 'check') as connection:
+    with _transaction(write=operation != 'check', existing=_session) as connection:
         config, revision = _config()
         row = connection.execute('SELECT * FROM budget_turns WHERE turn_key=?', (key,)).fetchone()
         if row and (row['owner_hash'] != owner or row['scope_hash'] != _hash(scope) or row['category'] != category):
@@ -682,11 +703,70 @@ def migrate_cny(expected_fingerprint, archive_dir):
         connection.close()
 
 
-def _worker_request(raw):
-    # project_conf normally caches for the lifetime of a one-shot script.
-    # Always re-establish the owner before opening a new ledger transaction.
-    project_conf.load(reload=True)
-    return operate(json.loads(raw.decode('utf-8')))
+class LedgerWorker:
+    """Keep the local WAL open while the serial pipe is active, never cache a decision or a balance."""
+    def __init__(self):
+        self.connection = self.identity = None
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+        self.connection = self.identity = None
+
+    @staticmethod
+    def binding():
+        path = _ledger_files(_paths()[1])
+        info = path.stat()
+        if info.st_nlink != 1 or not info.st_ino:
+            raise BudgetError("unsafe_budget_path")
+        return path, info.st_dev, info.st_ino
+
+    def keep_open(self):
+        identity = self.binding()
+        path = identity[0]
+        if os.name != "nt":
+            return
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path.anchor)) != 3:
+            return  # Never switch a network share or removable installation.
+        # Only after a normal, validated v2 write. V1 migration, snapshots and read-only checks do not opt in.
+        db = sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=0.05, isolation_level=None)
+        try:
+            _validate_db(db)
+            db.execute("PRAGMA synchronous=FULL")
+            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal":
+                db.execute("PRAGMA busy_timeout=5000")
+                db.row_factory = sqlite3.Row
+                if self.binding() == identity:
+                    self.connection, self.identity = db, identity
+        finally:
+            if self.connection is not db:
+                db.close()
+
+    def run(self, raw):
+        # Always re-read project, amount limits, owner and ledger within the original per-turn transaction.
+        project_conf.load(reload=True)
+        request = json.loads(raw.decode('utf-8'))
+        if self.connection is not None:
+            try:
+                if self.binding() != self.identity:
+                    self.close()
+            except (OSError, BudgetError):
+                self.close()
+                raise
+        try:
+            result = operate(request, _session=self.connection)
+        except BaseException:
+            self.close()
+            raise
+        if self.connection is None and (result.get("bound") or
+                result.get("allowed") and request.get("operation") == "reserve"):
+            try:
+                self.keep_open()
+            except (OSError, ValueError, sqlite3.Error):
+                # A busy file cannot invalidate a reservation that has already committed.
+                self.close()
+        return result
 
 
 def main():
@@ -720,7 +800,11 @@ def main():
 if __name__ == '__main__':
     if sys.argv[1:] == ['--reply-worker']:
         from reply_worker import serve
-        raise SystemExit(serve(_worker_request, 65536))
+        worker = LedgerWorker()
+        try:
+            raise SystemExit(serve(worker.run, 65536))
+        finally:
+            worker.close()
     try:
         main()
     except Exception as error:

@@ -1022,6 +1022,45 @@ test('Meituan checkout is a private administrator handoff and pauses model scree
   assert.equal(h.calls.length, 0)
 })
 
+test('guarded Android privacy handoff survives pause and blocks device reads and duplicate login help', async t => {
+  const h = await setup(t)
+  await cadenceFixture(h)
+  const adapter = h.bridge.lanyaPolicy
+  const guide = adapter.runtimeCapabilities
+  let paused = false
+  adapter.runtimeCapabilities = async (scope, owner) => {
+    const result = await guide(scope, owner)
+    result.tools.android = paused ? { automation:'operator_only' } : { agent_tool:'life_activity' }
+    result.tools.life_activity = { tool:'life_activity', enabled:paused ? [] : ['android'], paused }
+    return result
+  }
+  const order = h.tools.get('android_order_review')
+  const play = h.tools.get('life_activity')
+  let legacyLookups = 0
+  adapter.intentPlanner.store.loginHelp = () => {
+    legacyLookups++
+    return [{ app:'meituan', purpose:'unrelated device task', state:'pending' }]
+  }
+  const admin = await h.receive({ text:'美团结算 20元' })
+  assert.doesNotMatch(admin.messages.at(-1).content[0].text, /<android_login_help>|unrelated device task/)
+  const turn = h.start(admin)
+  assert.equal((await order.execute({ action:'begin' }, h.exec(admin))).order_placed, false)
+  await h.decide(admin,'tool_action')
+  adapter.readTrustedHelper = async () => assert.fail('handoff cannot read or interact with the app')
+  await assert.rejects(play.execute({ device:'android', action:'observe' }, h.exec(admin)), { reason:'android_checkout_private' })
+  const legacy = await h.tools.get('android_phone').execute({action:'ask_owner',app:'meituan'},h.exec(admin))
+  assert.equal(legacy.code,'use_guarded_life_activity')
+  await h.end(admin,turn)
+  paused = true
+  const done = await h.receive({text:'已退出美团结算'})
+  assert.doesNotMatch(done.messages.at(-1).content[0].text, /<android_login_help>|unrelated device task/)
+  assert.equal(legacyLookups, 0)
+  const ending = h.start(done)
+  assert.equal((await order.execute({action:'end'},h.exec(done))).status,'closed')
+  await h.end(done,ending)
+  assert.equal(h.calls.length,0)
+})
+
 test('a primary opportunity can browse Android, request manual login once, and resume with fresh evidence', async t => {
   const h = await setup(t)
   const clock = await cadenceFixture(h)
@@ -1319,4 +1358,223 @@ test('voice subprocess follows the invoking AbortSignal and is not automatically
   await assert.rejects(pending, error => error.name === 'AbortError')
   assert.equal(fs.readFileSync(marker, 'utf8'), 'one inert attempt')
   assert.equal(h.calls.length, 0)
+})
+
+
+test('life activity binds the private actor, current view, plan, same call and prompt interruption', async t => {
+  const h = await setup(t)
+  const clock = await cadenceFixture(h)
+  const adapter = h.bridge.lanyaPolicy
+  // Rebind the store to the fixture clock just like an adapter created on that date.
+  adapter.intentPlanner.store = new adapter.intentPlanner.constructor(adapter).store
+  const jobs = []
+  const tool = h.tools.get('life_activity')
+  const hold = deferred()
+  adapter.readTrustedHelper = async (script, input, options) => {
+    jobs.push(input)
+    assert.equal(path.basename(script), 'life_executor.py')
+    const owner = await adapter.trustedOwner(input.conversation_key)
+    const common = { schema:'dsh-leisure-result/v1', owner, conversation_key:input.conversation_key }
+    if (input.job.action === 'interrupt') return { ...common, status:'cancelled' }
+    if (input.job.action === 'scroll') {
+      hold.resolve()
+      await new Promise((resolve,reject) => options.signal.addEventListener('abort', () => reject(new Error('pause'))))
+    }
+    return { ...common, status:'observed', receipt:input.call, view:input.call, episode:input.plan }
+  }
+  const phase = await opportunity(h)
+  const call = (args, exec=h.exec(phase.chat)) => tool.execute(args,exec)
+  const start = { action:'observe', device:'browser' }
+  await assert.rejects(call(start), { reason:'decision_required' })
+  await h.decide(phase.chat,'tool_action')
+  await assert.rejects(call({ action:'claim' }), { reason:'primary_private_activity_required' })
+  await assert.rejects(call({ ...start, intent_id:'f'.repeat(64) }), { reason:'activity_plan_changed' })
+  const plan = await h.tools.get('qq_intent').execute({ action:'create',goal:'试试视频中的棋局',
+    reason:'从片段里看到一种走法', next_step:'只走一步', status:'active' }, h.exec(phase.chat))
+  const args = { ...start, intent_id:plan.intent.intent_id }
+  const exec=h.exec(phase.chat)
+  const first = await call(args,exec)
+  assert.deepEqual(await call(args,exec),first)
+  assert.equal(jobs.length,1)
+  assert.match(first.episode,/^[a-f0-9]{32}$/)
+  assert.ok(!JSON.stringify(jobs).includes(plan.intent.goal))
+  await assert.rejects(call({ ...args, action:'start_game' },exec),/parameters changed/)
+  await assert.rejects(call({ device:'android', action:'move', expected:first.view }),
+    { reason:'activity_current_view_required' })
+  const step = await call({ device:'browser', action:'play', expected:first.view, steps:1 })
+  assert.equal(step.episode, first.episode)
+  await assert.rejects(call({ device:'browser',action:'play',expected:first.view }),
+    { reason:'activity_current_view_required' })
+  const work=call({ device:'browser', action:'scroll', expected:step.view })
+  await hold.promise
+  assert.equal(adapter.leisureActive.size,1)
+  const friend = await h.receive({ scope:'private:205', text:'new question' })
+  const incoming=h.start(friend)
+  assert.equal((await work).code,'interrupted')
+  assert.equal(adapter.leisureActive.size,0)
+  assert.equal(jobs.at(-1).job.action,'interrupt')
+  await assert.rejects(call(start),{ reason:'activity_paused_or_busy' })
+  await h.decide(friend,'reply',{ text:'先说这件事' })
+  await h.end(friend,incoming)
+  await phase.end()
+  await phase.completion
+  assert.equal(h.calls.length,1)
+  assert.equal(String(h.calls[0].params.user_id),'205')
+  clock.advance(180000)
+  const group=await h.receive({scope:'group:207'})
+  const gt=h.start(group)
+  await assert.rejects(tool.execute(start,h.exec(group)),{reason:'primary_private_activity_required'})
+  await h.decide(group,'idle')
+  await h.end(group,gt)
+})
+
+test('life reminder is deferred before transport, claimed once and never duplicated after acceptance', async t => {
+  const h = await setup(t)
+  const clock = await cadenceFixture(h)
+  const adapter = h.bridge.lanyaPolicy
+  const tool=h.tools.get('life_activity')
+  const id='c'.repeat(32)
+  let state='pending'
+  const requests=[]
+  adapter.readTrustedHelper=async (_script,input) => {
+    const {action,outcome}=input.job
+    requests.push(action)
+    const owner=await adapter.trustedOwner(input.conversation_key)
+    const common={ schema:'dsh-leisure-result/v1',owner,conversation_key:input.conversation_key }
+    if(action==='settle') {
+      assert.equal(state,'attempting')
+      state=outcome
+      return { ...common,status:'notice',notice:{status:state} }
+    }
+    if(state!=='pending') return { ...common,status:'unavailable',code:'notice_not_pending' }
+    if(action==='claim') state='attempting'
+    return { ...common,status:'notice',notice:{id,target:'android:org.example.test',kind:'login'} }
+  }
+  const ask = chat=>tool.execute({action:'remind',id},h.exec(chat))
+  const first=await opportunity(h)
+  const check=adapter.checkBudget
+  try {
+    adapter.checkBudget=async()=>{throw new Error('stopped before transport')}
+    await assert.rejects(ask(first.chat),/stopped before transport/)
+  } finally {adapter.checkBudget=check}
+  assert.equal(state,'pending')
+  assert.equal(h.calls.length,0)
+  await h.decide(first.chat,'idle')
+  await first.end()
+  await first.completion
+  clock.advance(180000)
+  const review=await opportunity(h)
+  const transmit=h.deps.connection.call
+  let claimed=false
+  h.deps.connection.call=(action,params)=>{
+    if(/^send_/.test(action)) claimed=state==='attempting'
+    return transmit(action,params)
+  }
+  const result=await ask(review.chat)
+  assert.equal(result.status,'sent')
+  assert.equal(claimed,true)
+  assert.equal(state,'sent')
+  assert.deepEqual(requests.slice(-3),['peek','claim','settle'])
+  assert.equal(h.calls.length,1)
+  assert.doesNotMatch(JSON.stringify(h.calls[0].params.message),/org\.example|密码|验证码|attempting|receipt/)
+  await assert.rejects(ask(review.chat),{reason:'pending_notice_required'})
+  await review.end()
+  await review.completion
+  clock.advance(3_700_000)
+  const next=await opportunity(h)
+  assert.notEqual((await ask(next.chat)).status,'sent')
+  await h.decide(next.chat,'idle')
+  await next.end()
+  await next.completion
+  assert.equal(h.calls.length,1)
+})
+
+test('life activity yields to another chat between tools and requires a fresh opportunity', async t => {
+  const h = await setup(t)
+  const clock = await cadenceFixture(h)
+  const adapter = h.bridge.lanyaPolicy
+  const tool = h.tools.get('life_activity')
+  const jobs = []
+  adapter.readTrustedHelper = async (script, input) => {
+    assert.equal(path.basename(script),'life_executor.py')
+    jobs.push(input.job.action)
+    return { schema:'dsh-leisure-result/v1', owner:await adapter.trustedOwner(input.conversation_key),
+      conversation_key:input.conversation_key, status:'observed', receipt:input.call, view:input.call }
+  }
+  const observe = { device:'browser', action:'observe' }
+  const pause = async () => {
+    const friend = await h.receive({ scope:'private:206', text:'another question' })
+    const turn = h.start(friend)
+    await h.decide(friend,'reply',{ text:'我看到了' })
+    await h.end(friend,turn)
+  }
+  for (const beforeFirst of [false, true]) {
+    const phase = await opportunity(h)
+    await h.decide(phase.chat,'tool_action')
+    const exec = h.exec(phase.chat)
+    const first = beforeFirst ? null : await tool.execute(observe,exec)
+    assert.equal(adapter.leisureActive?.size || 0,0)
+    await pause()
+    if (first) {
+      assert.deepEqual(await tool.execute(observe,exec),first)
+      await assert.rejects(tool.execute({ device:'browser', action:'play', steps:1, expected:first.view },
+        h.exec(phase.chat)), { reason:'activity_paused_or_busy' })
+    }
+    await assert.rejects(tool.execute(observe,h.exec(phase.chat)), { reason:'activity_paused_or_busy' })
+    assert.deepEqual(jobs,['observe'])
+    await phase.end()
+    await phase.completion
+    clock.advance(180000)
+  }
+  const fresh = await opportunity(h)
+  await h.decide(fresh.chat,'tool_action')
+  assert.equal((await tool.execute(observe,h.exec(fresh.chat))).status,'observed')
+  assert.deepEqual(jobs,['observe','observe'])
+  await fresh.end()
+  await fresh.completion
+  assert.equal(h.calls.length,2)
+})
+
+test('life activity teaches the two board commands and preserves the view only on local form mistakes', async t => {
+  const h = await setup(t)
+  await cadenceFixture(h)
+  const adapter = h.bridge.lanyaPolicy
+  const phase = await opportunity(h)
+  await h.decide(phase.chat,'tool_action')
+  const tool = h.tools.get('life_activity')
+  const call = (args, exec=h.exec(phase.chat)) => tool.execute(args,exec)
+  const jobs = []
+  adapter.readTrustedHelper = async (script,input) => {
+    jobs.push(input.job.action)
+    const owner = await adapter.trustedOwner(input.conversation_key)
+    const common = { schema:'dsh-leisure-result/v1', owner, conversation_key:input.conversation_key }
+    if (input.job.direction === 'up') return { ...common, status:'unknown', code:'interrupted' }
+    return { ...common, status:'observed', receipt:input.call, view:input.call, moves:jobs.length,
+      board:[2,4,...Array(14).fill(0)], legal:['up','down'] }
+  }
+  const android = await call({ device:'android', action:'observe' })
+  const right = { device:'android', action:'move', expected:android.view, direction:'down' }
+  const wrong = { ...right, action:'play', steps:3, corner:'bottom_left' }
+  const attempt = h.exec(phase.chat)
+  const rejected = await call(wrong,attempt)
+  assert.equal(rejected.executed,false)
+  assert.match(rejected.hint,/move/)
+  assert.match(android.controls,/move/)
+  assert.deepEqual(await call(wrong,attempt),rejected)
+  await assert.rejects(call(right,attempt),/parameters changed/)
+  assert.equal((await call({ ...right, steps:1 })).executed,false)
+  assert.deepEqual(jobs,['observe'])
+  assert.equal((await call(right)).status,'observed')
+  await assert.rejects(call(right),{reason:'activity_current_view_required'})
+  const browser = await call({ device:'browser',action:'start_game' })
+  assert.match(browser.controls,/play/)
+  const play = { device:'browser',action:'play',expected:browser.view,direction:'up' }
+  assert.equal((await call({ ...play,action:'move' })).executed,false)
+  assert.equal((await call({ ...play,steps:2 })).executed,false)
+  assert.equal((await call(play)).status,'unknown')
+  await assert.rejects(call(play),{reason:'activity_current_view_required'})
+  assert.deepEqual(jobs,['observe','move','start_game','play'])
+  await phase.end()
+  await phase.completion
+  assert.equal(h.calls.length,0)
 })

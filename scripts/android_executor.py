@@ -1,6 +1,7 @@
 """Owner-bound phone tool using the existing Android queue, not a second worker."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -90,6 +91,9 @@ def execute(request, *, panel_factory=AndroidPanel, foreground_probe=foreground_
     data = workspace / name
     if not entertainment_guide(workspace, data, configuration, scope)["primary_internal_leisure"]:
         return dict(base, status="unavailable", code="primary_private_scope_required")
+    # Turning off a guarded device must never re-enable raw automated taps.
+    if os.path.lexists(data / "leisure.sqlite3"):
+        return dict(base, status="unavailable", code="use_guarded_life_activity")
 
     job = request["job"]
     action = job.get("action") if isinstance(job, dict) else None

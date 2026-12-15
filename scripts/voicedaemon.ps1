@@ -32,7 +32,7 @@ if (Test-QqUnifiedMode) {
 }
 
 $root      = $PSScriptRoot
-$dafeiyuDir  = Join-Path (Split-Path -Parent $PSScriptRoot) ([string][char]0x5927 + [char]0x80A5 + [char]0x9C7C)   # "Dafeiyu"
+$dafeiyuDir = Get-ProjectDataDir
 $queuePath = Join-Path $dafeiyuDir 'voice-queue.json'
 $logPath   = Join-Path $dafeiyuDir 'voice.log'
 $sayScript = Join-Path $root 'say.ps1'
@@ -40,40 +40,9 @@ $sayScript = Join-Path $root 'say.ps1'
 # her voice never goes silent while the local model server is down.
 $localScript = Join-Path $root 'say-local.ps1'
 $localSpeed = 1.0
-# Group id must come from config. It used to be the literal string
-# "YOUR_GROUP_ID" - a placeholder left behind by a sanitising pass - which meant
-# sharing a note or sending a voice message to a group that does not exist.
-# In QQ that shows up as a phantom chat whose name is YOUR_GROUP_ID.
-$groupId = ''
-try {
-  if (-not (Get-Command Get-ProjectConfValue -ErrorAction SilentlyContinue)) {
-    . (Join-Path $PSScriptRoot 'project_conf.ps1')
-  }
-} catch { }
-try {
-  $cfgFile = Join-Path (Split-Path -Parent $PSScriptRoot) ($dataDirName + '\lanya-config.json')
-  if (Test-Path $cfgFile) {
-    $cj = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($cj.fanGroupQQ) { $groupId = [string]$cj.fanGroupQQ }
-    if (-not $groupId -and $cj.fanGroup) { $groupId = [string]$cj.fanGroup }
-  }
-} catch { }
-if (-not $groupId) {
-  try { $groupId = [string](Get-ProjectConfValue 'fanGroup' '') } catch { }
-}
-# The owner's QQ. This was the literal string "YOUR_ADMIN_QQ" - a placeholder
-# from a sanitising pass - so alerts, shared notes and voice messages were all
-# addressed to a user that does not exist ("cannot get user info" from NapCat).
-$adminQQ = ''
-try {
-  $cf = Join-Path (Split-Path -Parent $PSScriptRoot) ($dataDirName + '\lanya-config.json')
-  if (Test-Path $cf) {
-    $cj = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json
-    $a = $cj.adminQQ
-    if ($a -is [array]) { if ($a.Count -gt 0) { $adminQQ = [string]$a[0] } }
-    elseif ($a) { $adminQQ = [string]$a }
-  }
-} catch { }
+$recipients = Get-LanyaRecipients -DataFolder $dafeiyuDir
+$groupId = $recipients.Group
+$adminQQ = $recipients.Admin
 
 function Write-Log([string]$m) {
   $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m

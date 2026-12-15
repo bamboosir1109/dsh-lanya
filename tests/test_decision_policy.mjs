@@ -359,6 +359,52 @@ test('corrupt JSON and schema never fall back to an open state', async (t) => {
   }
 })
 
+test('read-only checks always validate fresh disk state, including unrelated scopes', async (t) => {
+  const {policy, stateFile} = temporary(t)
+  const {ticket} = await verdict(policy, inbound('fixture'))
+  const bytes = fs.readFileSync(stateFile, 'utf8')
+  const read = [
+    () => policy.check(ticket), () => policy.snapshot(scope), () => policy.replyReviewCandidates(),
+    () => policy.proactiveStatus(scope), () => policy.runCurrentRevision({
+      scope, expectedRevision:1, check:() => true
+    }, () => true)
+  ]
+  for (const check of read) await check()
+  const cached = await policy.snapshot(scope)
+  cached.mode = 'silent'
+  assert.equal((await policy.snapshot(scope)).mode, 'open')
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), bytes)
+  const second = createDecisionPolicy({stateFile})
+  await second.recordInbound(inbound('newer'))
+  assert.equal((await policy.check(ticket)).reason, 'stale_revision')
+  assert.equal((await policy.snapshot(scope)).revision, 2)
+  const invalid = JSON.parse(bytes)
+  invalid.scopes['private:202'] = {mode:'open'}
+  fs.writeFileSync(stateFile, JSON.stringify(invalid))
+  for (const check of read) await assert.rejects(check, PolicyStateError)
+  assert.equal(fs.existsSync(stateFile + '.lock'), false)
+  const injected = createDecisionPolicy({stateFile, storage:{transact: fn => fn(invalid)}})
+  await assert.rejects(() => injected.snapshot(scope), PolicyStateError)
+})
+
+test('a mid-transaction durable commit is preserved on error and later mutations are revalidated', async t => {
+  const {policy, stateFile} = temporary(t)
+  await policy.recordInbound(inbound('receipt'))
+  const storage = createJsonPolicyStorage({stateFile})
+  await assert.rejects(() => storage.transact((state, commit) => {
+    state.scopes[scope].mode = 'silent'
+    commit()
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).scopes[scope].mode, 'silent')
+    state.scopes[scope].mode = 'corrupt'
+  }), PolicyStateError)
+  assert.equal((await policy.snapshot(scope)).mode, 'silent')
+  await storage.transact((state, commit) => {
+    commit()
+    state.scopes[scope].mode = 'open'
+  })
+  assert.equal((await policy.snapshot(scope)).mode, 'open')
+})
+
 test('a living or unknown lock owner is never reclaimed', async (t) => {
   const { stateFile } = temporary(t)
   const store = createJsonPolicyStorage({ stateFile, lockTimeoutMs: 20, retryMs: 1 })

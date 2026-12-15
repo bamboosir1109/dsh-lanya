@@ -19,8 +19,10 @@ PHASES = {'received', 'not_admitted', 'preparation_failed', 'admitted', 'admissi
           'superseded_preparation', 'queued', 'claimed', 'step_ready', 'decision', 'turn_end', 'delivery', 'delivery_refused', 'blocked',
           'group_listening', 'group_buffer_wait', 'group_buffer_ready', 'reply_review_queued', 'friend_history_staged',
           'group_history_staged', 'account_publication', 'intake_compaction', 'reply_handoff',
-          'budget_reserve_retry', 'reply_review_deferred'}
+          'budget_reserve_retry', 'reply_review_deferred', 'activity_start', 'activity_cancel', 'activity_end'}
 TRANSPORT_FAILURES = ('backend_rejected', 'connection_unavailable', 'ack_timeout', 'unclassified')
+INTAKE_PARTS = ('bridge_prepare', 'admission_wait', 'context_prepare', 'policy_record')
+INTAKE_STAGES = ('backend_wait', 'inbound_prepare', *INTAKE_PARTS, 'compaction')
 
 
 class FriendHistoryUnavailable(RuntimeError):
@@ -59,8 +61,9 @@ def latest_group_activity(log, scope, *, after, now):
 
 def _latency_stats(values):
     values = sorted(values)
-    return dict(samples=len(values), p50_ms=values[len(values)//2] if values else None,
-                p95_ms=values[min(len(values)-1, int(len(values)*.95))] if values else None)
+    size = len(values)
+    return dict(samples=size, p50_ms=(values[(size-1)//2]+values[size//2])//2 if size else None,
+                p95_ms=values[(95*size-1)//100] if size else None)
 
 
 def _replaced_input(row, key):
@@ -78,11 +81,30 @@ def _handoff_input(row, key):
     return key[0], value
 
 
+def _reply_sample(events, received, admitted, sent, device, intake):
+    """Split one accepted reply in order. Missing phases have no invented duration."""
+    start = received['at']
+    sample = dict(received_at=start, elapsed_ms=sent-start, device=device, parts_ms=None)
+    if intake is not None:
+        sample['intake_ms'] = intake
+    times = [start, admitted['at']]
+    for phase in ('claimed','step_ready','decision'):
+        stamp = next((event['at'] for event in events if event['phase'] == phase
+                      and times[-1] <= event['at'] <= sent), None)
+        if stamp is None:
+            return sample
+        times.append(stamp)
+    times.append(sent)
+    keys = ('admission','waiting','prepare','reasoning','delivery')
+    sample['parts_ms'] = {name:end-begin for name,begin,end in zip(keys,times,times[1:])}
+    return sample
+
+
 def summarize(raw, now_ms, since_ms=None):
     if len(raw) > LIMIT:
         raise ValueError('diagnostic_log_too_large')
     inputs = {}; invalid = 0; pending = {}; claimed = set(); coalesced = set(); missing_parents = 0
-    handoffs = {}
+    handoffs, tools, matrix, channels = {}, {}, {}, {}
     for line in raw.splitlines():
         try:
             row = json.loads(line)
@@ -92,6 +114,17 @@ def summarize(raw, now_ms, since_ms=None):
                     or type(row.get('at')) is not int or row['at'] <= 0):
                 raise ValueError('invalid_record')
             key = (row['scope'], row['input'])
+            if row['phase'].startswith('activity_'):
+                device = row.get('device')
+                if device not in ('android', 'browser', 'desktop', 'notice'):
+                    raise ValueError('invalid_device')
+                if since_ms is None or row['at'] >= since_ms:
+                    tracker = tools.setdefault(device, {'starts':0, 'cancels':0, 'ends':0, 'tool_wait': [], 'cancel_at': []})
+                    tracker[row['phase'][9:]+'s'] += 1
+                    elapsed = row.get('tool_wait_ms')
+                    if type(elapsed) is int and 0 <= elapsed <= 300000:
+                        tracker['cancel_at' if row['phase']=='activity_cancel' else 'tool_wait'].append(elapsed)
+                continue
             if row['phase'] == 'reply_handoff':
                 prior = _handoff_input(row, key)
                 handoffs[prior] = max(row['at'], handoffs.get(prior, 0))
@@ -149,9 +182,10 @@ def summarize(raw, now_ms, since_ms=None):
                   'active' if 'claimed' in phases else 'pending' if 'queued' in phases else
                   'friend_history_staged' if 'friend_history_staged' in phases else
                   'group_history_staged' if 'group_history_staged' in phases else 'preparing')
-        group = groups.setdefault(scope, {'counts': collections.Counter(), 'accepted_latency_ms': [],
-                                          'backend_wait_ms': [], 'inbound_prepare_ms': [], 'long_open_inputs': 0,
-                                          'transport_failures': collections.Counter(), 'compaction_ms': []})
+        if scope not in groups:
+            groups[scope] = {'counts': collections.Counter(), 'accepted_latency_ms': [], 'long_open_inputs': 0,
+                             'transport_failures': collections.Counter(), **{key + '_ms': [] for key in INTAKE_STAGES}}
+        group = groups[scope]
         group['counts'][status] += 1
         for attempt in delivery:
             failure = attempt.get('transport_failure')
@@ -170,19 +204,63 @@ def summarize(raw, now_ms, since_ms=None):
                 group['compaction_ms'].append(duration)
         admitted = next((e for e in events if e['phase'] == 'admitted'), None)
         if admitted and received and (since_ms is None or min(received) >= since_ms):
+            entry = next(e for e in events if e['phase'] == 'received')
+            lane = ('direct_at' if admitted.get('direct_at') is True else
+                    ('owner' if entry['operator'] else 'friend') if entry.get('reason') == 'private_direct'
+                    and type(entry.get('operator')) is bool else None)
+            device = entry.get('device')
             for stage in ('backend_wait_ms', 'inbound_prepare_ms'):
                 elapsed = admitted.get(stage)
                 if type(elapsed) is int and 0 <= elapsed <= admitted['at'] - min(received):
                     group[stage].append(elapsed)
+            # Missing/partial fields from prior hosts and wall clock jumps must
+            # not contribute fabricated zero timings or a broken decomposition.
+            parts = {name + '_ms': admitted.get(name + '_ms') for name in INTAKE_PARTS}
+            total = admitted.get('inbound_prepare_ms')
+            intake = None
+            if (type(total) is int and 0 <= total <= admitted['at'] - min(received)
+                    and all(type(v) is int and v >= 0 for v in parts.values()) and sum(parts.values()) == total):
+                for stage, duration in parts.items():
+                    group[stage].append(duration)
+                backend = admitted.get('backend_wait_ms')
+                if type(backend) is int and backend >= 0 and backend + total == admitted['at'] - entry['at']:
+                    intake = dict(backend_wait=backend, **{name:parts[name + '_ms'] for name in INTAKE_PARTS})
+            if lane and device in ('idle','browser','android','desktop','notice'):
+                bucket = matrix.setdefault(device, {}).setdefault(lane, dict(counts=collections.Counter(), samples=[]))
+                channel = channels.setdefault(lane, dict(counts=collections.Counter(), samples=[], long_open=0, latest=None))
+                bucket['counts'][status] += 1
+                channel['counts'][status] += 1
+                if status in ('pending', 'active', 'preparing') and now_ms - last > 30000:
+                    channel['long_open'] += 1
+                if status == 'transport_accepted' and accepted and min(accepted) >= min(received):
+                    delay = min(accepted) - min(received)
+                    bucket['samples'].append(delay)
+                    channel['samples'].append(delay)
+                    if (entry['at'] <= admitted['at'] <= min(accepted) <= now_ms
+                            and (not channel['latest'] or entry['at'] > channel['latest']['received_at'])):
+                        channel['latest'] = _reply_sample(events, entry, admitted, min(accepted), device, intake)
+    for channel in channels.values():
+        stats = _latency_stats(channel.pop('samples'))
+        if stats['samples'] < 20:
+            stats['p95_ms'] = None
+        channel['accepted'] = stats
     result = []
     for scope, group in sorted(groups.items()):
         accepted = _latency_stats(group.pop('accepted_latency_ms'))
-        stages = {stage: _latency_stats(group.pop(stage + '_ms')) for stage in ('backend_wait', 'inbound_prepare')}
-        stages['compaction'] = _latency_stats(group.pop('compaction_ms'))
+        stages = {stage: _latency_stats(group.pop(stage + '_ms')) for stage in INTAKE_STAGES}
         result.append(dict(scope=scope, **group, accepted_samples=accepted['samples'],
                            accepted_p50_ms=accepted['p50_ms'], accepted_p95_ms=accepted['p95_ms'],
                            intake_latency=stages))
-    return dict(schema='qq-interaction-health/v1', read_only=True,
+    for tracker in tools.values():
+        for name in ('tool_wait', 'cancel_at'):
+            tracker[name] = _latency_stats(tracker[name])
+    for lanes in matrix.values():
+        for bucket in lanes.values():
+            samples = bucket.pop('samples')
+            bucket.update(accepted=_latency_stats(samples), enough_for_p95=len(samples) >= 20)
+            if len(samples) < 20:
+                bucket['observed_ms'] = samples
+    return dict(schema='qq-interaction-health/v1', read_only=True, activity=tools, by_device=matrix, channels=channels,
         status='partial' if invalid or missing_parents or len(raw) >= 8 * 1024 * 1024 else 'ok', invalid_records=invalid,
         missing_coalesced_parents=missing_parents, queue_correlation='ordered_phase_metadata_only',
         capacity_limited=len(raw) >= 8 * 1024 * 1024,

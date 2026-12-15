@@ -181,6 +181,28 @@ class InteractionHealthTests(unittest.TestCase):
         self.assertEqual(ambiguous['status'], 'partial')
         self.assertNotIn('friend_inputs_in_batch_with_reply_in_history', ambiguous['counts'])
 
+    def test_activity_separate_from_inputs_and_true_mention_only(self):
+        rows = []
+        def put(i, phase, at, **values):
+            rows.append(dict(schema='qq-interaction/v1', scope='a'*16, input=f'{i:024x}', phase=phase, at=at, **values))
+        put(0, 'activity_start', 50, device='android')
+        put(0, 'activity_cancel', 100, device='android', tool_wait_ms=50)
+        put(0, 'activity_end', 120, device='android', tool_wait_ms=70)
+        for i in range(1,22):
+            put(i, 'received', 80, device='android', reason='group')
+            put(i, 'admitted', 81, direct_at=i<=20)
+            put(i, 'delivery', 80+i*10, status='sent')
+        put(22, 'received', 130, device='idle', reason='private_direct', operator=False)
+        put(22, 'admitted', 150)
+        put(22, 'delivery', 700, status='sent')
+        value = module.summarize('\n'.join(map(json.dumps, rows)).encode(), 40000)
+        self.assertEqual(value['input_count'],22)
+        self.assertEqual(value['activity']['android']['cancel_at']['p50_ms'],50)
+        self.assertEqual(value['activity']['android']['cancels'],1)
+        self.assertEqual(value['by_device']['android']['direct_at']['accepted'], dict(samples=20,p50_ms=105,p95_ms=190))
+        self.assertEqual(value['by_device']['idle']['friend']['observed_ms'],[570])
+        self.assertFalse(value['by_device']['idle']['friend']['enough_for_p95'])
+
     def test_transport_acceptance_quiet_pending_and_unknown_remain_distinct(self):
         def row(i,phase,at,**fields):
             return dict(schema='qq-interaction/v1',scope='a'*16,input=f'{i:024x}',phase=phase,at=at,**fields)
@@ -225,6 +247,60 @@ class InteractionHealthTests(unittest.TestCase):
         result = module.summarize('\n'.join(json.dumps(item) for item in rows).encode(), 2000)
         self.assertEqual(result['scopes'][0]['counts'], {'superseded_turn': 1, 'delivery_uncertain': 1,
                                                        'ended_without_confirmed_transport': 1})
+
+    def test_reply_timeline_counts_confirmed_inputs_once_and_excludes_unconfirmed_slices(self):
+        def row(i, phase, at, **fields):
+            return dict(schema='qq-interaction/v1',scope='d'*16,input=f'{i:024x}',phase=phase,at=at,**fields)
+        def received(i, at=1000, **fields):
+            return row(i,'received',at,reason='private_direct',operator=False,device='browser',**fields)
+        rows = [received(1),row(1,'admitted',1200,backend_wait_ms=10,inbound_prepare_ms=190,
+                        bridge_prepare_ms=5,admission_wait_ms=30,context_prepare_ms=15,policy_record_ms=140),
+                row(1,'queued',1300), row(1,'claimed',1400), row(1,'step_ready',1500),
+                row(1,'decision',2040,verdict='reply'),row(1,'delivery',2230,status='sent'),
+                row(1,'delivery',2500,status='sent'),received(2),row(2,'admitted',1100),
+                row(2,'decision',1320,verdict='idle'),received(3),row(3,'admitted',1200),row(3,'queued',1500),
+                received(4),row(4,'admitted',1100),row(4,'delivery',1500,status='unknown'),
+                row(5,'received',2000,reason='group',device='android'),row(5,'admitted',2050,direct_at=True),
+                row(5,'delivery',3600,status='sent'),row(6,'received',2001,reason='group',device='idle'),
+                row(6,'admitted',2040,direct_at=False),row(6,'delivery',4800,status='sent'),
+                received(7,at=90),row(7,'admitted',100),row(7,'delivery',1970,status='sent')]
+        report=module.summarize('\n'.join(json.dumps(x) for x in rows).encode(),60000,since_ms=500)['channels']
+        friend=report['friend']
+        self.assertEqual((friend['accepted']['samples'],friend['accepted']['p50_ms']),(1,1230))
+        self.assertIsNone(friend['accepted']['p95_ms'])
+        self.assertEqual((friend['long_open'],friend['counts']['decided_quiet'],friend['counts']['delivery_uncertain']),(1,1,1))
+        self.assertEqual(friend['latest']['parts_ms'],dict(admission=200,waiting=200,prepare=100,reasoning=540,delivery=190))
+        self.assertEqual(friend['latest']['intake_ms']['policy_record'],140)
+        self.assertEqual(report['direct_at']['accepted']['p50_ms'],1600)
+        self.assertIsNone(report['direct_at']['latest']['parts_ms'])
+        self.assertNotIn('owner', report)
+        self.assertNotIn('d'*16, json.dumps(report))
+        self.assertNotIn('000000000000000000000001',json.dumps(report))
+
+    def test_timing_panel_combines_devices_before_calculating_percentiles(self):
+        rows=[]
+        for i in range(20):
+            fields=dict(schema='qq-interaction/v1',scope='f'*16,input=f'{i:024x}')
+            rows.extend([dict(fields,phase='received',at=1000,reason='private_direct',operator=True,
+                              device='idle' if i < 1 else 'android'),
+                         dict(fields,phase='admitted',at=1010),
+                         dict(fields,phase='delivery',at=1100+i*10,status='sent')])
+        report=module.summarize('\n'.join(json.dumps(x) for x in rows).encode(),3000)['channels']['owner']
+        self.assertEqual(report['accepted'],dict(samples=20,p50_ms=195,p95_ms=280))
+
+    def test_intake_split_accepts_only_complete_consistent_substages(self):
+        valid = dict(bridge_prepare_ms=7, admission_wait_ms=8, context_prepare_ms=9, policy_record_ms=20)
+        variants = [valid, {}, {**valid, 'policy_record_ms':21}, {**valid, 'bridge_prepare_ms':False},
+                    {**valid, 'admission_wait_ms':-1, 'context_prepare_ms':18}]
+        rows = []
+        for i, parts in enumerate(variants):
+            info = dict(schema='qq-interaction/v1', scope='d'*16, input=f'{i:024x}')
+            rows.extend([dict(info, phase='received', at=1000),
+                         dict(info, phase='admitted', at=1049, backend_wait_ms=5, inbound_prepare_ms=44, **parts)])
+        stats = module.summarize('\n'.join(json.dumps(x) for x in rows).encode(), 2000)['scopes'][0]['intake_latency']
+        self.assertEqual(stats['inbound_prepare']['samples'], 5)
+        for name, value in valid.items():
+            self.assertEqual(stats[name[:-3]], dict(samples=1,p50_ms=value,p95_ms=value))
 
     def test_recent_window_preserves_pending_parent_and_exposes_real_stage_samples(self):
         def row(i,phase,at,**fields):

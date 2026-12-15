@@ -50,6 +50,18 @@ function stable(value) {
   return JSON.stringify(value)
 }
 
+// Only identify the producer's original private event for a zero-step
+// refusal. This does not make a greeting a planner or leisure opportunity.
+export function isGreetingReview(event) {
+  const day = event.payload?.date
+  if (event.kind !== 'social_review' || event.producer !== 'greet' || !/^private:[1-9][0-9]*$/.test(event.scope) ||
+      event.payload?.prior_conversation !== true || typeof day !== 'string' ||
+      !/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/.test(day) ||
+      event.event_id !== 'greet:' + day + ':' + event.scope.slice(8)) return false
+  const date = new Date(day + 'T00:00:00Z')
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day
+}
+
 function validateCompletion(marker, event, sha256, raw) {
   if (plain(marker) && marker.version === 3) {
     const fields = ['version', 'event_raw', 'event_id', 'scope', 'event_sha256', 'completed_at', 'status',
@@ -60,7 +72,7 @@ function validateCompletion(marker, event, sha256, raw) {
     if (Object.keys(marker).sort().join(',') !== fields.sort().join(',') || marker.status !== 'no_decision' ||
         !((marker.reason === 'model_completed_without_decision' && marker.native_turn_completed === true) ||
           (marker.reason === 'native_admission_refused' && marker.native_turn_completed === false) || restClosure || superseded) ||
-        !(restClosure || activity ||
+        !(restClosure || activity || (marker.reason === 'native_admission_refused' && isGreetingReview(event)) ||
           (event.kind === 'social.opportunity' && event.producer === 'social-planner')) ||
         marker.scope !== event.scope || marker.event_id !== event.event_id || marker.event_sha256 !== sha256 ||
         !Number.isSafeInteger(marker.observation_revision) || marker.observation_revision < 1 ||

@@ -15,7 +15,7 @@ import urllib.request
 
 ROUTES = ('/service-health', '/android/status', '/voice-status', '/state',
           '/budget/summary', '/budget', '/bili', '/live', '/autonomy',
-          '/autonomy/settings', '/activity/journal', '/memory', '/memory/diary',
+          '/autonomy/settings', '/activity/journal', '/leisure', '/reply-times', '/memory', '/memory/diary',
           '/memory/search?limit=1', '/memory/owners', '/memory/graph', '/memory/corpus',
           '/memes', '/memes/config', '/works', '/files?dir=diary', '/tools',
           '/schedule', '/persona', '/config', '/qq/backend', '/qq/backend/status',
@@ -70,6 +70,30 @@ def validate(route, value):
     if bare == '/state':
         _need(_timestamp(value.get('at')) and isinstance(value.get('components'), list)
               and isinstance(value.get('plugins'), list) and isinstance(value.get('memory'), dict))
+    elif bare == '/leisure':
+        leisure = value.get('leisure') or {}
+        settings, installed = leisure.get('settings') or {}, leisure.get('installed') or {}
+        devices = ('android', 'browser', 'desktop')
+        _need(leisure.get('schema') == 'dsh-leisure/v1' and type(leisure.get('revision')) is int
+              and all(type(settings.get(k)) is bool for k in (*devices, 'paused'))
+              and all(type(installed.get(k)) is bool for k in devices)
+              and all(isinstance(leisure.get(k), list) for k in ('requests', 'permissions', 'activity'))
+              and isinstance(leisure.get('workers'), dict))
+        degraded = any(settings[k] and not installed[k] for k in devices)
+    elif bare == '/reply-times':
+        lanes = value.get('channels')
+        _need(isinstance(lanes, dict) and not set(lanes) - {'owner','friend','direct_at'}
+              and type(value.get('partial')) is bool and type(value.get('until_ms')) is int
+              and type(value.get('since_ms')) is int and value['until_ms'] - value['since_ms'] == 86_400_000)
+        degraded = value['partial']
+        for lane in lanes.values():
+            _need(isinstance(lane, dict) and type(lane.get('long_open')) is int and lane['long_open'] >= 0)
+            stats = lane.get('accepted') or {}
+            count = stats.get('samples')
+            _need(type(count) is int and count >= 0 and
+                  (_amount(stats.get('p50_ms')) if count else stats.get('p50_ms') is None) and
+                  (_amount(stats.get('p95_ms')) if count >= 20 else stats.get('p95_ms') is None))
+            degraded = degraded or bool(lane['long_open'])
     elif bare == '/android/status':
         if value.get('ok') is True:
             _need(value.get('status') == 'observed' and value.get('shot_id')
@@ -199,7 +223,11 @@ def check(base, routes=ROUTES, timeout=20):
         _need(route in ROUTES)
         start = time.monotonic()
         try:
-            with opener.open(base + '/api' + route, timeout=timeout) as response:
+            url = base + '/api' + route
+            if route in ('/leisure', '/reply-times'):
+                url = urllib.request.Request(url, headers={'Referer':base + '/lanya-panel.html',
+                    'X-Lanya-Panel':'operator','Sec-Fetch-Site':'same-origin','Sec-Fetch-Dest':'empty'})
+            with opener.open(url, timeout=timeout) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
                 _need(response.status == 200 and len(raw) <= 8 * 1024 * 1024)
             state = validate(route, json.loads(raw))

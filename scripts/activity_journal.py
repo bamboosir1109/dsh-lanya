@@ -144,6 +144,33 @@ def _location(workspace, agent_preset, data_directory):
     return data / 'activity-journal' / owner[:32], owner
 
 
+def _try_lock(fd, writer):
+    """Share the same first byte with existing exclusive writers on Windows."""
+    if os.name != 'nt':
+        import fcntl
+        mode = fcntl.LOCK_EX if writer else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        return lambda: fcntl.flock(fd, fcntl.LOCK_UN)
+    import msvcrt
+    from ctypes import wintypes
+    class Overlapped(ctypes.Structure):
+        _fields_ = [('internal', ctypes.c_size_t), ('high', ctypes.c_size_t),
+                    ('offset', wintypes.DWORD), ('offset_high', wintypes.DWORD), ('event', wintypes.HANDLE)]
+    api = ctypes.WinDLL('kernel32', use_last_error=True)
+    info = Overlapped()
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    # LOCKFILE_FAIL_IMMEDIATELY. Only the writer also uses LOCKFILE_EXCLUSIVE_LOCK.
+    if not api.LockFileEx(handle, 3 if writer else 1, 0, 1, 0, ctypes.byref(info)):
+        code = ctypes.get_last_error()
+        if code == 33:  # ERROR_LOCK_VIOLATION
+            raise BlockingIOError(errno.EAGAIN, 'journal_locked')
+        raise ctypes.WinError(code)
+    def release():
+        if not api.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    return release
+
+
 @contextmanager
 def _lock(root, create=False):
     path = _ordinary(root / '.lock')
@@ -153,36 +180,30 @@ def _lock(root, create=False):
     before = path.lstat()
     _need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size == 1)
     fd = os.open(path, os.O_RDWR if create else os.O_RDONLY)
-    acquired = False
+    release = None
     try:
         _need((os.fstat(fd).st_dev, os.fstat(fd).st_ino) == (before.st_dev, before.st_ino))
-        deadline = time.monotonic() + (0 if create else .35)
+        deadline = time.monotonic() + (.2 if create else 1.2)
         while True:
             try:
-                if os.name == 'nt':
-                    import msvcrt
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                acquired = True
+                release = _try_lock(fd, create)
                 break
             except OSError as error:
                 remaining = deadline - time.monotonic()
-                if create or error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) or remaining <= 0:
+                if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) or remaining <= 0:
                     break
                 time.sleep(min(.01, remaining))
-        _need(acquired)
+        _need(release is not None)
         actual = _ordinary(path).lstat()
         _need((actual.st_dev, actual.st_ino) == (before.st_dev, before.st_ino) and
               stat.S_ISREG(actual.st_mode) and actual.st_nlink == 1 and actual.st_size == 1)
         yield
     finally:
-        if acquired:
-            os.lseek(fd, 0, os.SEEK_SET)
-            if os.name == 'nt': msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            else: fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        try:
+            if release is not None:
+                release()
+        finally:
+            os.close(fd)
 
 
 def _read_index(root, owner):
@@ -512,7 +533,9 @@ def update_journal(*, workspace, agent_preset, data_directory, identity_file, ds
             if changed == 'degraded': blocked.append(day)
             written += int(changed == 'written')
             old_written += int(changed == 'written' and day != today)
-            index, before = _read_index(root, owner)
+            if changed == 'written':
+                index, before = _read_index(root, owner)
+        _need(_current(root / 'index.json') == before)
         _write_health(root, owner, {'status': 'degraded' if blocked or catalog['status'] == 'partial' else 'ok',
                                    'at': now, 'blocked_dates': blocked, 'reasons': ['source_coverage_regressed'] if blocked else []})
     return {'schema': SCHEMA, 'status': 'degraded' if blocked or catalog['status'] == 'partial' else 'ok', 'written_count': written, 'read_only_sources': True,

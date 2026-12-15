@@ -8,6 +8,12 @@
 
 helper 只读当前可信工作区的安装配置：同工作区显式 `LANYA_PROJECT_CONFIG` 优先，否则 `napcat/config/project.json` 优先于 `config/project.json`。它不读账号、聊天正文、旧截图或队列结果作为提示词内容，不写队列、不调用 ADB、模型或服务接口。运行状态来自精确脚本路径的只读进程探测或 Android OS 锁；文件存在只说明已部署，锁或进程存在也不证明页面、设备或 TTS 已经可用。
 
+## 已启用日常探索的工作区
+
+控制台初始化本机探索状态后，主角色只根据 `tools.life_activity` 选择设备。检查 `enabled`、`paused` 和实际工作进程结果。只有主会话完整上下文能取得 `recent`、`pending` 与画板是否已交出。即时对话只携带较短的工具说明。其他会话不获得设备控制权。
+
+下文的浏览器文件协议、安卓直接队列和 `android_phone` 仅供未迁移环境及本机维护参考。启用探索后不能从其他工具转写队列，也不能因权限不足或暂停改走手工入口。设备状态不可读时停止自动操作。详见[日常探索](LEISURE.md)。
+
 ## 浏览器
 
 guide 提供实际角色目录下 `browser/cmd.json`、`result.json`、`shot.png` 的协议。先读取现有请求与结果序号，选择更大的新 seq；有待处理请求就等待，不覆盖。原子发布完整 `shot` 请求，等同 seq、`ok=true`、非空 shot，再用图像工具查看实际 PNG。随后按图选择 `goto/click/key/type/scroll` 等动作，每步等待新 seq 的实际结果与新截图；失败、超时、空图都不能当作成功。

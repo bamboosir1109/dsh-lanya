@@ -25,6 +25,7 @@ SAFE_INTEGER = 9007199254740991
 _NATIVE_CACHE = {}
 _NATIVE_LOCK = threading.Lock()
 _NATIVE_SOURCE_CACHE = ReadCache(ttl=60, max_bytes=16 * 1024 * 1024)
+_REPORT_TTL_MS = 35_000  # two automatic panel polls, only for unchanged sources
 
 
 def _require(value):
@@ -142,27 +143,31 @@ def daily_spending(now=None, days=30):
 
 def _native_rows(path, session, workspace, preset):
     import panel_activity as activity
-    key = activity.native_source_key(path, session, activity._workspace(workspace), activity._preset(preset))
-    def build():
-        # Keep pricing and routing metadata, with current source access checked
-        # again even when only the price ledger changed since the last request.
-        with activity._native_lines(path) as lines:
-            records, origins, own_start, source_start = _native_metadata(lines, session, workspace, preset)
-        return dict(records=records, origins=origins, own_start=own_start, source_start=source_start)
-    captured = _NATIVE_SOURCE_CACHE.get(key, build)
+    binding = (session, activity._workspace(workspace), activity._preset(preset))
+    def project(lines, state):
+        records, origins, own_start, source_start = _native_metadata(lines, session, workspace, preset, state)
+        state.update(records=records, origins=origins, own_start=own_start, source_start=source_start)
+    captured = activity.cached_native(_NATIVE_SOURCE_CACHE, path, binding, project)
     return captured['records'], captured['origins'], captured['own_start'], captured['source_start']
 
 
-def _native_metadata(lines, session, workspace, preset):
+def _native_metadata(lines, session, workspace, preset, checkpoint=None):
     import panel_activity as activity
-    header = activity._json(next(lines, b''))
-    activity._require(isinstance(header, dict) and header.get('type') == 'session' and
-                      header.get('version') == 4 and type(header.get('isSeeded')) is bool and
-                      header.get('id') == session and
-                      activity._workspace(header.get('cwd')) == activity._workspace(workspace) and
-                      activity._preset(header.get('agentPreset')) == activity._preset(preset), 'owner_mismatch')
-    records, origins, markers, own_start, source_start = [], [], 0, 0, None
-    for seq, line in enumerate(lines):
+    if checkpoint:
+        records, origins = checkpoint['records'], checkpoint['origins']
+        own_start, source_start = checkpoint['own_start'], checkpoint['source_start']
+        seeded = own_start > 0  # a verified seed always ends at seq + 1
+        markers, start = int(seeded), checkpoint['lines'] - 1
+    else:
+        header = activity._json(next(lines, b''))
+        activity._require(isinstance(header, dict) and header.get('type') == 'session' and
+                          header.get('version') == 4 and type(header.get('isSeeded')) is bool and
+                          header.get('id') == session and
+                          activity._workspace(header.get('cwd')) == activity._workspace(workspace) and
+                          activity._preset(header.get('agentPreset')) == activity._preset(preset), 'owner_mismatch')
+        seeded = header['isSeeded']
+        records, origins, markers, own_start, source_start, start = [], [], 0, 0, None, 0
+    for seq, line in enumerate(lines, start):
         event = activity._json(line)
         activity._require(isinstance(event, dict) and event.get('seq') == seq and
                           activity._integer(event.get('seq')) and activity._integer(event.get('time')) and event['time'] > 0 and
@@ -171,7 +176,7 @@ def _native_metadata(lines, session, workspace, preset):
         if kind == 'agent-preset/selected':
             activity._require(activity._preset(data.get('agentPreset')) == activity._preset(preset), 'owner_mismatch')
         if kind == 'session/end-seed' and data.get('inherited') is True:
-            activity._require(header['isSeeded']); markers += 1; own_start = seq + 1
+            activity._require(seeded); markers += 1; own_start = seq + 1
             # Only preserve the last pricing header across the seed boundary.
             records = [row for row in records if row['type'] == 'request/header'][-1:]
             origins.clear(); source_start = None
@@ -199,7 +204,7 @@ def _native_metadata(lines, session, workspace, preset):
                 origins.append({'seq': seq, 'kind': source.get('kind', '') if isinstance(source, dict) else ''})
             continue
         records.append(item)
-    activity._require(markers == (1 if header['isSeeded'] else 0) and source_start is not None)
+    activity._require(markers == int(seeded) and source_start is not None)
     return records, origins, own_start, source_start
 
 
@@ -248,8 +253,10 @@ def native_daily_spending(*, workspace, agent_preset, identity_file, dsh_home,
         bridge = Path(__file__).with_name('budget-native-report.mjs')
         node = activity.ordinary(node_executable or shutil.which('node') or '')
         activity._require(node.is_file(), 'node_runtime_unavailable')
-        identity = activity._json(activity.read_bytes(identity_path, 1024 * 1024))
-        mapping = activity._json(activity.read_bytes(mapping_path, 1024 * 1024))
+        identity_bytes = activity.read_bytes(identity_path, 1024 * 1024)
+        mapping_bytes = activity.read_bytes(mapping_path, 1024 * 1024)
+        identity = activity._json(identity_bytes)
+        mapping = activity._json(mapping_bytes)
         activity._require(isinstance(identity, dict) and isinstance(mapping, dict), 'invalid_configuration')
         admin = identity.get('adminQQ'); admin = admin[0] if isinstance(admin, list) and admin else admin
         group = identity.get('fanGroupQQ') or identity.get('fanGroup') or group_fallback
@@ -275,12 +282,26 @@ def native_daily_spending(*, workspace, agent_preset, identity_file, dsh_home,
         # signature; a changed dependency cannot reuse an earlier projection.
         meter_sources = sorted((meter / 'lib').rglob('*.js'))
         activity._require(1 <= len(meter_sources) <= 200 and (meter / 'lib/turn-cost.js').is_file(), 'cost_meter_unavailable')
-        paths = [identity_path, mapping_path, ledger_path, bridge, node, meter / 'package.json', *source_paths, *meter_sources]
-        before = _source_signature(paths)
-        key = (activity._workspace(workspace), activity._preset(agent_preset), today.isoformat(), days, str(node), before)
+        # The bridge republishes the same mapping after an ordinary turn. Its
+        # inode/mtime can change without changing any routing bytes. Reopen and
+        # compare all routing bytes before publishing, including on a cache hit.
+        paths = [ledger_path, bridge, node, meter / 'package.json', *source_paths, *meter_sources]
+        owners = tuple((str(p), hashlib.sha256(raw).digest()) for p, raw in
+                       ((identity_path, identity_bytes), (mapping_path, mapping_bytes)))
+        def verify_routes():
+            activity._require(activity.read_bytes(identity_path, 1024 * 1024) == identity_bytes and
+                              activity.read_bytes(mapping_path, 1024 * 1024) == mapping_bytes, 'source_changing')
         with _NATIVE_LOCK:
+            before = _source_signature(paths)
+            key = (activity._workspace(workspace), activity._preset(agent_preset), today.isoformat(), days, owners, before)
             cached = _NATIVE_CACHE.get('value')
-            if now is None and cached and cached[0] == key and 0 <= sampled - cached[1] <= 5000:
+            if (now is None and cached and cached[0] == key and
+                    0 <= int(time.time() * 1000) - cached[1] <= _REPORT_TTL_MS):
+                # A file stat can remain readable after content access is revoked.
+                for path in [ledger_path, *source_paths]:
+                    with path.open('rb'):
+                        pass
+                verify_routes()
                 return json.loads(json.dumps(cached[2]))
             ledger = activity._json(activity.read_bytes(ledger_path, 8 * 1024 * 1024))
             activity._require(isinstance(ledger, dict) and ledger.get('version') == 1 and
@@ -334,6 +355,7 @@ def native_daily_spending(*, workspace, agent_preset, identity_file, dsh_home,
             latest_ledger = activity._json(activity.read_bytes(ledger_path, 8 * 1024 * 1024))
             activity._require(isinstance(latest_ledger, dict) and latest_ledger.get('version') == 1 and
                               latest_ledger.get('config') == configuration, 'source_changing')
+            verify_routes()
             # The bridge's public output is aggregate-only by construction.
             _NATIVE_CACHE['value'] = (key, int(time.time() * 1000), report)
             return json.loads(json.dumps(report))

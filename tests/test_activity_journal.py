@@ -77,6 +77,62 @@ class JournalTests(unittest.TestCase):
     def read(self, day=TODAY):
         return journal.journal_snapshot(workspace=str(self.work), agent_preset='Fixture', data_directory=str(self.data), day=day, now=NOW)
 
+    def test_parallel_diary_readers_share_a_verified_revision_and_exclude_the_writer(self):
+        self.update()
+        result = []
+        other = threading.Thread(target=lambda: result.append(self.read()))
+        with journal._lock(self.root):
+            other.start()
+            other.join(2)
+            self.assertFalse(other.is_alive())
+            self.assertEqual(result[0]['status'], 'ok')
+            with self.assertRaises(journal.JournalError):
+                self.update()
+        self.assertEqual(self.update()['written_count'], 0)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows cross-version lock')
+    def test_windows_shared_reader_and_writer_exclude_the_existing_exclusive_lock(self):
+        import msvcrt
+        self.update()
+        with (self.root / '.lock').open('r+b') as handle:
+            for writer in (False, True):
+                with journal._lock(self.root, writer):
+                    with self.assertRaises(OSError):
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    def test_file_limit_is_not_the_allocation_size_and_both_reads_are_checked(self):
+        self.update()
+        target = self.root / (TODAY + '.md')
+        original = Path.open
+        expected = target.stat().st_size + 1
+        sizes = []
+        def observe(path, *args, **kwargs):
+            stream = original(path, *args, **kwargs)
+            if path == target:
+                real = stream.read
+                def read(size):
+                    sizes.append(size)
+                    return real(size)
+                stream.read = read
+            return stream
+        with mock.patch.object(Path,'open',observe):
+            record, data = journal._record(target)
+            self.assertEqual(record['signature'][2], len(data))
+        self.assertEqual(sizes, [expected,expected])
+        with self.assertRaises(ValueError):
+            journal._record(target, expected-2)
+
+    def test_unchanged_days_do_not_reparse_the_full_index_for_each_draft(self):
+        self.current = catalog(facts('2026-10-20'), facts('2026-11-01'), facts())
+        self.update()
+        self.update()
+        with mock.patch.object(journal, '_read_index', wraps=journal._read_index) as count:
+            self.assertEqual(self.update()['written_count'], 0)
+            self.assertEqual(count.call_count, 1)
+        self.assertEqual(self.read()['status'], 'ok')
+
     def test_reader_waits_for_brief_real_lock_contention_then_reads_confirmed_diary(self):
         self.update()
         started, done = threading.Event(), threading.Event()

@@ -34,7 +34,19 @@ def owner_of(cwd, preset):
 
 
 def _inside(path, workspace):
-    return Path(path).resolve().is_relative_to(workspace.resolve())
+    # Reject links at any depth instead of resolving the same workspace repeatedly.
+    # Windows final-path calls are expensive for missing optional scripts.
+    candidate = Path(path)
+    if not candidate.is_absolute() or ".." in candidate.parts or not candidate.is_relative_to(workspace):
+        return False
+    for part in (*reversed(candidate.parents), candidate):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            return True
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            return False
+    return True
 
 
 def _configuration(workspace):
@@ -162,7 +174,7 @@ def bilibili_guide(configuration):
         "delivery": "Use bili_reply({bvid: actual_video_id, text: your_reply, rpid: target_comment_id, root: root_comment_id, mention_admin: your_explicit_boolean_choice}) for replies, with exact IDs read from the real thread. The reply tool takes rpid, not a parent argument; parent is returned receipt metadata. Reuse its execution result. An accepted platform receipt is not verified public visibility. Unknown/reserved outcomes must not be retried with a new call or alternate path. Keep intentions and concise confirmed progress for the next opportunity; no extra model or social worker is needed."}
 
 
-def entertainment_guide(workspace, data, configuration, conversation_key, *, group_review=False):
+def entertainment_guide(workspace, data, configuration, conversation_key, *, group_review=False, catalog=True):
     """Bounded local entry discovery, without reading page bodies or contacting accounts."""
     # Match mind's dotted lookup fallback and exact numeric type/range check.
     # Read this owner's configuration anew, never a message/payload preference.
@@ -173,10 +185,7 @@ def entertainment_guide(workspace, data, configuration, conversation_key, *, gro
     def ordinary_local(path, directory=False):
         if not _inside(path, workspace):
             return False
-        for component in [*reversed(path.parents), path]:
-            info = component.lstat()
-            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-                return False
+        info = path.lstat()
         return stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
 
     primary_valid = False
@@ -224,7 +233,7 @@ def entertainment_guide(workspace, data, configuration, conversation_key, *, gro
     made = data / "made"
     entries = []
     try:
-        if ordinary_local(made, directory=True):
+        if catalog and ordinary_local(made, directory=True):
             # Only a direct, ordinary folder with an index page is a runnable
             # entry. Browser profiles, backups, cached PNGs and Python probes
             # are not games. Never recursively crawl the character's files.
@@ -404,6 +413,8 @@ def live_chat_guide(value):
     activity = tools['entertainment']
     result = dict(value, context_mode='live_chat')
     result['tools'] = {key: tools[key] for key in ('browser', 'android', 'voice', 'memory')}
+    if 'life_activity' in tools:
+        result['tools']['life_activity'] = tools['life_activity']
     result['tools']['qq_expression'] = {
         'fast_meme': qq_expression_guide()['fast_meme'],
         'tone': conversation_tone(),
@@ -463,7 +474,8 @@ def build_context(cwd, agent_preset, conversation_key, *, process_probe=probe_pr
     installed = {key: value.is_file() and _inside(value, workspace) for key, value in script_paths.items()}
     # A process listing is not an operation receipt. Genuine incoming chat
     # needs no blocking CIM/powershell probe before the model can respond.
-    processes = {} if context_mode == 'live_chat' else process_probe(
+    guarded = os.path.lexists(data / "leisure.sqlite3")
+    processes = {} if context_mode == 'live_chat' or guarded else process_probe(
         {key: str(value) for key, value in script_paths.items() if installed[key]})
 
     def base(key):
@@ -492,7 +504,7 @@ def build_context(cwd, agent_preset, conversation_key, *, process_probe=probe_pr
     serial = android_cfg.get("serial", "emulator-5556")
     if not isinstance(serial, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", serial):
         raise CapabilityError("Configured Android serial is invalid")
-    if installed["android"] and context_mode != 'live_chat':
+    if installed["android"] and context_mode != 'live_chat' and not guarded:
         try:
             held = lock_probe(data / "android" / "worker.lock")
             android["worker"] = "lock_held_device_unverified" if held else "offline"
@@ -523,14 +535,6 @@ def build_context(cwd, agent_preset, conversation_key, *, process_probe=probe_pr
     ref_path = Path(os.path.abspath(Path(ref) if Path(ref).is_absolute() else workspace / ref))
     if not _inside(ref_path, workspace):
         raise CapabilityError("TTS reference audio is outside the trusted workspace")
-    for candidate in [*reversed(ref_path.parents), ref_path]:
-        # voice_executor accepts only ordinary local paths, including parents.
-        try:
-            info = candidate.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise CapabilityError("Linked TTS reference audio paths are unavailable")
     voice = {"deployment": "installed" if voice_script.is_file() and _inside(voice_script, workspace) else "not_installed",
              "executor": str(voice_script), "execution": "on_demand_not_a_daemon",
              "synthesis_service": "unverified_not_probed", "reference_audio": "present" if ref_path.is_file() else "missing",
@@ -545,9 +549,10 @@ def build_context(cwd, agent_preset, conversation_key, *, process_probe=probe_pr
                  "verify": "Require schema=dsh-voice-result/v1, matching owner/conversation/request, status=ready, delivered=false and the verified local WAV file, sha256, bytes and duration_seconds. A ready audio file is not a delivered QQ message. Missing executor/ref audio, offline local TTS, error or unknown means unavailable, with no cloud fallback or automatic retry of that request.",
                  "send": "If speaking is appropriate and this turn has a valid reply ticket, call the existing qq_send_voice({path: ready.file}) tool with the exact returned channel-media copy in this same chat. Do not reconstruct a path under the workspace voice directory or replace the verified file. Final QQ guard independently checks silence/revision, the audio artifact and actual delivery. tool_action permits synthesis but not QQ speech.",
                  "legacy_queue": "Independent legacy voice consumers are paused in unified mode. Preserve all old backlog; do not clear or republish legacy queues as delivered."}}
-    entertainment = entertainment_guide(workspace, data, configuration, conversation_key)
+    entertainment = entertainment_guide(workspace, data, configuration, conversation_key,
+                                        catalog=context_mode != 'live_chat' and not guarded)
     android_executor = runtime / "android_executor.py"
-    if (android_cfg.get("agentEnabled") is True and entertainment["primary_internal_leisure"] and installed["android"]
+    if (not guarded and android_cfg.get("agentEnabled") is True and entertainment["primary_internal_leisure"] and installed["android"]
             and android_executor.is_file() and _inside(android_executor, workspace)):
         from androidd import agent_apps, agent_emulator_target
         if agent_emulator_target(android_cfg, serial):
@@ -590,6 +595,9 @@ def build_context(cwd, agent_preset, conversation_key, *, process_probe=probe_pr
                       "qq_autonomy": qq_autonomy_guide(entertainment["primary_identity_valid"] and entertainment["primary_internal_leisure"]),
                       "account_activity": account_activity_guide(configuration, entertainment["primary_identity_valid"] and entertainment["primary_internal_leisure"]),
                       "entertainment": entertainment}
+    if guarded:
+        from life_brief import apply_guide
+        apply_guide(value["tools"], workspace, data, agent_preset, conversation_key, full=context_mode=="full")
     return live_chat_guide(value) if context_mode == 'live_chat' else value
 
 

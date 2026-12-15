@@ -260,7 +260,7 @@ def _read_metadata(path, limit=1024 * 1024):
         raise ValueError("Invalid metadata file")
     signature = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
     with open(path, "rb") as stream:
-        raw = stream.read(limit + 1)
+        raw = stream.read(before.st_size + 1)
         if signature(os.fstat(stream.fileno())) != signature(before):
             raise ValueError("Metadata changed")
     if len(raw) != before.st_size or signature(os.stat(path)) != signature(before):
@@ -581,7 +581,7 @@ def selected_backend_component(observed=None):
         mb=0, aging=0, backend=facts)
 
 
-def panel_state_snapshot():
+def panel_state_snapshot(*, preview=False):
     value = panel_raw_state_metadata()
     memory = value.setdefault("memory", {})
     if "lanyaMb" not in memory and "dafeiyuMb" in memory:
@@ -593,7 +593,10 @@ def panel_state_snapshot():
     backend_row = selected_backend_component(value.get("qqBackend"))
     value["components"].append(backend_row)
     value["qqBackend"] = backend_row["backend"]
-    services = panel_services()
+    # Paint the collected counters first. Only the bridge can attest a green
+    # listener, so a preview never inherits health or authorizes a control.
+    services = panel_service_unknown() if preview else panel_services()
+    value["services_pending"] = preview
     old = [row for row in value["components"] if row.get("tag") in ("works", "panel-api")]
     value["components"] = [row for row in value["components"] if row.get("tag") not in ("works", "panel-api")]
     for role, tag in (("works", "works"), ("api", "panel-api")):
@@ -619,10 +622,15 @@ def panel_state_snapshot():
     return value
 
 
-def panel_services():
+def panel_service_unknown():
     ports = {"works": project_conf.get("panelStaticPort", 19388), "api": project_conf.get("panelPort", 19389)}
-    unknown = lambda: {role: {"role": role, "port": port, "count": None, "mb": None,
-                              "healthy": False, "status": "unknown", "listening": None} for role, port in ports.items()}
+    return {role: {"role": role, "port": port, "count": None, "mb": None,
+                   "healthy": False, "status": "unknown", "listening": None} for role, port in ports.items()}
+
+
+def panel_services():
+    unknown = panel_service_unknown
+    ports = {role: row["port"] for role, row in unknown().items()}
     try:
         import urllib.request
         with urllib.request.urlopen("http://127.0.0.1:19387/dsh-lanya/api/services", timeout=12) as response:
@@ -1826,8 +1834,41 @@ def reminders_snapshot():
     return out
 
 
-def scheduled_tasks():
-    """Windows 计划任务里和大肥鱼有关的那些。"""
+def _task_rows():
+    """Read only project tasks in the root folder. Never run an action."""
+    if os.name == "nt":
+        command = r"""
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$service=New-Object -ComObject Schedule.Service
+$service.Connect()
+function Format-PanelTaskTime($when) {
+    if ($when -and $when.Year -gt 1900) { return $when.ToString('yyyy-MM-dd HH:mm:ss') }
+    return ''
+}
+$rows = @(foreach ($task in $service.GetFolder('\').GetTasks(1)) {
+    if ($task.Name -cnotmatch '^(DSH-|NapCat)') { continue }
+    $action = $task.Definition.Actions.Item(1)
+    $app = if ($action.Type -eq 0) { [IO.Path]::GetFileName([string]$action.Path) } else { '' }
+    $state = @('Unknown','Disabled','Queued','Ready','Running')[[int]$task.State]
+    $enabled = if ($task.Enabled) { 'Enabled' } else { 'Disabled' }
+    ,@('', $task.Name, (Format-PanelTaskTime $task.NextRunTime), $state, '',
+        (Format-PanelTaskTime $task.LastRunTime), [string]$task.LastTaskResult, '', $app, '', '', $enabled)
+})
+ConvertTo-Json -InputObject $rows -Depth 3 -Compress
+"""
+        try:
+            process = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if process.returncode == 0 and len(process.stdout) <= 256 * 1024:
+                rows = json.loads(process.stdout.decode('utf-8-sig'))
+                if isinstance(rows, list) and all(isinstance(row, list) and len(row) == 12 and
+                        all(isinstance(value, str) for value in row) for row in rows):
+                    return rows
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    # Compatibility for hosts where the scheduler COM interface isn't available.
     try:
         p = subprocess.run(
             ["schtasks.exe", "/query", "/fo", "CSV", "/v"],
@@ -1847,15 +1888,29 @@ def scheduled_tasks():
         rows = list(_csv.reader(io.StringIO(text)))
     except Exception:
         return []
-    if len(rows) < 2:
-        return []
+    return rows[1:]
+
+
+def _task_action_name(command):
+    import ntpath
+    # A quoted path can contain spaces. Show only a plausible executable name.
+    match = re.match(r'^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)', command)
+    if not match:
+        return ""
+    name = ntpath.basename(match.group(1) or match.group(2))
+    return name[:120] if name.lower().endswith((".exe", ".cmd", ".bat", ".ps1", ".py")) else ""
+
+
+def scheduled_tasks():
+    """Project tasks only. Never expose command-line arguments in the panel."""
+    rows = _task_rows()
     try:
         mode = decision_mode()
     except Exception:
         mode = "unavailable"
     by_name = {}
     out = []
-    for r in rows[1:]:
+    for r in rows:
         if not r:
             continue
         # 列顺序（中文 Windows /fo CSV /v）:
@@ -1884,7 +1939,7 @@ def scheduled_tasks():
             "status": st,
             "last": (r[5] if len(r) > 5 else "").strip(),
             "result": (r[6] if len(r) > 6 else "").strip(),
-            "action": (r[8] if len(r) > 8 else "").strip()[:120],
+            "action": _task_action_name(r[8] if len(r) > 8 else ""),
             "plugin": COVERED_BY_PLUGIN.get(name, ""),
             **metadata,
         }
@@ -1932,6 +1987,14 @@ class Handler(SimpleHTTPRequestHandler):
         # 之前改完代码用户刷新还是旧页面——DSH 内置视图的缓存很难清，
         # 与其让他到处找 "清缓存"，不如直接告诉浏览器别存。
         p = urlparse(self.path).path.lower()
+        if p in ("/", "/lanya-panel.html", "/phone.html"):
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        elif not p.startswith("/api/"):
+            # Published games do not share the operator document's origin or session.
+            self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-pointer-lock")
+            self.send_header("X-Content-Type-Options", "nosniff")
         if p.endswith(".html") or p.endswith(".css") or p.endswith(".js"):
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
             self.send_header("Pragma", "no-cache")
@@ -1948,6 +2011,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("access-control-max-age", "86400")
 
     def do_OPTIONS(self):
+        if urlparse(self.path).path in ("/api/leisure", "/api/reply-times"):
+            self.send_error(403)
+            return
         self.send_response(204)
         self._cors()
         self.send_header("content-length", "0")
@@ -1984,6 +2050,17 @@ class Handler(SimpleHTTPRequestHandler):
         # websites using the older panel API's permissive CORS policy.
         from android_panel import AndroidPanel, PanelAndroidError
         origin = self.headers.get("Origin")
+        if os.path.lexists(os.path.join(DATA, "leisure.sqlite3")):
+            # The manual phone page remains separate from all automated jobs and public games.
+            host = self.headers.get("Host", "")
+            port = self.server.server_port
+            ref = urlparse(self.headers.get("Referer", ""))
+            if not (host in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}")
+                    and self.client_address[0] in ("127.0.0.1","::1") and origin == "http://" + host
+                    and ref.netloc == host and ref.scheme == "http" and ref.path == "/phone.html"
+                    and self.headers.get("Sec-Fetch-Site") == "same-origin"
+                    and self.headers.get("Sec-Fetch-Dest") == "empty"):
+                raise PanelAndroidError("origin", "Use the local phone page", 403)
         if origin:
             parsed = urlparse(origin)
             ports = {int(project_conf.get("panelPort", 19389)),
@@ -2034,9 +2111,31 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeError):
             raise SettingsError("invalid_json", "Expected a bounded JSON object", 400) from None
 
+    def _read_note(self):
+        q = parse_qs(urlparse(self.path).query)
+        key = (q.get("dir") or [""])[0]
+        name = safe_name((q.get("name") or [""])[0])
+        if key not in FILE_DIRS or not name:
+            return self._json(400, {"ok": False, "error": "bad params"})
+        full = os.path.join(FILE_DIRS[key], name)
+        if not os.path.isfile(full):
+            return self._json(404, {"ok": False, "error": "not found"})
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                txt = fh.read(200000)
+            return self._json(200, {"ok": True, "name": name, "text": txt})
+        except Exception as e:
+            return self._json(500, {"ok": False, "error": str(e)})
+
     # ---- routes --------------------------------------------------------
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/reply-times":
+            from life_panel import serve
+            return serve(self, timing_path=Path(DATA)/"interaction-health.jsonl")
+        if path == "/api/leisure":
+            from life_panel import serve
+            return serve(self)
         if path == "/api/activity/journal":
             # This private local reader does not inherit generic wildcard CORS.
             origin = self.headers.get("Origin")
@@ -2093,7 +2192,8 @@ class Handler(SimpleHTTPRequestHandler):
             settings = autonomy_settings_snapshot()
             return self._json(200, {"ok": settings["availability"] == "available", "settings": settings})
         if path == "/api/state":
-            return self._json(200, panel_state_snapshot())
+            preview = parse_qs(urlparse(self.path).query).get("preview") == ["1"]
+            return self._json(200, panel_state_snapshot(preview=True) if preview else panel_state_snapshot())
         if path == "/api/voice-status":
             return self._json(200, {"ok": True, "voice": voice_status_snapshot()})
         if path in ("/api/android/status", "/api/android/shot"):
@@ -2551,20 +2651,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, "q": kw, "hits": hits})
 
         if path == "/api/files/read":
-            q = parse_qs(urlparse(self.path).query)
-            key = (q.get("dir") or [""])[0]
-            name = safe_name((q.get("name") or [""])[0])
-            if key not in FILE_DIRS or not name:
-                return self._json(400, {"ok": False, "error": "bad params"})
-            full = os.path.join(FILE_DIRS[key], name)
-            if not os.path.isfile(full):
-                return self._json(404, {"ok": False, "error": "not found"})
-            try:
-                with open(full, "r", encoding="utf-8", errors="replace") as fh:
-                    txt = fh.read(200000)
-                return self._json(200, {"ok": True, "name": name, "text": txt})
-            except Exception as e:
-                return self._json(500, {"ok": False, "error": str(e)})
+            return self._read_note()
 
         if path == "/api/tunables":
             settings = autonomy_settings_snapshot()
@@ -2673,6 +2760,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/leisure":
+            from life_panel import serve
+            return serve(self, write=True)
         if path == "/api/qq/backend":
             try:
                 from qq_backend_selection import select, SelectionError
@@ -3028,20 +3118,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, "dir": key, "files": list_dir_files(key)})
 
         if path == "/api/files/read":
-            q = parse_qs(urlparse(self.path).query)
-            key = (q.get("dir") or [""])[0]
-            name = safe_name((q.get("name") or [""])[0])
-            if key not in FILE_DIRS or not name:
-                return self._json(400, {"ok": False, "error": "bad params"})
-            full = os.path.join(FILE_DIRS[key], name)
-            if not os.path.isfile(full):
-                return self._json(404, {"ok": False, "error": "not found"})
-            try:
-                with open(full, "r", encoding="utf-8", errors="replace") as fh:
-                    txt = fh.read(200000)
-                return self._json(200, {"ok": True, "name": name, "text": txt})
-            except Exception as e:
-                return self._json(500, {"ok": False, "error": str(e)})
+            return self._read_note()
 
         if path == "/api/schedule":
             return self._json(200, {

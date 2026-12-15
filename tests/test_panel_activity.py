@@ -84,6 +84,58 @@ class PanelActivityTests(unittest.TestCase):
         self.rows[4]['data']['turn']=1
         self.assertEqual(self.snapshot()['mainAgent']['status'],'unavailable')
 
+    def test_account_status_and_post_use_first_receipt_and_keep_text_private(self):
+        self.event('turn/start', {'turn': 1})
+        self.event('user/message', {'source': {'kind': 'plugin:dsh-lanya-observation'}})
+        self.call('qq_account_activity', dict(schema='dsh-account-activity/v1', read_only=True,
+                                             recent=[dict(text=SECRET)]), args=dict(action='status'))
+        receipt = dict(ok=True, accepted=True, action='post', audience='friends', text=SECRET,
+                       receipt_boundary='backend_accepted', client_visible_verified=False)
+        self.call('qq_account_activity', receipt, args=dict(action='post', text=SECRET))
+        self.event('turn/end', {'turn': 1})
+        self.call('qq_account_activity', receipt, args=dict(action='signature'), turn=2)
+        self.call('qq_account_activity', dict(receipt, client_visible_verified=True), args=dict(action='post'), turn=3)
+        self.call('qq_account_activity', receipt, args=dict(action='post'), turn=4, error=True)
+        self.call('qq_account_activity', dict(ok=False, accepted=False, reason=SECRET), args=dict(action='post'), turn=5)
+        self.call('qq_account_activity', args=dict(action='signature'), turn=6, pending=True)
+        view = self.snapshot()['recentActivity']
+        self.assertNotIn(SECRET, json.dumps(view, ensure_ascii=False))
+        self.assertNotIn('_account_', json.dumps([list(row) for row in view['records']]))
+        waiting, rejected, error, forged, mismatch, actual = view['episodes']
+        self.assertEqual(actual['trigger_origin'], 'observation')
+        self.assertEqual(actual['status'], 'observed')
+        self.assertEqual(actual['title'], '发布 QQ 说说')
+        self.assertIn('查看了说说与签名', actual['summary'])
+        self.assertIn('接口已受理，客户端可见性待核实', actual['summary'])
+        self.assertEqual([v['status'] for v in actual['evidence']], ['returned', 'accepted'])
+        for row in (error, forged, mismatch):
+            self.assertEqual(row['status'], 'unknown')
+            self.assertNotIn('已受理', row['summary'])
+        self.assertEqual(rejected['evidence'][0]['status'], 'rejected')
+        self.assertEqual(waiting['status'], 'pending')
+        self.assertIn('等待回执', waiting['summary'])
+        group = activity._native_events(iter(self.path.read_bytes().splitlines()), self.header['id'],
+                str(self.work), 'Fixture', 'social', 0, NOW)
+        self.assertFalse(any(row.get('_account_fact') or row.get('_account_action') for row in group))
+
+    def test_life_facts_require_primary_native_receipt_and_hide_attachments(self):
+        result = dict(receipt='a'*32, episode='b'*32, status='observed',
+                      fact='独立浏览器 · 2048，走了 2 步，当前第 7 步，16 分', excerpt=SECRET, file=SECRET)
+        self.call('life_activity', result, args={'goal':SECRET})
+        self.call('life_activity', dict(result, receipt=None, fact='安卓 · '+SECRET), turn=2)
+        self.call('life_activity', dict(result, status='unknown', fact='安卓 · 结果待核对'), turn=3)
+        data=self.snapshot()['recentActivity']
+        self.assertNotIn(SECRET,json.dumps(data, ensure_ascii=False))
+        self.assertEqual(data['episodes'][0]['status'],'unknown')
+        self.assertEqual(data['episodes'][1]['status'],'unknown')
+        episode=data['episodes'][2]
+        self.assertEqual(episode['status'],'observed')
+        self.assertEqual(episode['summary'],result['fact'])
+        self.assertEqual(episode['evidence'][0]['summary'],result['fact'])
+        group = activity._native_events(iter(self.path.read_bytes().splitlines()), self.header['id'],
+                str(self.work),'Fixture','social',0,NOW)
+        self.assertFalse(any(row.get('_life_fact') for row in group))
+
     def test_actual_native_shapes_remain_distinct_and_private_text_is_not_projected(self):
         self.event('user/message', {'content': [{'type': 'text', 'text': SECRET}]})
         self.call('bili_recommend', {'ok': True, 'videos': [{'bvid': BV, 'title': 'Public fixture'}, {'bvid': BV}]})
@@ -581,6 +633,10 @@ class PanelActivityTests(unittest.TestCase):
         cases = [(['plugin:dsh-onebot', 'runtime-context', 'plugin:dsh-lanya-decision-reminder'], 'live'),
                  (['plugin:dsh-onebot', 'plugin:dsh-lanya-turn-context'], 'live'),
                  (['plugin:dsh-lanya-turn-context', 'plugin:dsh-lanya-observation'], 'observation'),
+                 (['plugin:dsh-lanya-observation', 'runtime-context', 'plugin:dsh-lanya-turn-context', 'skill-catalog'], 'observation'),
+                 (['skill-catalog', 'plugin:dsh-onebot'], 'live'),
+                 (['skill-catalog'], 'unknown'),
+                 (['skill-catalog', 'plugin:dsh-onebot', 'plugin:dsh-lanya-observation'], 'unknown'),
                  (['plugin:dsh-lanya-turn-context'], 'unknown'),
                  (['plugin:dsh-lanya-turn-context', 'plugin:dsh-onebot', 'plugin:dsh-onebot'], 'unknown'),
                  (['plugin:dsh-lanya-observation', 'agent-instructions', 'plugin:dsh-lanya-decision-reminder'], 'observation'),
