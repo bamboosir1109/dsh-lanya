@@ -515,7 +515,7 @@ test('conflicting native claims cannot expose a queued protocol snapshot', async
   await h.end()
 })
 
-test('live QQ request routing lowers reasoning only after native admission', async t => {
+test('live QQ request routing preserves the fixed selection and caps only admitted output', async t => {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy
   const [requestHook] = h.deps.nativeHooks.get('agent/request')
   const selected = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high', maxTokens: 256000 }
@@ -525,8 +525,15 @@ test('live QQ request routing lowers reasoning only after native admission', asy
   await h.receive('a current private question'); h.start()
   assert.equal(await invoke(), selected, 'a claim without budget admission is insufficient')
   assert.equal((await h.preStep()).kind, 'enter')
-  assert.deepEqual(structuredClone(await invoke()), { ...selected, reasoningEffort: 'low', maxTokens: 8192 })
-  assert.equal(await invoke({ ...selected, maxTokens: 2048 }).then(value => value.maxTokens), 2048)
+  for (const provider of ['deepseek-account', 'deepseek']) {
+    for (const effort of ['high', 'low', 'medium', undefined]) {
+      const route = Object.freeze({ provider, model: selected.model, ...(effort && { reasoningEffort: effort }) })
+      assert.deepEqual(structuredClone(await invoke(route)), { ...route, maxTokens: 8192 })
+      const smaller = Object.freeze({ ...route, maxTokens: 2048 })
+      assert.equal(await invoke(smaller), smaller)
+    }
+  }
+  assert.deepEqual(structuredClone(await invoke()), { ...selected, maxTokens: 8192 })
   const other = { ...selected, provider: 'another-provider' }
   assert.equal(await invoke(other), other, 'unknown providers retain their supported configuration')
   assert.equal(await invoke(selected, { turn: -1 }), selected)
@@ -5445,6 +5452,53 @@ test('idle wake rechecks owner, queue front and newer turns after asynchronous o
     assert.equal(h.nativeEvents.filter(event => event.type === 'turn/start').length, mode === 'newer-turn' ? 2 : 1)
     assert.equal(h.steps.length, mode === 'newer-turn' ? 1 : 0)
   })
+})
+
+test('installed SDK request preparation accepts private messages, group mentions and missed-reply reviews', {
+  skip: !process.env.LANYA_TEST_AGENT_LOOP_FILE && 'Explicit readonly SDK source fixture not supplied',
+}, async t => {
+  const raw = fs.readFileSync(process.env.LANYA_TEST_AGENT_LOOP_FILE, 'utf8')
+  const start = raw.indexOf('\tasync prepareRequest(turn, step, selection, signal) {')
+  if (start < 0 && !raw.includes('after step preparation fixed')) return t.skip('SDK predates fixed selection')
+  const close = raw.indexOf('\n\t}', start)
+  assert.ok(start >= 0 && close > start)
+  const Request = vm.runInNewContext('class Request {\n' + raw.slice(start, close + 3) + '\n}; Request', {
+    deepFreeze: Object.freeze, structuredClone,
+  })
+  for (const kind of ['private', 'review', 'mention']) {
+    const review = kind === 'review', group = kind === 'mention'
+    const h = group ? await listeningGroup(t) : review ? await prepareMissedReply(t) : await fixture(t)
+    const adapter = h.bridge.lanyaPolicy
+    if (review) await adapter.reviewUnansweredInputs()
+    else if (group) await h.mention()
+    else await h.receive('current private question')
+    h.start()
+    assert.equal((await h.preStep()).kind, 'enter')
+    const record = adapter.state(h.chat).active
+    assert.equal(!!record.binding.recoveryRevision, review)
+    const [hook] = h.deps.nativeHooks.get('agent/request')
+    const request = Object.assign(new Request(), {
+      id: 'isolated', options: { maxTokens: 32000 },
+      dispatch: { waterfall(name, data, next) {
+        assert.equal(name, 'agent/request')
+        return hook({ ...data, agent: h.agent }, next)
+      } },
+      loopCtx: { llm: { prepareCall: async config => ({ config }) } },
+    })
+    for (const effort of ['high', undefined]) {
+      const selection = { provider: 'deepseek-account', model: 'deepseek-flash', ...(effort && { reasoningEffort: effort }) }
+      const { config } = await request.prepareRequest(record.turn, 1, selection, new AbortController().signal)
+      assert.deepEqual(structuredClone(config), { ...selection, maxTokens: 8192 })
+    }
+    assert.equal((await h.decide('reply')).can_send, true)
+    await h.send('fixture answer')
+    const sent = h.calls.filter(call => /^send_/.test(call.action))
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].action, 'send_msg')
+    assert.equal(sent[0].params.user_id, group ? undefined : 101)
+    assert.equal(sent[0].params.group_id, group ? 303 : undefined)
+    await h.end()
+  }
 })
 
 test('actual installed SDK inbox and preStep method await claim-bound admission', {

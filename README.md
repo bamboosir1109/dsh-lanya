@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.305 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.306 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> 当前为 **v1.4.0-dev.305 开发预览**。这次修复了表情与记忆提示词导致的会话写入失败，支持桌面端动态端口下的面板看护。升级后遇到问题可查阅[桌面版恢复步骤](docs/MAINTENANCE.md#桌面版升级后的检查)。另见[聊天语气](docs/persona.example.md)、[记忆与日记](docs/MEMORY.md)、[安卓操作](docs/ANDROID.md)和 [main 安装说明](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> 当前为 **v1.4.0-dev.306 开发预览**。修复 DSH 0.3 在私聊、群提及和漏回补偿时因推理强度冲突而拒绝请求的问题。参阅 [QQ 回复排查](docs/INTERACTION-RELIABILITY.md#普通文字的单次决定)和[桌面版恢复步骤](docs/MAINTENANCE.md#桌面版升级后的检查)。另见[聊天语气](docs/persona.example.md)、[记忆与日记](docs/MEMORY.md)、[安卓操作](docs/ANDROID.md)和 [main 安装说明](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
 > 这是插件与配套服务的集成包，QQ 后端、B 站及语音引擎需分别安装配置，详见[组件接入表](docs/INTEGRATIONS.md)。
 >

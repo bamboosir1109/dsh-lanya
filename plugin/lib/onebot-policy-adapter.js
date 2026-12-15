@@ -2178,13 +2178,14 @@ export class OneBotDecisionAdapter {
     ctx.on('agent/request', async (request, next) => {
       const chat = this.nativeChat(request.agent), record = chat && this.state(chat).active
       const resolved = await next()
-      // Scope to an actually admitted live QQ turn. Preserve the selected
-      // provider/model and keep autonomous/non-QQ reasoning unchanged.
+      // DSH fixes the provider, model and reasoning effort before pre-step.
+      // A late change rejects the whole request, including missed-reply reviews.
       if (!record?.nativeStepEntered || record !== this.state(chat).active || record.ended ||
           record.claimConflict || record.turn !== request.turn || request.signal?.aborted ||
           record.binding?.origin !== 'live' || !this.backendGuard.current(record.binding.backendStamp) ||
           !['deepseek', 'deepseek-account'].includes(resolved?.provider)) return resolved
-      return { ...resolved, reasoningEffort: 'low', maxTokens: Math.min(resolved.maxTokens ?? 8192, 8192) }
+      if (resolved.maxTokens != null && resolved.maxTokens <= 8192) return resolved
+      return { ...resolved, maxTokens: 8192 }
     }, { prepend: true })
     ctx.on('approval/request', async (request, next) => {
       const chat = this.nativeChat(request?.agent), record = chat && this.state(chat).active
