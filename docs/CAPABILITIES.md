@@ -8,6 +8,12 @@
 
 helper 只读当前可信工作区的安装配置：同工作区显式 `LANYA_PROJECT_CONFIG` 优先，否则 `napcat/config/project.json` 优先于 `config/project.json`。它不读账号、聊天正文、旧截图或队列结果作为提示词内容，不写队列、不调用 ADB、模型或服务接口。运行状态来自精确脚本路径的只读进程探测或 Android OS 锁；文件存在只说明已部署，锁或进程存在也不证明页面、设备或 TTS 已经可用。
 
+## 已启用日常探索的工作区
+
+控制台初始化本机探索状态后，主角色只根据 `tools.life_activity` 选择设备。检查 `enabled`、`paused` 和实际工作进程结果。只有主会话完整上下文能取得 `recent`、`pending` 与画板是否已交出。即时对话只携带较短的工具说明。其他会话不获得设备控制权。
+
+下文的浏览器文件协议、安卓直接队列和 `android_phone` 仅供未迁移环境及本机维护参考。启用探索后不能从其他工具转写队列，也不能因权限不足或暂停改走手工入口。设备状态不可读时停止自动操作。详见[日常探索](LEISURE.md)。
+
 ## 浏览器
 
 guide 提供实际角色目录下 `browser/cmd.json`、`result.json`、`shot.png` 的协议。先读取现有请求与结果序号，选择更大的新 seq；有待处理请求就等待，不覆盖。原子发布完整 `shot` 请求，等同 seq、`ok=true`、非空 shot，再用图像工具查看实际 PNG。随后按图选择 `goto/click/key/type/scroll` 等动作，每步等待新 seq 的实际结果与新截图；失败、超时、空图都不能当作成功。
@@ -28,7 +34,7 @@ guide 提供实际角色目录下 `browser/cmd.json`、`result.json`、`shot.png
 
 ## B站内容与互动
 
-B站由同一主 agent 使用 `bili_observe_video` 选择实际分P和时间窗，按时间轴读取有界字幕，再按需要查看同 CID 的 `bili_frames` 故事板图片。无字幕、片段截断与画面未读取分别保留，不宣称完整播放；长视频可在之后机会继续。`bili_social_inbox` 读取回复与提及，`bili_thread` 核对同视频根评论及目标，`bili_reply` 用 `rpid` 指定目标、`root` 指定根评论。新模型调用须明确选择 `mention_admin:true` 或 `false`；视频内容结果的 `social_next` 提供可信互动偏好，由同一主 LLM 判断是否邀请管理员，旧调用省略仍为 false。普通评论、接话及 `mention_admin` 使用可信项目偏好，不借 QQ 票据，也不把发出请求当作已公开或已通知。
+B站由同一主 agent 使用 `bili_observe_video` 选择实际分P和时间窗，按时间轴读取有界字幕，再按需要查看同 CID 的 `bili_frames` 故事板图片。字幕截断时 `subtitle.resume` 提供同一分 P 的续读位置，可保存到下次自主活动。`advances:false` 表示应换一段或查看画面。无字幕、片段截断与画面未读取分别保留，不宣称完整播放。`bili_social_inbox` 读取回复与提及，`bili_thread` 核对同视频根评论及目标，`bili_reply` 用 `rpid` 指定目标、`root` 指定根评论。新模型调用须明确选择 `mention_admin:true` 或 `false`；视频内容结果的 `social_next` 提供可信互动偏好，由同一主 LLM 判断是否邀请管理员，旧调用省略仍为 false。普通评论、接话及 `mention_admin` 使用可信项目偏好，不借 QQ 票据，也不把发出请求当作已公开或已通知。
 
 ## 主动联系与关系候选
 
@@ -43,6 +49,10 @@ B站由同一主 agent 使用 `bili_observe_video` 选择实际分P和时间窗�
 后台 `activity.opportunity` 及其 `main-review` 轮只有在可信 owner 匹配、私聊对端精确命中宿主管理员 allowlist、producer 为 `mind` 或 `main-review` 时，才使用该管理员已有的文件编辑权限，供浏览器命令和活动笔记使用。群聊、其它生产者和异常元数据保持成员权限；观察的 `control_allowed=false` 不变，不能改变静默或绕过发送票。历史 autonomy V1 层由 `patch_onebot_autonomy.py` 安装；本次已有该层的升级使用独立 `patch_autonomy_continuity.py`，保留旧层原件，不以重装旧层覆盖未知修改。
 
 ## Android
+
+主私聊和可信自主活动可用 `android_phone` 操作专用模拟器。本机启用并配置执行器后，主 Agent 可以选择玩 2048、打开高德、美团或 QQ，并根据真实画面操作。动作结果直接附带截图，附件服务不可用时可用 `read_image`。后续操作需要本轮新截图的 ID。
+
+应用登录页或登录限制挡住具体任务时，主 Agent 可以核对设备前台，记录应用和目的，并在下次合适的自主轮通过主私聊请用户查看。请求沿用 QQ 静默、休息和主动联系策略。用户处理后，主 Agent 用新截图核对并继续。
 
 guide 提供配置中的固定 serial、实际角色目录的 Android 队列和本机面板 job 地址。优先通过 `/api/android/job` 提交带固定 serial 的 `shot`，由面板分配 seq；文件调用方必须保留已有 `cmd.json` / `cmd.claim-*`，只在空槽原子发布新 seq。
 

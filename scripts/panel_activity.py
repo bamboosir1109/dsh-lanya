@@ -32,7 +32,7 @@ MAX_REPLY_TEXT = 2000
 MAX_CONTENT_EXCERPT = 1800
 MAX_EPISODE_EVIDENCE = 40
 SAFE_INTEGER = 9007199254740991
-_TOOL_CACHE = ReadCache()
+_TOOL_CACHE = ReadCache(ttl=60)
 BILI_TOOLS = {
     'bili_recommend': 'recommendation', 'bili_run': 'recommendation',
     'bili_video_info': 'details', 'bili_subtitle': 'subtitle',
@@ -48,6 +48,8 @@ TOOL_LABELS = {
     'comment_thread': '读取B站评论线程',
 }
 NAMED_TOOL_LABELS = {
+    'qq_account_activity': 'QQ 账号动态', 'qq_view_group_image': '查看群聊图片',
+    'life_activity': '日常探索', 'qq_intent': '保存或查看计划', 'qq_send_meme': 'QQ 表情尝试',
     'pwsh': '运行PowerShell工具', 'exec': '运行本地工具', 'bash': '运行本地工具',
     'read': '读取文件', 'view': '查看文件或画面', 'read_image': '查看图片或截图',
     'write': '写入文件请求', 'edit': '编辑文件请求', 'glob': '查找文件', 'grep': '搜索文件内容',
@@ -59,7 +61,9 @@ NAMED_TOOL_LABELS = {
     'android_screenshot': '获取手机截图', 'android_tap': '点击手机界面',
 }
 DECISION_VERDICTS = {'reply', 'idle', 'defer', 'tool_action'}
-HOST_CONTEXT_KINDS = {'agent-instructions', 'runtime-context', 'repeat-tool-reminder', 'compact-checkpoint'}
+ACCOUNT_LABELS = {'status': '查看 QQ 动态状态', 'post': '发布 QQ 说说', 'signature': '更新 QQ 签名'}
+HOST_CONTEXT_KINDS = {'agent-instructions', 'runtime-context', 'skill-catalog', 'repeat-tool-reminder', 'compact-checkpoint',
+                      'plugin:dsh-lanya-decision-reminder', 'plugin:dsh-lanya-turn-context'}
 CHINA = dt.timezone(dt.timedelta(hours=8))
 
 
@@ -105,22 +109,23 @@ def read_bytes(path, maximum=MAX_SOURCE):
     signature = lambda row: (row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns)
     with path.open('rb') as stream:
         _require(signature(os.fstat(stream.fileno())) == signature(before), 'source_changing')
-        raw = stream.read(maximum + 1)
+        raw = stream.read(before.st_size + 1)
         _require(signature(os.fstat(stream.fileno())) == signature(before), 'source_changing')
     _require(len(raw) == before.st_size and signature(path.stat()) == signature(before), 'source_changing')
     return raw
 
 
+def _pairs(values):
+    result = dict(values)
+    _require(len(result) == len(values))
+    return result
+
+
 def _json(raw):
-    def pairs(values):
-        result = {}
-        for key, value in values:
-            _require(key not in result)
-            result[key] = value
-        return result
     try:
-        return json.loads(raw.decode('utf-8-sig') if isinstance(raw, bytes) else raw,
-                          object_pairs_hook=pairs, parse_constant=lambda _: _require(False))
+        if isinstance(raw, bytes):
+            raw = raw.removeprefix(b'\xef\xbb\xbf').decode('utf-8')
+        return json.loads(raw, object_pairs_hook=_pairs, parse_constant=lambda _: _require(False))
     except (ValueError, UnicodeError, RecursionError):
         raise ActivityUnavailable('malformed_source') from None
 
@@ -389,7 +394,8 @@ def _result_header(data):
     """Native content-only rewrites do not represent another execution."""
     rest = dict(data)
     rest['message'] = dict(data['message'], content=None)
-    return json.dumps(rest, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+    encoded = json.dumps(rest, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(encoded.encode('ascii')).hexdigest()
 
 
 @contextlib.contextmanager
@@ -466,33 +472,83 @@ def native_source_key(path, *binding):
     return (str(path), *signature(info), *binding)
 
 
+def cached_native(cache, path, binding, project):
+    """Reuse a verified prefix across appends, including concatenated zstd.
+
+    Stream the whole bounded snapshot even for a suffix. Hash normalized lines
+    (including the header and separators) before using any previous state. A
+    truncation, rewrite or changed owner must never become an append. Keep only
+    the digest and each reader's restricted metadata, not the session bytes.
+    """
+    key = native_source_key(path, *binding)
+    identity, revision = key[:3] + key[5:], key[3:5]  # separate size + mtime
+
+    def build(state):
+        while True:
+            digest = hashlib.sha256()
+            count = 0
+            with _native_lines(path) as stream:
+                def tracked():
+                    nonlocal count
+                    for line in stream:
+                        digest.update(line)
+                        digest.update(b'\n')
+                        count += 1
+                        yield line
+
+                lines = tracked()
+                if state:
+                    for _ in range(state['lines']):
+                        if next(lines, None) is None:
+                            break
+                    if count != state['lines'] or digest.hexdigest() != state['digest']:
+                        _require(native_source_key(path, *binding) == key, 'source_changing')
+                        state = {}
+                        continue
+                project(lines, state)
+                _require(next(lines, None) is None)
+                state.update(lines=count, digest=digest.hexdigest())
+                return state
+
+    return cache.get(identity, build, revision=revision)
+
+
 def _native(path, session, cwd, preset, role, cutoff, now, *, window_end=None, metadata=None):
-    key = native_source_key(path, session, _workspace(cwd), _preset(preset), role)
-    def build():
+    def project(lines, state):
         details = {}
-        with _native_lines(path) as lines:
-            records = _native_events(lines, session, cwd, preset, role, 0, SAFE_INTEGER - 30000, metadata=details)
-        return {'records': records, 'metadata': details}
-    captured = _TOOL_CACHE.get(key, build)
+        _native_events(lines, session, cwd, preset, role, 0, SAFE_INTEGER - 30000,
+                       metadata=details, checkpoint=state)
+        state['metadata'] = details
+    binding = (session, _workspace(cwd), _preset(preset), role)
+    captured = cached_native(_TOOL_CACHE, path, binding, project)
     if metadata is not None:
         metadata.update(captured['metadata'])
     return [row for row in captured['records'] if cutoff <= row['at'] <= now + 30000
             and (window_end is None or row['at'] < window_end)]
 
 
-def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end=None, metadata=None):
-    first = next(lines, None)
-    _require(first is not None)
-    header = _json(first)
-    _require(isinstance(header, dict) and header.get('type') == 'session' and header.get('version') == 4
-             and type(header.get('isSeeded')) is bool)
-    _require(header.get('id') == session and _workspace(header.get('cwd')) == _workspace(cwd), 'owner_mismatch')
-    current = _preset(header.get('agentPreset', ''))
-    calls, records, markers = {}, [], 0
-    active_turn = None
-    interrupted_turns = 0
-    available_from = None
-    for index, line in enumerate(lines):
+def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end=None, metadata=None, checkpoint=None):
+    if checkpoint:
+        header = checkpoint['header']
+        current = _preset(preset)  # checked at the previous end of stream
+        calls, records, markers = checkpoint['calls'], checkpoint['records'], int(header['isSeeded'])
+        active_turn = checkpoint['active_turn']
+        interrupted_turns = checkpoint['metadata']['interrupted_turns']
+        available_from = checkpoint['metadata']['available_from']
+        start = checkpoint['lines'] - 1
+    else:
+        first = next(lines, None)
+        _require(first is not None)
+        header = _json(first)
+        _require(isinstance(header, dict) and header.get('type') == 'session' and header.get('version') == 4
+                 and type(header.get('isSeeded')) is bool)
+        _require(header.get('id') == session and _workspace(header.get('cwd')) == _workspace(cwd), 'owner_mismatch')
+        current = _preset(header.get('agentPreset', ''))
+        calls, records, markers = {}, [], 0
+        active_turn = None
+        interrupted_turns = start = 0
+        available_from = None
+    for index, line in enumerate(lines, start):
         event = _json(line)
         _require(isinstance(event, dict) and isinstance(event.get('type'), str) and event.get('seq') == index and _integer(event.get('seq'))
                  and _integer(event.get('time')) and isinstance(event.get('data'), dict))
@@ -531,21 +587,23 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
             inputs = active_turn['inputs']
             origin = ({'plugin:dsh-lanya-observation': 'observation', 'plugin:dsh-onebot': 'live'}
                       .get(inputs[0], 'unknown') if len(inputs) == 1 else 'unknown')
-            for record in active_turn['records']:
-                record['trigger_origin'] = origin
+            for position in active_turn['records']:
+                records[position]['trigger_origin'] = origin
             active_turn = None
         elif kind == 'tool/call' and current == _preset(preset):
             name, call_id = data.get('name'), data.get('callId')
             if not isinstance(name, str) or not re.fullmatch('[A-Za-z][A-Za-z0-9_:-]{0,79}', name):
                 continue
-            _require(isinstance(call_id, str) and 0 < len(call_id) <= 512 and call_id not in calls)
+            _require(isinstance(call_id, str) and 0 < len(call_id) <= 512)
+            call_key = hashlib.sha256(call_id.encode()).hexdigest()
+            _require(call_key not in calls)
             _require(_integer(data.get('turn')) and _integer(data.get('step')))
             record = {'id': hashlib.sha256((session + '\0' + call_id + '\0' + str(index)).encode()).hexdigest()[:32],
                       'at': stamp, 'tool': name, 'kind': BILI_TOOLS.get(name, 'tool'), 'status': 'pending', 'source': role,
                       'trigger_origin': 'unknown'}
             if active_turn is not None:
                 _require(active_turn['turn'] == data['turn'])
-                active_turn['records'].append(record)
+                active_turn['records'].append(len(records))
             record['_episode_id'] = hashlib.sha256((session + '\0turn\0' + str(data['turn'])).encode()).hexdigest()[:32]
             args = None
             if name in BILI_TOOLS:
@@ -555,20 +613,23 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
                     if video: record['video'] = video
                 reply = _reply_call(name, args)
                 if reply is not None: record['reply'] = reply
+            elif name == 'qq_account_activity' and role == 'primary':
+                action = (_arguments(data) or {}).get('action')
+                if isinstance(action, str) and action in ACCOUNT_LABELS:
+                    record['_account_action'] = action
             elif name == 'qq_decide':
                 args = _arguments(data)
                 if args and args.get('verdict') in DECISION_VERDICTS:
                     record['verdict'] = args['verdict']
-            calls[call_id] = {'seq': index, 'turn': data['turn'], 'step': data['step'], 'record': record, 'done': False}
-            if cutoff <= stamp <= now + 30000 and (window_end is None or stamp < window_end):
-                records.append(record)
+            calls[call_key] = {'seq': index, 'turn': data['turn'], 'step': data['step'], 'record': len(records), 'done': False}
+            records.append(record)
         elif kind == 'tool/result':
             message = data.get('message')
             if not isinstance(message, dict):
                 continue
             source = message.get('source')
             call_id = source.get('callId') if isinstance(source, dict) else None
-            call = calls.get(call_id) if isinstance(call_id, str) else None
+            call = calls.get(hashlib.sha256(call_id.encode()).hexdigest()) if isinstance(call_id, str) else None
             if call is None:
                 continue
             _require(message.get('toolCallId') == call_id and data.get('step') == call['step']
@@ -590,7 +651,7 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
             _require(event.get('surfaceOp') == 'append' and event.get('sourceEventSeqs') == [call['seq']])
             call['done'] = True
             call['result_seq'], call['result_header'] = index, _result_header(data)
-            record = call['record']
+            record = records[call['record']]
             record['completed_at'] = stamp
             error = message.get('isError') is True or data.get('error') is not None
             if record['tool'] in BILI_TOOLS:
@@ -598,6 +659,10 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
                 _settle_reply(record, message, error)
             else:
                 record['status'] = 'failed' if error else 'returned'
+                if record['tool'] == 'life_activity' and role == 'primary' and not error:
+                    _life_result(record, _result_object(message))
+                if record.get('_account_action'):
+                    _account_result(record, None if error else _result_object(message))
                 if record['tool'] == 'qq_decide' and not error:
                     value = _result_object(message)
                     if value and type(value.get('accepted')) is bool:
@@ -610,7 +675,12 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
         metadata['binding_sha256'] = hashlib.sha256(json.dumps(
             [session, _workspace(cwd), _preset(preset)], ensure_ascii=True,
             separators=(',', ':')).encode('utf-8')).hexdigest()
-    return records
+    if checkpoint is not None:
+        checkpoint.update(header={'isSeeded': header['isSeeded'], 'agentPreset': header.get('agentPreset', '')},
+                          calls=calls, records=records, active_turn=active_turn)
+        return records
+    return [row for row in records if cutoff <= row['at'] <= now + 30000
+            and (window_end is None or row['at'] < window_end)]
 
 
 def _recent_videos(records, limit):
@@ -652,12 +722,102 @@ def _public_record(record, *, reply=True):
             if not key.startswith('_') and (reply or key != 'reply')}
 
 
+def _life_result(record, value):
+    # Only the first native tool result counts. No page excerpts, image paths, IDs or proposed goals.
+    record['status'] = 'unknown'
+    if not isinstance(value, dict):
+        return
+    if value.get('status') in ('cancelled', 'unavailable', 'error'):
+        record['status'] = 'failed'
+    if not all(isinstance(value.get(k), str) and re.fullmatch('[a-f0-9]{32}', value[k])
+               for k in ('episode', 'receipt')):
+        return
+    from life_state import safe_label
+    fact = safe_label(value.get('fact'), 120)
+    if not fact.startswith(('独立浏览器 · ', '安卓 · ', '桌面画板 · ')):
+        return
+    record['_life_fact'] = fact
+    if value.get('status') == 'observed':
+        record['status'] = 'succeeded'
+        point = _game_point(value, fact)
+        if point:
+            record['_life_game'] = point
+    elif value.get('status') == 'blocked':
+        record['status'] = 'returned'
+
+
+def _game_point(value, fact):
+    """Keep numbers already present in the approved fact. Never copy the screen or a resume token."""
+    if fact.startswith('安卓 · 2048，') and value.get('kind') == 'app':
+        device, game = '安卓', ''
+    elif fact.startswith('独立浏览器 · 2048，') and value.get('kind') == '2048':
+        device, game = '独立浏览器', value.get('game')
+        if not isinstance(game, str) or not re.fullmatch('[a-f0-9]{32}', game):
+            return
+    else:
+        return
+    from life_board import valid_board
+    moves, score, steps = value.get('moves'), value.get('score'), value.get('progress')
+    if not (_integer(moves) and _integer(score) and fact.endswith(f'当前第 {moves} 步，{score} 分')
+            and valid_board(value.get('board')) and isinstance(steps, list) and len(steps) <= 3):
+        return
+    for i, step in enumerate(steps):
+        if not (isinstance(step, dict) and _integer(step.get('moves')) and _integer(step.get('score'))
+                and step['moves'] == moves - len(steps) + i + 1 and step['score'] <= score
+                and (not i or step['score'] >= steps[i-1]['score'])):
+            return
+    if steps and steps[-1]['score'] != score:
+        return
+    return dict(device=device, series=hashlib.sha256((device + value['episode'] + game).encode()).hexdigest(),
+                moves=moves, score=score, steps=len(steps), first_score=steps[0]['score'] if steps else score)
+
+
+def _game_span(rows):
+    """Collapse only a continuous series of successful game observations in one turn."""
+    points = [row.get('_life_game') for row in rows if row['tool'] == 'life_activity']
+    if not points or not all(points):
+        return '', ''
+    first, last = points[0], points[-1]
+    for prev, cur in zip(points, points[1:]):
+        if (prev['series'] != cur['series'] or cur['moves'] != prev['moves'] + cur['steps']
+                or cur['first_score'] < prev['score'] or not cur['steps'] and cur['score'] != prev['score']):
+            return '', ''
+    span = ''
+    if last['moves'] > first['moves']:
+        span = f"第 {first['moves']} 步到第 {last['moves']} 步，{first['score']} 分到 {last['score']} 分"
+    return first['device'] + ' 2048', span
+
+
+def _account_result(record, result):
+    # No content, account, audience list, reason text or identifiers enter the
+    # activity or diary. A tool error may have followed a publication attempt.
+    action = record['_account_action']
+    title = ACCOUNT_LABELS[action]
+    record.update(status='unknown', _account_fact=title + '，结果未确认')
+    if not isinstance(result, dict):
+        return
+    if action == 'status':
+        if result.get('schema') == 'dsh-account-activity/v1' and result.get('read_only') is True:
+            record.update(status='returned', _account_fact='查看了说说与签名的可用状态')
+    elif (result.get('ok') is True and result.get('accepted') is True and result.get('action') == action
+          and result.get('receipt_boundary') == 'backend_accepted' and result.get('client_visible_verified') is False):
+        record.update(status='accepted', _account_fact=title + '，接口已受理，客户端可见性待核实')
+    elif (result.get('ok') is False and result.get('accepted') is False
+          and result.get('action', action) == action and isinstance(result.get('reason'), str)):
+        record.update(status='rejected', _account_fact=title + '，请求未获准')
+
+
+def _label(record):
+    return (ACCOUNT_LABELS.get(record.get('_account_action')) or TOOL_LABELS.get(record['kind'])
+            or NAMED_TOOL_LABELS.get(record['tool']) or '调用工具 ' + record['tool'])
+
+
 def _evidence(record):
     item = _public_record(record)
-    item['label'] = TOOL_LABELS.get(record['kind'], NAMED_TOOL_LABELS.get(record['tool'], '调用工具 ' + record['tool']))
+    item['label'] = _label(record)
     states = {'succeeded': '已取得工具确认的内容', 'returned': '工具已返回，具体结果未核验',
               'failed': '工具明确失败', 'pending': '等待工具回执', 'unknown': '结果未确认'}
-    item['summary'] = states.get(record['status'], '结果未确认')
+    item['summary'] = record.get('_life_fact') or record.get('_account_fact') or states.get(record['status'], '结果未确认')
     if record['kind'] in ('details', 'subtitle', 'frames', 'cover', 'observation'):
         item['summary'] += '；不代表完整播放'
     if record['tool'] == 'send_meme':
@@ -679,13 +839,20 @@ def _episodes(records, limit):
         rows.sort(key=lambda row: (row['at'], row['id']))
         bili = [row for row in rows if row['tool'] in BILI_TOOLS]
         successful = [row for row in bili if row['status'] == 'succeeded']
+        exploration = [row for row in rows if row.get('_life_fact')]
+        game, span = _game_span(rows) if exploration else ('', '')
+        inbox_only = bool(bili) and all(row['kind'] == 'social_inbox' for row in bili)
+        account = [row for row in rows if row.get('_account_action')]
+        observed = (bool(successful) or any(row['status'] == 'succeeded' for row in exploration)
+                    or any(row['status'] == 'accepted' for row in account))
         videos = _recent_videos(bili, 20)
         states = {row['status'] for row in rows}
-        status = ('partial' if len(states) > 1 and states & {'failed', 'pending', 'unknown'} else
-                  'failed' if states == {'failed'} else 'observed' if successful else
+        blocked = observed and any(row['status'] == 'returned' for row in exploration)
+        status = ('partial' if blocked or len(states) > 1 and states & {'failed', 'pending', 'unknown', 'rejected'} else
+                  'failed' if states in ({'failed'}, {'rejected'}) else 'observed' if observed else
                   'pending' if 'pending' in states else 'unknown' if 'unknown' in states else 'returned')
         title = '工具活动'
-        if bili:
+        if bili and not (inbox_only and (exploration or account)):
             title = 'B站活动'
             successful_reads = [row for row in successful if row['kind'] in {'subtitle', 'details', 'frames', 'cover', 'observation'} and row.get('video')]
             if successful_reads:
@@ -696,6 +863,14 @@ def _episodes(records, limit):
                 title = '读取B站推荐'
             elif any(row['kind'] == 'action' for row in bili):
                 title = 'B站操作回执'
+            elif inbox_only:
+                title = TOOL_LABELS['social_inbox']
+            if game:
+                title += ' · ' + game
+        elif exploration:
+            title = game or '日常探索'
+        elif account:
+            title = _label(next((row for row in reversed(account) if row['_account_action'] != 'status'), account[-1]))
         else:
             names = {row['tool'] for row in rows}
             if names & {'send_meme', 'qq_send_image'}:
@@ -709,15 +884,26 @@ def _episodes(records, limit):
             else:
                 title = ' · '.join(NAMED_TOOL_LABELS.get(name, '调用工具 ' + name) for name in sorted(names)[:2])
         counts = {}
-        for row in rows:
-            label = TOOL_LABELS.get(row['kind'], NAMED_TOOL_LABELS.get(row['tool'], '调用工具 ' + row['tool']))
+        compact = bool(span and not account)
+        for row in bili if compact else rows:
+            label = _label(row)
             counts[label] = counts.get(label, 0) + 1
+        summary = ' · '.join('%s %d 次' % item for item in counts.items())
+        if compact:
+            # Intermediate views and file edits remain in the original evidence.
+            summary = span + (' · ' + summary if summary else '')
+        elif exploration or account:
+            facts = list(dict.fromkeys(row.get('_life_fact') or row.get('_account_fact') or
+                                       (_label(row) + '，等待回执') for row in rows
+                                       if row.get('_life_fact') or row.get('_account_action')))[-3:]
+            summary = (summary + ' · ' if bili else '') + ' / '.join(facts)
         start = min(row['at'] for row in rows)
         episodes.append({'id': key, 'day': dt.datetime.fromtimestamp(start / 1000, CHINA).date().isoformat(),
                          'started_at': start, 'updated_at': max(row.get('completed_at', row['at']) for row in rows),
-                         'title': title, 'status': status, 'activity_kind': 'bili' if bili else 'tools',
+                         'title': title, 'status': status,
+                         'activity_kind': 'mixed' if bili and (exploration or account) else 'bili' if bili else 'tools',
                          'trigger_origin': rows[0]['trigger_origin'], 'conversation_role': rows[0]['source'],
-                         'summary': ' · '.join('%s %d 次' % item for item in counts.items()),
+                         'summary': summary,
                          'tool_names': sorted({row['tool'] for row in rows}), 'turn_count': 1,
                          'videos': videos, 'evidence': [_evidence(row) for row in rows[:MAX_EPISODE_EVIDENCE]],
                          'evidence_total': len(rows), 'evidence_truncated': len(rows) > MAX_EPISODE_EVIDENCE})

@@ -5,7 +5,7 @@ import vm from 'node:vm'
 
 const html = fs.readFileSync(new URL('../panel/panel.html', import.meta.url), 'utf8')
 const start = html.indexOf('let memOwners = [];')
-const end = html.indexOf('async function memSmartSearch()', start)
+const end = html.indexOf('async function memSmartSearch(', start)
 assert.ok(start >= 0 && end > start)
 const section = html.slice(start, end)
 

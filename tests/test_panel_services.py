@@ -39,6 +39,37 @@ class PanelServiceTests(unittest.TestCase):
             canonical.write_text("{broken", encoding="utf-8")
             self.assertEqual(self.module.panel_state_snapshot()["at"], "fresh-legacy")
 
+    def test_preview_does_not_start_a_scan_or_promote_a_stored_green_light(self):
+        self.write(self.data / 'made' / 'lanya-state.json', {'at': 'sample', 'memory': {},
+            'components': [{'tag': 'works', 'count': 1, 'service': self.services()['works']}]})
+        with mock.patch.object(self.module, 'panel_services', return_value=self.services()) as inspect:
+            _, preview = self.route('/api/state?preview=1')
+            self.assertTrue(preview['services_pending'])
+            self.assertFalse(preview['services']['works']['healthy'])
+            works = next(row for row in preview['components'] if row['tag'] == 'works')
+            self.assertEqual(works['service']['status'], 'unknown')
+            inspect.assert_not_called()
+            _, current = self.route('/api/state')
+            inspect.assert_called_once_with()
+            self.assertFalse(current['services_pending'])
+            self.assertTrue(current['services']['works']['healthy'])
+
+    def test_scheduler_uses_scoped_query_with_command_arguments_redacted(self):
+        scheduler = self.module
+        row = ['', 'DSH-Sample', '', 'Ready', '', '', '0', '',
+               r'"C:\test folder\python.exe" hidden-private-arg', '', '', 'Enabled']
+        with mock.patch.object(scheduler, '_task_rows', return_value=[row, [*row[:1], 'External', *row[2:]]]):
+            result = scheduler.scheduled_tasks()
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0]['action'], 'python.exe')
+            self.assertNotIn('hidden-private-arg', json.dumps(result))
+        with mock.patch.object(scheduler.os, 'name', 'nt'), mock.patch.object(
+                scheduler.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps([row]).encode())) as run:
+            self.assertEqual(scheduler._task_rows(), [row])
+            self.assertEqual(run.call_count, 1)
+            self.assertIn('GetTasks(1)', run.call_args.args[0][-1])
+            self.assertNotIn('hidden-private-arg', run.call_args.args[0][-1])
+
     def test_health_endpoint_distinguishes_ports_and_attests_loaded_program(self):
         for port, role in ((19388, "works"), (19389, "api")):
             handler = object.__new__(self.module.Handler)
@@ -96,6 +127,12 @@ $script='C:\fixture space\napcat\lanya-panel-server.py';$hash='a'*64;$checks=0
 foreach($file in @('state.ps1','dafeiyu-state.ps1')){
  $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:LANYA_FIXTURE_SCRIPTS $file),[ref]$tokens,[ref]$errors)
  if(@($errors).Count){throw 'parse failed'}
+ if($file -eq 'state.ps1'){
+  $commands=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.CommandAst]},$true))
+  if($commands.Count -ne 2 -or $commands[0].Extent.Text -ne "& (Join-Path `$PSScriptRoot 'dafeiyu-state.ps1') @args"){throw 'wrong compatibility target'}
+  $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $env:LANYA_FIXTURE_SCRIPTS 'dafeiyu-state.ps1'),[ref]$tokens,[ref]$errors)
+  if(@($errors).Count){throw 'target parse failed'}
+ }
  $nodes=@($ast.FindAll({param($n)$n-is[Management.Automation.Language.FunctionDefinitionAst]-and$n.Name-eq'Get-WorksServiceRow'},$false));if($nodes.Count-ne1){throw 'function count'}
  . ([scriptblock]::Create($nodes[0].Extent.Text))
  $p=[pscustomobject]@{Name='python.exe';ProcessId=101;WorkingSetSize=10MB;CommandLine=('python "'+$script+'" --port 19388')}

@@ -136,9 +136,14 @@ def check_schema(connection, create=False):
 
 def read_metadata(connection, row):
     """Pure SELECT. Missing/stale version is unknown, corrupt history is an error."""
-    row = dict(row)
     if not check_schema(connection):
         return None
+    return _read_metadata_row(connection, row)
+
+
+def _read_metadata_row(connection, row):
+    """For a single schema-checked snapshot. Still verify the owner, version and both hashes."""
+    row = dict(row)
     record = connection.execute("SELECT * FROM " + TABLE + " WHERE entry_id=? AND version=?",
         (row.get("id"), row.get("version"))).fetchone()
     if record is None:

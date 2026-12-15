@@ -12,6 +12,53 @@ import panel_health as health
 
 
 class PanelHealthTests(unittest.TestCase):
+    def test_feature_routes_do_not_trust_http_success_alone(self):
+        for route in ('/autonomy', '/voice-status', '/android/status', '/memory/owners',
+                      '/memory/search?limit=1', '/memory/graph', '/memory/corpus'):
+            self.assertIn(route, health.ROUTES)
+            with self.subTest(route=route), self.assertRaises(ValueError):
+                health.validate(route, dict(ok=True, view='management'))
+        result = dict(ok=True, view='management', stats=dict(db=4), dbAfterMerge=3, mergeable=1)
+        self.assertEqual(health.validate('/memory/corpus', result), 'healthy')
+        with self.assertRaises(ValueError):
+            health.validate('/memory/corpus', dict(result, mergeable=2))
+        self.assertEqual(health.validate('/autonomy', dict(ok=True, autonomy=dict(
+            mode='unified', status='scheduled', scheduler_verified=True, consumer_verified=False))), 'degraded')
+
+    def test_private_panel_readers_validate_device_setup_and_sample_count(self):
+        devices = dict(browser=True, android=True, desktop=False)
+        data = dict(schema='dsh-leisure/v1',revision=1,settings=dict(devices,paused=False),
+                    installed=devices,permissions=[],requests=[],activity=[],workers={})
+        timing = dict(ok=True, since_ms=1, until_ms=86400001, channels={}, partial=False)
+        for route, payload in [('/leisure',dict(ok=True,leisure=data)),('/reply-times',timing)]:
+            self.assertIn(route,health.ROUTES)
+            with self.assertRaises(ValueError):
+                health.validate(route,dict(ok=True))
+            self.assertEqual(health.validate(route,payload),'healthy')
+        data['installed']['android']=False
+        self.assertEqual(health.validate('/leisure',dict(ok=True,leisure=data)),'degraded')
+        sample=dict(samples=2,p50_ms=500,p95_ms=None)
+        timing['channels']['friend']=dict(long_open=1,accepted=sample)
+        self.assertEqual(health.validate('/reply-times',timing),'degraded')
+        sample['p95_ms']=900
+        with self.assertRaises(ValueError):
+            health.validate('/reply-times',timing)
+
+    def test_screenshot_freshness_and_voice_engine_are_separate_from_delivery(self):
+        frame = dict(ok=True, status='observed', shot_id='frame', age_seconds=1, max_age=10, width=9, height=16)
+        self.assertEqual(health.validate('/android/status', frame), 'healthy')
+        with self.assertRaises(ValueError):
+            health.validate('/android/status', dict(frame, age_seconds=11))
+        with self.assertRaises(ValueError):
+            health.validate('/android/status', dict(ok=False, status='offline', code='offline'))
+        self.assertEqual(health.validate('/android/status',
+                         dict(ok=False, status='error', code='stale_view')), 'degraded')
+        voice = dict(schema='dsh-voice-status/v1', read_only=True, executor=dict(installed=True),
+                     engine=dict(observation_state='fresh', process_count=1), daemon_required=False)
+        self.assertEqual(health.validate('/voice-status', dict(ok=True, voice=voice)), 'healthy')
+        voice['engine']['process_count'] = 0
+        self.assertEqual(health.validate('/voice-status', dict(ok=True, voice=voice)), 'degraded')
+
     def budget(self):
         base=dict(schema='unified-budget/v2',availability='available',currency='CNY',numeric_scale=1,
                   basis='owner_confirmed_numeric_cny_estimate')
@@ -30,6 +77,8 @@ class PanelHealthTests(unittest.TestCase):
     def test_state_accepts_the_producers_timezone_aware_iso_timestamp(self):
         value=dict(at='2026-11-04T11:27:43.8352322+08:00',components=[],plugins=[],memory={})
         self.assertEqual(health.validate('/state',value),'healthy')
+        for stamp in ['2026-11-04T11:27:43.8+08:00', '2026-11-04T03:27:43.835232200Z']:
+            self.assertEqual(health.validate('/state',dict(value,at=stamp)),'healthy')
         for stamp in [None,'invalid','2026-11-04T11:27:43']:
             with self.assertRaises(ValueError):health.validate('/state',dict(value,at=stamp))
 

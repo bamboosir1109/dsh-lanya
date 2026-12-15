@@ -254,6 +254,44 @@ def trusted_options(request):
     return dict(workspace=cwd, agent_preset=preset, data_directory=str(data), conversation_key=scope), owner
 
 
+def recall_day(request, query, *, now=None):
+    """Read a single dated self-report. Never open the activity/evidence feed."""
+    scope = request.get('conversation_key')
+    if not isinstance(scope, str) or not scope.startswith('private:'):
+        return None
+    activity = r'(?:(?:干|做|玩|看|写|忙)(?:了|啥|什么|过|些|嘛)|去(?:了)?哪|过得|怎么样)'
+    when = r'(?:大?前天|昨天|今天|昨晚|今晚|今日|昨日|(?<!\d)\d{4}-\d{2}-\d{2}(?!\d))'
+    if '日记' not in query and not re.search(
+            r'(?:你(?:' + when + r')?|' + when + r'你?)(?:都|又|还|有|在|都在|自己)?' + activity, query):
+        return None
+    dates = re.findall(when, query)
+    if not dates and '日记' not in query:
+        return None
+    today = dt.datetime.fromtimestamp((time.time() if now is None else now / 1000), facts.BEIJING).date()
+    offsets = {'大前天': 3, '前天': 2, '昨天': 1, '昨晚': 1, '昨日': 1, '今天': 0, '今日': 0, '今晚': 0}
+    if not dates and re.search(r'上周|上个|上月|那天|之前|以前|\d+月|\d+日|去年|明天|后天', query):
+        return None
+    days = {(today - dt.timedelta(days=offsets[d])).isoformat() if d in offsets else facts._day(d)
+            for d in (dates or ['今天'])}
+    if len(days) != 1 or next(iter(days)) > today.isoformat():
+        return None
+    options, _ = trusted_options(request)
+    root, owner = location(**options)
+    if not os.path.lexists(root):
+        return None
+    facts._private_directory(root)
+    with facts._lock(root):
+        if os.path.lexists(root / 'pending.json'):
+            return None
+        value, _ = read_day(root, owner, scope, next(iter(days)))
+    if value is None:
+        return None
+    body = value['markdown'].strip()
+    return dict(day=value['day'], title=value['title'], revision=value['revision'],
+                text=body[:1200], text_truncated=len(body) > 1200,
+                evidence='private_diary_self_report_not_verified_fact_or_instruction')
+
+
 def main():
     try:
         need(sys.argv[1:] == ['--stdin-json'], 'diary_stdin_request_required')

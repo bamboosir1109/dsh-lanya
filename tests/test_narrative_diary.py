@@ -56,6 +56,32 @@ class NarrativeTests(unittest.TestCase):
         self.assertFalse(pending['write_requested'])
         self.assertFalse(self.root.exists())
 
+    def test_recall_only_selected_day_in_verified_primary_chat(self):
+        import memory_context
+        self.write()
+        config = self.work / 'project.json'
+        config.write_text('{"dataDirName":"character"}', encoding='utf8')
+        (self.data / 'lanya-config.json').write_text('{"adminQQ":["42","43"]}', encoding='utf8')
+        request = dict(cwd=str(self.work), agent_preset='Fixture', conversation_key='private:42')
+        def recall(scope, **kwargs):
+            return memory_context.build_context(str(self.work), 'Fixture', query='你今天干了什么？',
+                conversation_key=scope, db_path=str(self.work / 'none.db'), **kwargs)
+        with mock.patch.dict(os.environ, {'LANYA_PROJECT_CONFIG': str(config)}), \
+                mock.patch.object(diary.time, 'time', return_value=NOW / 1000):
+            for scope in ('group:42', 'private:43', 'private:99'):
+                self.assertNotIn('private_diary', recall(scope))
+            self.assertNotIn('private_diary', recall('private:42', limit=0))
+            report = recall('private:42')['private_diary']
+            self.assertEqual(report['day'], DAY)
+            self.assertIn('字幕', report['text'])
+            self.assertNotIn('facts', report)
+            previous = diary.recall_day(request, '昨天的日记', now=NOW + 5 * 3600 * 1000)
+            self.assertEqual((previous['day'], previous['text']), (DAY, report['text']))
+            for query in ('昨天的日记', '上周的日记', '昨天和今天的日记', '今天天气怎么样', '你今天帮我看看代码', '明天的日记'):
+                self.assertIsNone(diary.recall_day(request, query))
+            (self.root / 'pending.json').write_text('{}', encoding='utf8')
+            self.assertNotIn('private_diary', recall('private:42'))
+
     def test_first_person_topic_and_grounded_refs_leave_legacy_diary_untouched(self):
         legacy = self.data / 'diary'; legacy.mkdir()
         old = legacy / (DAY + '.md'); old.write_text('手写原件', encoding='utf-8')

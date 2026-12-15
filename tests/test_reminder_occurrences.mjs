@@ -259,7 +259,7 @@ async function hostFixture(t, {failPersistence=false,agentPreset='fixture-preset
   try {
     const {apply}=await import('../plugin/lib/index.js')
     apply({effect(fn,label){if(label.includes('built-in scheduler')) shutdown.push(fn())},
-      inject(){},systemPrompt:{section(){}},logger:{info(){},warn(error){failures.push(error)}}},
+      inject(){},on(){},systemPrompt:{section(){}},logger:{info(){},warn(error){failures.push(error)}}},
       {workDir:f.directory,schedulerEnabled:true})
     for(let tick=0;tick<20;tick++) await new Promise(resolve=>setImmediate(resolve))
     const queue=path.join(data,'decision-inbox','pending')

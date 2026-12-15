@@ -59,7 +59,8 @@ TUNABLES = os.path.join(DATA, "lanya-tunables.json")
 MEMECFG  = os.path.join(DATA, "lanya-memes-config.json")
 MEME_TAGS = os.path.join(DATA, "lanya-memes-tags.json")
 
-PROFILE = os.path.join(os.path.expanduser("~"), ".dsh", "profiles", "desktop")
+DSH_HOME = os.path.join(os.path.expanduser("~"), ".dsh")
+PROFILE = os.path.join(DSH_HOME, "profiles", "desktop")
 PROFILE_PKG = os.path.join(PROFILE, "package.json")
 def _configured_path(env_name, key, default=""):
     value = os.environ.get(env_name) or project_conf.get(key, default)
@@ -259,7 +260,7 @@ def _read_metadata(path, limit=1024 * 1024):
         raise ValueError("Invalid metadata file")
     signature = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
     with open(path, "rb") as stream:
-        raw = stream.read(limit + 1)
+        raw = stream.read(before.st_size + 1)
         if signature(os.fstat(stream.fileno())) != signature(before):
             raise ValueError("Metadata changed")
     if len(raw) != before.st_size or signature(os.stat(path)) != signature(before):
@@ -580,7 +581,7 @@ def selected_backend_component(observed=None):
         mb=0, aging=0, backend=facts)
 
 
-def panel_state_snapshot():
+def panel_state_snapshot(*, preview=False):
     value = panel_raw_state_metadata()
     memory = value.setdefault("memory", {})
     if "lanyaMb" not in memory and "dafeiyuMb" in memory:
@@ -592,7 +593,10 @@ def panel_state_snapshot():
     backend_row = selected_backend_component(value.get("qqBackend"))
     value["components"].append(backend_row)
     value["qqBackend"] = backend_row["backend"]
-    services = panel_services()
+    # Paint the collected counters first. Only the bridge can attest a green
+    # listener, so a preview never inherits health or authorizes a control.
+    services = panel_service_unknown() if preview else panel_services()
+    value["services_pending"] = preview
     old = [row for row in value["components"] if row.get("tag") in ("works", "panel-api")]
     value["components"] = [row for row in value["components"] if row.get("tag") not in ("works", "panel-api")]
     for role, tag in (("works", "works"), ("api", "panel-api")):
@@ -618,10 +622,15 @@ def panel_state_snapshot():
     return value
 
 
-def panel_services():
+def panel_service_unknown():
     ports = {"works": project_conf.get("panelStaticPort", 19388), "api": project_conf.get("panelPort", 19389)}
-    unknown = lambda: {role: {"role": role, "port": port, "count": None, "mb": None,
-                              "healthy": False, "status": "unknown", "listening": None} for role, port in ports.items()}
+    return {role: {"role": role, "port": port, "count": None, "mb": None,
+                   "healthy": False, "status": "unknown", "listening": None} for role, port in ports.items()}
+
+
+def panel_services():
+    unknown = panel_service_unknown
+    ports = {role: row["port"] for role, row in unknown().items()}
     try:
         import urllib.request
         with urllib.request.urlopen("http://127.0.0.1:19387/dsh-lanya/api/services", timeout=12) as response:
@@ -918,7 +927,7 @@ def run_task(name):
 # ---------------------------------------------------------------------------
 LANYA_DIR = DATA
 MEME_ROOT = os.path.join(
-    os.path.join(os.path.expanduser("~"), ".dsh", "profiles", "desktop",
+    os.path.join(DSH_HOME, "profiles", "desktop",
                             "node_modules", "dsh-meme", "memes"),
     "dafeiyu-001", "memes")
 
@@ -1061,7 +1070,7 @@ def list_dir_files(key, with_preview=False, limit=0):
 #
 # 所以页面不去伪造一堆看着能调其实没用的开关，只暴露这两个真的有效的。
 # ---------------------------------------------------------------------------
-BILI_HOME = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty")
+BILI_HOME = os.path.join(DSH_HOME, "bili-duty")
 BILI_DUTY = os.path.join(BILI_HOME, "duty.md")
 BILI_LOG  = os.path.join(BILI_HOME, "duty.log")
 BILI_SEEN = os.path.join(BILI_HOME, "seen.md")
@@ -1078,7 +1087,7 @@ def _panel_native_record_options():
     records = config.get("panelRecords", {})
     if not isinstance(records, dict) or not isinstance(preset, str):
         raise ValueError("Invalid record configuration")
-    home = records.get("dshHome", os.path.join(os.path.expanduser("~"), ".dsh"))
+    home = records.get("dshHome", DSH_HOME)
     mapping = records.get("onebotMappingFile")
     if not isinstance(home, str) or not os.path.isabs(home) or (mapping is not None and
             (not isinstance(mapping, str) or not os.path.isabs(mapping))):
@@ -1203,13 +1212,13 @@ def _md_rows(text):
 # ---------------------------------------------------------------------------
 _BILI_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
-_AID_CACHE_FILE = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+_AID_CACHE_FILE = os.path.join(DSH_HOME, "bili-duty",
                                "aid-cache.json")
 
 
 def _bili_cred():
     """Use the login writer's path, with the legacy location as a fallback."""
-    home = os.path.join(os.path.expanduser("~"), ".dsh")
+    home = DSH_HOME
     for folder in (os.path.join(home, "bili-duty"), home):
         try:
             with open(os.path.join(folder, "bili_credential.json"), "r",
@@ -1418,14 +1427,6 @@ def bili_snapshot():
         log = "\n".join(read_bytes(BILI_LOG, 2 * 1024 * 1024).decode("utf-8", "replace").splitlines()[-30:])
     except (OSError, ValueError, TypeError):
         log = ""
-    # 判重表里「看过的视频」那段有内容 = 刷过
-    watched = 0
-    try:
-        seg = seen.split("## 看过的视频", 1)
-        if len(seg) == 2:
-            watched = len([x for x in seg[1].splitlines() if x.strip()])
-    except Exception:
-        pass
     real, noise = bili_activity(log)
     comments, videos = bili_seen_detail(seen)
     return {
@@ -1453,22 +1454,7 @@ def bili_snapshot():
 # 人物档案、日记、随笔。分开看就是四套东西，合成一个视图才能管。
 # 模型写入仍走 memento；面板操作使用独立、可恢复的维护事务。
 # ---------------------------------------------------------------------------
-MEMENTO_DB = os.path.join(os.path.expanduser("~"), ".dsh", "dsh-memento", "memory.db")
-
-
-def memento_rows(sql, args=(), limit=200, strict=False):
-    try:
-        from pathlib import Path
-        uri = Path(MEMENTO_DB).absolute().as_uri() + "?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=5)) as con:
-            con.execute("PRAGMA query_only=ON")
-            cur = con.execute(sql, args)
-            cols = [d[0] for d in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchmany(limit)]
-    except Exception:
-        if strict:
-            raise ValueError("MemoryReadUnavailable") from None
-        return []
+MEMENTO_DB = os.path.join(DSH_HOME, "dsh-memento", "memory.db")
 
 
 def memory_owner_choices():
@@ -1501,199 +1487,126 @@ def memory_maintenance(operation, body):
     return dict(result, selection=selection, view="maintenance")
 
 
-def memory_records(query=None, limit=200, start=None, end=None, kind=None):
-    """Administrator projection; never called to construct model context."""
+_management_index = None
+_management_lock = threading.Lock()
+
+
+def _rank_management(rows, query, limit):
+    """Reuse one small admin index only for identical, freshly validated rows."""
+    from memory_index import Index
+    global _management_index
+    if len(rows) > 512 or sum(len(str(row)) for row in rows) > 512 * 1024:
+        return Index.management(rows).search(query, limit=limit)
+    # Index.search writes per-query scoring notes. Serialize its use and
+    # recompute scores (including date validity) for every request.
+    with _management_lock:
+        entry = _management_index
+        if (entry is None or entry[0] != MEMENTO_DB or entry[1] != rows
+                or time.monotonic() - entry[2] >= 60):
+            entry = (MEMENTO_DB, rows, time.monotonic(), Index.management(rows))
+            _management_index = entry
+        return entry[3].search(query, limit=limit)
+
+
+def memory_records(query=None, limit=200, start=None, end=None, kind=None, track=None, offset=0):
+    """Administrator projection only. Keep results and counts on one snapshot."""
     from memory_context import connect_readonly
-    from memory_presentation import (project_entries, parse_date_range,
-                                     in_recorded_range, KINDS)
+    with contextlib.closing(connect_readonly(MEMENTO_DB)) as con:
+        con.execute("BEGIN")
+        return _memory_page(con, query, limit, start, end, kind, track, offset)
+
+
+def _memory_page(con, query=None, limit=200, start=None, end=None, kind=None, track=None, offset=0):
+    from memory_presentation import project_entries, parse_date_range, in_recorded_range, KINDS
     first, last = parse_date_range(start, end)
     if kind and kind not in KINDS and kind != "unspecified":
         raise ValueError("InvalidMemoryKind")
+    if track not in (None, "", "user", "agent") or type(offset) is not int or not 0 <= offset <= 2**31 - 1:
+        raise ValueError("InvalidMemoryFilter")
     if query is not None and (not isinstance(query, str) or len(query) > 2000):
         raise ValueError("InvalidMemoryQuery")
-    con = connect_readonly(MEMENTO_DB)
-    try:
-        con.execute("BEGIN")
-        total = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-        rows = [dict(row) for row in con.execute(
-            "SELECT * FROM entries ORDER BY created_at DESC, id LIMIT 10000")]
-        scoped = [row for row in rows if in_recorded_range(row, first, last)]
+    total = con.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    where, params = (" WHERE track=?", (track,)) if track else ("", ())
+    order = " ORDER BY created_at DESC, id"
+    if not (first or last or kind or query):
+        count = con.execute("SELECT COUNT(*) FROM entries" + where, params).fetchone()[0] if track else total
+        rows = con.execute("SELECT * FROM entries" + where + order + " LIMIT ? OFFSET ?",
+                           params + (limit, offset))
+        selected = project_entries(con, [dict(row) for row in rows])
+        truncated = False
+        more = offset + len(selected) < count
+    else:
+        rows = con.execute("SELECT * FROM entries" + where + order + " LIMIT 10001", params).fetchall()
+        truncated = len(rows) > 10000
+        scoped = [dict(row) for row in rows[:10000]]
+        if first or last:
+            scoped = [row for row in scoped if in_recorded_range(row, first, last)]
         projected = project_entries(con, scoped)
         if kind:
             projected = [row for row in projected if row["presentation"]["kind"] == kind]
-        selected = projected
+        count = len(projected)
         if query:
-            from memory_index import Index
             by_id = {row["id"]: row for row in projected}
-            ranked = Index(entries=projected, management=True).search(query, limit=limit)
+            ranked = _rank_management(projected, query, offset + limit + 1)
             selected = [dict(by_id[hit["id"]], score=hit.get("score"),
-                             matched_terms=hit.get("matched_terms", [])) for hit in ranked]
+                             matched_terms=hit.get("matched_terms", [])) for hit in ranked[offset:offset+limit]]
+            more = len(ranked) > offset + limit
         else:
-            selected = selected[:limit]
-        return {"entries": selected, "total": total, "filtered_candidates": len(projected),
-                "candidate_limit": 10000, "truncated": total > len(rows),
-                "time_basis": "recorded_at", "view": "management", "read_only": True}
-    finally:
-        con.close()
+            selected = projected[offset:offset+limit]
+            more = count > offset + limit
+    return {"entries": selected, "total": total, "filtered_candidates": count,
+            "offset": offset, "has_more": more, "candidate_limit": 10000, "truncated": truncated,
+            "time_basis": "recorded_at", "view": "management", "read_only": True}
 
 
 def memory_overview():
-    # 过滤掉 snapshot：它们每轮都写一条、内容全是同一句话，341 条把真正
-    # 有价值的记忆操作淹没了。只在实在没有其它记录时才退回显示它们。
-    snapshot_count = 0
-    # 真正的记忆条目——之前页面只查 audit（流水），entries 一条都没查过，
-    # 所以永远显示"还没有写进长期记忆"。
+    from memory_context import connect_readonly
+    snapshot_only = False
     try:
-        audit = memento_rows(
-            "SELECT seq, ts, action, track, scope, text, outcome FROM audit "
-            "WHERE action <> 'snapshot' ORDER BY seq DESC LIMIT 60", strict=True)
-        if not audit:
-            rows = memento_rows("SELECT COUNT(*) AS n FROM audit WHERE action = 'snapshot'", strict=True)
-            snapshot_count = rows[0]["n"]
-            audit = memento_rows(
-                "SELECT seq, ts, action, track, scope, text, outcome FROM audit "
-                "ORDER BY seq DESC LIMIT 5", strict=True)
-        props = memento_rows(
-            "SELECT id, kind, track, scope, text, status, created_at FROM proposals "
-            "ORDER BY created_at DESC LIMIT 30", strict=True)
-        record_view = memory_records(limit=200)
-        entries = record_view["entries"]
-        totals = {key: memento_rows("SELECT COUNT(*) AS n FROM " + table, strict=True)[0]["n"]
-                  for key, table in (("active", "entries"), ("audit", "audit"), ("proposals", "proposals"))}
+        with contextlib.closing(connect_readonly(MEMENTO_DB)) as con:
+            con.execute("BEGIN")
+            columns = "SELECT seq, ts, action, track, scope, text, outcome FROM audit "
+            audit = [dict(row) for row in con.execute(columns + "WHERE action <> 'snapshot' ORDER BY seq DESC LIMIT 60")]
+            if not audit:
+                audit = [dict(row) for row in con.execute(columns + "ORDER BY seq DESC LIMIT 5")]
+                snapshot_only = bool(audit)
+            props = [dict(row) for row in con.execute(
+                "SELECT id, kind, track, scope, text, status, created_at FROM proposals "
+                "WHERE status='pending' ORDER BY created_at DESC, id LIMIT 30")]
+            record_view = _memory_page(con)
+            entries = record_view["entries"]
+            totals = {"active": record_view["total"],
+                      "audit": con.execute("SELECT COUNT(*) FROM audit").fetchone()[0],
+                      "proposals": con.execute("SELECT COUNT(*) FROM proposals WHERE status='pending'").fetchone()[0]}
         availability = {"status": "available", "counts_complete": True,
                         "listed_entries": len(entries), "entry_limit": 200,
-                        "entries_complete": len(entries) == totals["active"]}
+                        "entries_complete": not record_view["has_more"]}
     except (ValueError, IndexError, KeyError, TypeError, OSError, sqlite3.Error):
         audit, props, entries = [], [], []
         totals = {key: None for key in ("active", "audit", "proposals")}
         availability = {"status": "error", "counts_complete": False, "error": "MemoryReadUnavailable"}
-    counts = {
-        **totals,
-        "people": len(list_dir_files("people")),
-        "diary": len(list_dir_files("diary")),
-        "notes": len(list_dir_files("notes")),
-    }
+    counts = {**totals, **{key: len(list_dir_files(key)) for key in ("people", "diary", "notes")}}
     return {"view": "management", "counts": counts, "audit": audit, "proposals": props,
-            "entries": entries, "snapshotOnly": snapshot_count > 0, "availability": availability}
+            "entries": entries, "snapshotOnly": snapshot_only, "availability": availability}
 
 
-# -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-# -*- coding: utf-8 -*-
-# 表情包的多来源支持（v2：补上 meme-packs 里那两个包）
-#
-# 之前只扫了 dafeiyu-001 一个包，所以 815 张里只显示 107 张。
-# 现在扫三个位置：
-#   .dsh/meme-packs/<pack>/memes/<tag>/   插件市场装的包（official-001 / whale-girl-emoji）
-#   dsh-meme/memes/dafeiyu-001/memes/<tag>/  大肥鱼那个包
-#   大肥鱼/memes/...                        她自己的
-#
-# ASCII-only 的标识符；注释里用中文没问题，这个文件是 python 不是 ps1。
+# Keep the indexed collection in sync with the snapshot service.
+if os.path.basename(HERE).lower() == "server":
+    sys.path.insert(0, HERE)
+import meme_sources
+from meme_sources import SKIP_DIRS
 
-import os
-
-IMG_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
-
-DSH_HOME = os.path.join(os.path.expanduser("~"), ".dsh")
-PACKS = os.path.join(DSH_HOME, "meme-packs")
-DSH_MEME = os.path.join(
-    DSH_HOME, "profiles", "desktop", "node_modules", "dsh-meme", "memes",
-    "dafeiyu-001", "memes")
 LANYA_MEMES = os.path.join(DATA, "memes")
-
-# 这些子目录是临时/回收区，不算分类
-SKIP_DIRS = {"rejected", "_scratch", "_stage", "_conv", "_tmpcls", "_archive"}
-
-# pack id -> 中文显示名（manifest 里有 name，但直接读文件更省事，读不到就用 id）
-PACK_LABELS = {
-    "official-001": "官方表情包",
-    "whale-girl-emoji": "鲸鱼娘",
-    "dafeiyu-001": "大肥鱼",
-}
-
-
-def _imgs(folder, recursive=False):
-    out = []
-    if not os.path.isdir(folder):
-        return out
-    if recursive:
-        for root, dirs, files in os.walk(folder):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-            for f in files:
-                if f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                    out.append(os.path.relpath(os.path.join(root, f), folder))
-    else:
-        for f in os.listdir(folder):
-            p = os.path.join(folder, f)
-            if os.path.isfile(p) and f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                out.append(f)
-    return sorted(out)
-
-
-def _pack_label(pack_id):
-    label = PACK_LABELS.get(pack_id)
-    if label:
-        return label
-    try:
-        import json
-        with open(os.path.join(PACKS, pack_id, "manifest.json"), "r", encoding="utf-8") as fh:
-            return json.load(fh).get("name") or pack_id
-    except Exception:
-        return pack_id
 
 
 def sources():
-    """(key, 显示名, 根目录, 是否按标签分目录)"""
-    out = []
-
-    # 1. meme-packs 下的每个包
-    if os.path.isdir(PACKS):
-        for pid in sorted(os.listdir(PACKS)):
-            memes_dir = os.path.join(PACKS, pid, "memes")
-            if os.path.isdir(memes_dir) and _imgs_count(memes_dir) > 0:
-                out.append((pid, _pack_label(pid), memes_dir, True))
-
-    # 2. 大肥鱼那个包（在插件目录下，不在 meme-packs）
-    if os.path.isdir(DSH_MEME):
-        out.append(("plugin", "大肥鱼", DSH_MEME, True))
-
-    # 3. 她自己的
-    out.append(("stolen", "收回来的", os.path.join(LANYA_MEMES, "stolen"), True))
-    out.append(("mine", "自己做的", LANYA_MEMES, False))
+    out = meme_sources.sources(LANYA_MEMES, received=False)
     out.append(("firefly", "firefly 那批", os.path.join(LANYA_MEMES, "firefly-2026-10-16"), False))
     return out
 
 
-def _imgs_count(folder):
-    n = 0
-    for root, dirs, files in os.walk(folder):
-        for f in files:
-            if f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                n += 1
-    return n
-
-
 def meme_groups():
-    groups = []
-    for key, label, root, tagged in sources():
-        if not os.path.isdir(root):
-            continue
-        if tagged:
-            for tag in sorted(os.listdir(root)):
-                d = os.path.join(root, tag)
-                if not os.path.isdir(d) or tag in SKIP_DIRS:
-                    continue
-                files = _imgs(d)
-                if files:
-                    groups.append({"source": key, "name": label, "tag": tag,
-                                   "count": len(files), "files": files})
-        else:
-            files = _imgs(root)
-            if files:
-                groups.append({"source": key, "name": label, "tag": label,
-                               "count": len(files), "files": files})
-    return groups
+    return meme_sources.meme_groups(sources())
 
 
 _ACT_LABEL = {
@@ -1855,39 +1768,7 @@ def meme_groups_with_tags():
 
 
 def meme_path(source, tag, name):
-    """Resolve a meme to a real file path, or None. Used by both the image
-    endpoint and delete - one resolver means they cannot disagree."""
-    if not source or not name:
-        return None
-    base = os.path.basename(str(name))
-    if (base != str(name) or base.startswith(".") or "/" in base or "\\" in base or ":" in base
-            or not base.lower().endswith(IMG_EXT)):
-        return None
-    if source == "merged":
-        # Old clients may use a display group; ambiguity never selects a file.
-        matches = [path for key, _label, _root, _tagged in sources() if key != "merged"
-                   if (path := meme_path(key, tag, base)) is not None]
-        return matches[0] if len(matches) == 1 else None
-
-    matches = [s for s in sources() if s[0] == source]
-    if len(matches) != 1:
-        return None
-    _key, _label, root, tagged = matches[0]
-    if tagged:
-        tagbase = os.path.basename(str(tag or ""))
-        if (not tagbase or tagbase != str(tag or "") or tagbase.startswith(".")
-                or tagbase in SKIP_DIRS or "/" in tagbase or "\\" in tagbase or ":" in tagbase):
-            return None
-        full = os.path.join(root, tagbase, base)
-    else:
-        full = os.path.join(root, base)
-    try:
-        real_root = os.path.normcase(os.path.realpath(root))
-        if os.path.commonpath([real_root, os.path.normcase(os.path.realpath(full))]) != real_root:
-            return None
-    except (OSError, ValueError):
-        return None
-    return full if os.path.isfile(full) else None
+    return meme_sources.meme_path(source, tag, name, catalog=sources())
 
 
 # -*- coding: utf-8 -*-
@@ -1953,13 +1834,48 @@ def reminders_snapshot():
     return out
 
 
-def scheduled_tasks():
-    """Windows 计划任务里和大肥鱼有关的那些。"""
+def _task_rows():
+    """Read only project tasks in the root folder. Never run an action."""
+    if os.name == "nt":
+        command = r"""
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$service=New-Object -ComObject Schedule.Service
+$service.Connect()
+function Format-PanelTaskTime($when) {
+    if ($when -and $when.Year -gt 1900) { return $when.ToString('yyyy-MM-dd HH:mm:ss') }
+    return ''
+}
+$rows = @(foreach ($task in $service.GetFolder('\').GetTasks(1)) {
+    if ($task.Name -cnotmatch '^(DSH-|NapCat)') { continue }
+    $action = $task.Definition.Actions.Item(1)
+    $app = if ($action.Type -eq 0) { [IO.Path]::GetFileName([string]$action.Path) } else { '' }
+    $state = @('Unknown','Disabled','Queued','Ready','Running')[[int]$task.State]
+    $enabled = if ($task.Enabled) { 'Enabled' } else { 'Disabled' }
+    ,@('', $task.Name, (Format-PanelTaskTime $task.NextRunTime), $state, '',
+        (Format-PanelTaskTime $task.LastRunTime), [string]$task.LastTaskResult, '', $app, '', '', $enabled)
+})
+ConvertTo-Json -InputObject $rows -Depth 3 -Compress
+"""
+        try:
+            process = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if process.returncode == 0 and len(process.stdout) <= 256 * 1024:
+                rows = json.loads(process.stdout.decode('utf-8-sig'))
+                if isinstance(rows, list) and all(isinstance(row, list) and len(row) == 12 and
+                        all(isinstance(value, str) for value in row) for row in rows):
+                    return rows
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    # Compatibility for hosts where the scheduler COM interface isn't available.
     try:
         p = subprocess.run(
             ["schtasks.exe", "/query", "/fo", "CSV", "/v"],
             capture_output=True, timeout=40,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if p.returncode != 0:
+            return []
         text = decode_task_output(p.stdout)
     except Exception:
         return []
@@ -1972,15 +1888,29 @@ def scheduled_tasks():
         rows = list(_csv.reader(io.StringIO(text)))
     except Exception:
         return []
-    if len(rows) < 2:
-        return []
+    return rows[1:]
+
+
+def _task_action_name(command):
+    import ntpath
+    # A quoted path can contain spaces. Show only a plausible executable name.
+    match = re.match(r'^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)', command)
+    if not match:
+        return ""
+    name = ntpath.basename(match.group(1) or match.group(2))
+    return name[:120] if name.lower().endswith((".exe", ".cmd", ".bat", ".ps1", ".py")) else ""
+
+
+def scheduled_tasks():
+    """Project tasks only. Never expose command-line arguments in the panel."""
+    rows = _task_rows()
     try:
         mode = decision_mode()
     except Exception:
         mode = "unavailable"
     by_name = {}
     out = []
-    for r in rows[1:]:
+    for r in rows:
         if not r:
             continue
         # 列顺序（中文 Windows /fo CSV /v）:
@@ -2009,7 +1939,7 @@ def scheduled_tasks():
             "status": st,
             "last": (r[5] if len(r) > 5 else "").strip(),
             "result": (r[6] if len(r) > 6 else "").strip(),
-            "action": (r[8] if len(r) > 8 else "").strip()[:120],
+            "action": _task_action_name(r[8] if len(r) > 8 else ""),
             "plugin": COVERED_BY_PLUGIN.get(name, ""),
             **metadata,
         }
@@ -2017,6 +1947,30 @@ def scheduled_tasks():
         out.append(row)
     out.sort(key=lambda x: x["name"])
     return out
+
+
+_task_display_lock = threading.Lock()
+_task_display_cache = None
+
+
+def task_display(mode):
+    """Coalesce slow Windows enumeration for the schedule page only."""
+    from panel_read_cache import ReadCache
+    global _task_display_cache
+    with _task_display_lock:
+        if _task_display_cache is None:
+            _task_display_cache = ReadCache(ttl=15, entries=1)
+
+    def read():
+        rows = scheduled_tasks()
+        if not rows:
+            raise LookupError('NoVerifiedTasks')
+        return rows
+
+    try:
+        return _task_display_cache.get(mode, read)
+    except (LookupError, TimeoutError):
+        return []
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -2033,6 +1987,14 @@ class Handler(SimpleHTTPRequestHandler):
         # 之前改完代码用户刷新还是旧页面——DSH 内置视图的缓存很难清，
         # 与其让他到处找 "清缓存"，不如直接告诉浏览器别存。
         p = urlparse(self.path).path.lower()
+        if p in ("/", "/lanya-panel.html", "/phone.html"):
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        elif not p.startswith("/api/"):
+            # Published games do not share the operator document's origin or session.
+            self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-pointer-lock")
+            self.send_header("X-Content-Type-Options", "nosniff")
         if p.endswith(".html") or p.endswith(".css") or p.endswith(".js"):
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
             self.send_header("Pragma", "no-cache")
@@ -2049,6 +2011,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("access-control-max-age", "86400")
 
     def do_OPTIONS(self):
+        if urlparse(self.path).path in ("/api/leisure", "/api/reply-times"):
+            self.send_error(403)
+            return
         self.send_response(204)
         self._cors()
         self.send_header("content-length", "0")
@@ -2085,6 +2050,17 @@ class Handler(SimpleHTTPRequestHandler):
         # websites using the older panel API's permissive CORS policy.
         from android_panel import AndroidPanel, PanelAndroidError
         origin = self.headers.get("Origin")
+        if os.path.lexists(os.path.join(DATA, "leisure.sqlite3")):
+            # The manual phone page remains separate from all automated jobs and public games.
+            host = self.headers.get("Host", "")
+            port = self.server.server_port
+            ref = urlparse(self.headers.get("Referer", ""))
+            if not (host in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}")
+                    and self.client_address[0] in ("127.0.0.1","::1") and origin == "http://" + host
+                    and ref.netloc == host and ref.scheme == "http" and ref.path == "/phone.html"
+                    and self.headers.get("Sec-Fetch-Site") == "same-origin"
+                    and self.headers.get("Sec-Fetch-Dest") == "empty"):
+                raise PanelAndroidError("origin", "Use the local phone page", 403)
         if origin:
             parsed = urlparse(origin)
             ports = {int(project_conf.get("panelPort", 19389)),
@@ -2135,9 +2111,31 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeError):
             raise SettingsError("invalid_json", "Expected a bounded JSON object", 400) from None
 
+    def _read_note(self):
+        q = parse_qs(urlparse(self.path).query)
+        key = (q.get("dir") or [""])[0]
+        name = safe_name((q.get("name") or [""])[0])
+        if key not in FILE_DIRS or not name:
+            return self._json(400, {"ok": False, "error": "bad params"})
+        full = os.path.join(FILE_DIRS[key], name)
+        if not os.path.isfile(full):
+            return self._json(404, {"ok": False, "error": "not found"})
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                txt = fh.read(200000)
+            return self._json(200, {"ok": True, "name": name, "text": txt})
+        except Exception as e:
+            return self._json(500, {"ok": False, "error": str(e)})
+
     # ---- routes --------------------------------------------------------
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/reply-times":
+            from life_panel import serve
+            return serve(self, timing_path=Path(DATA)/"interaction-health.jsonl")
+        if path == "/api/leisure":
+            from life_panel import serve
+            return serve(self)
         if path == "/api/activity/journal":
             # This private local reader does not inherit generic wildcard CORS.
             origin = self.headers.get("Origin")
@@ -2194,7 +2192,8 @@ class Handler(SimpleHTTPRequestHandler):
             settings = autonomy_settings_snapshot()
             return self._json(200, {"ok": settings["availability"] == "available", "settings": settings})
         if path == "/api/state":
-            return self._json(200, panel_state_snapshot())
+            preview = parse_qs(urlparse(self.path).query).get("preview") == ["1"]
+            return self._json(200, panel_state_snapshot(preview=True) if preview else panel_state_snapshot())
         if path == "/api/voice-status":
             return self._json(200, {"ok": True, "voice": voice_status_snapshot()})
         if path in ("/api/android/status", "/api/android/shot"):
@@ -2231,13 +2230,9 @@ class Handler(SimpleHTTPRequestHandler):
                 import memory_plastic as _mp
                 cp = _mp.Corpus()
                 st = cp.stats()
-                groups = _mp.cluster(cp.db)
-                mergeable = sum(1 for g in groups if _mp.merge_group(g))
                 return self._json(200, {
-                    "ok": True, "stats": st,
-                    "view": "management",
-                    "mergeable": mergeable,
-                    "dbAfterMerge": len(groups),
+                    "ok": True, "stats": st, "view": "management",
+                    **_mp.merge_preview(cp.db),
                     "thresholds": {"merge": _mp.COMPRESS_OVER,
                                    "target": _mp.COMPRESS_TO},
                 })
@@ -2266,7 +2261,8 @@ class Handler(SimpleHTTPRequestHandler):
                 view = memory_records(query=kw, limit=lim,
                     start=(q.get("start") or [None])[0],
                     end=(q.get("end") or [None])[0],
-                    kind=(q.get("kind") or [None])[0])
+                    kind=(q.get("kind") or [None])[0],
+                    track=(q.get("track") or [None])[0], offset=int((q.get("offset") or ["0"])[0]))
                 return self._json(200, {"ok": True, "view": "management", "q": kw,
                                         **{key: val for key, val in view.items() if key != "entries"},
                                         "hits": view["entries"]})
@@ -2295,7 +2291,7 @@ class Handler(SimpleHTTPRequestHandler):
                         len(q.get("rpid", [])) > 1 or ("rpid" in q and re.fullmatch(r"[1-9][0-9]{0,31}", rpid) is None)):
                     return self._json(400, {"ok": False, "error": "Expected a video BV id and optional exact positive decimal rpid"})
                 script = os.path.join(NAPCAT, "bili_onerun.py")
-                _venv = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+                _venv = os.path.join(DSH_HOME, "bili-duty",
                                      ".venv", "Scripts", "python.exe")
                 _py = _venv if os.path.isfile(_venv) else "python"
                 _env = dict(os.environ)
@@ -2366,7 +2362,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "ok": True,
                 "mode": mode,
                 "reminders": reminders_snapshot(),
-                "tasks": scheduled_tasks(),
+                "tasks": task_display(mode),
             })
 
         if path == "/api/memory":
@@ -2655,20 +2651,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, "q": kw, "hits": hits})
 
         if path == "/api/files/read":
-            q = parse_qs(urlparse(self.path).query)
-            key = (q.get("dir") or [""])[0]
-            name = safe_name((q.get("name") or [""])[0])
-            if key not in FILE_DIRS or not name:
-                return self._json(400, {"ok": False, "error": "bad params"})
-            full = os.path.join(FILE_DIRS[key], name)
-            if not os.path.isfile(full):
-                return self._json(404, {"ok": False, "error": "not found"})
-            try:
-                with open(full, "r", encoding="utf-8", errors="replace") as fh:
-                    txt = fh.read(200000)
-                return self._json(200, {"ok": True, "name": name, "text": txt})
-            except Exception as e:
-                return self._json(500, {"ok": False, "error": str(e)})
+            return self._read_note()
 
         if path == "/api/tunables":
             settings = autonomy_settings_snapshot()
@@ -2777,6 +2760,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/leisure":
+            from life_panel import serve
+            return serve(self, write=True)
         if path == "/api/qq/backend":
             try:
                 from qq_backend_selection import select, SelectionError
@@ -2942,7 +2928,7 @@ class Handler(SimpleHTTPRequestHandler):
                 script = os.path.join(NAPCAT, "bili_onerun.py")
                 if not os.path.isfile(script):
                     return self._json(404, {"ok": False, "error": "bili_onerun.py missing"})
-                _venv = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+                _venv = os.path.join(DSH_HOME, "bili-duty",
                                      ".venv", "Scripts", "python.exe")
                 _py = _venv if os.path.isfile(_venv) else "python"
                 _env = dict(os.environ)
@@ -3132,20 +3118,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True, "dir": key, "files": list_dir_files(key)})
 
         if path == "/api/files/read":
-            q = parse_qs(urlparse(self.path).query)
-            key = (q.get("dir") or [""])[0]
-            name = safe_name((q.get("name") or [""])[0])
-            if key not in FILE_DIRS or not name:
-                return self._json(400, {"ok": False, "error": "bad params"})
-            full = os.path.join(FILE_DIRS[key], name)
-            if not os.path.isfile(full):
-                return self._json(404, {"ok": False, "error": "not found"})
-            try:
-                with open(full, "r", encoding="utf-8", errors="replace") as fh:
-                    txt = fh.read(200000)
-                return self._json(200, {"ok": True, "name": name, "text": txt})
-            except Exception as e:
-                return self._json(500, {"ok": False, "error": str(e)})
+            return self._read_note()
 
         if path == "/api/schedule":
             return self._json(200, {
@@ -3293,7 +3266,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not os.path.isfile(script):
                     return self._json(404, {"ok": False, "error": "bili_login2.py missing"})
                 # bilibili_api / qrcode 装在 bili-duty 的 venv 里，系统 python 没有
-                _venv = os.path.join(os.path.expanduser("~"), ".dsh", "bili-duty",
+                _venv = os.path.join(DSH_HOME, "bili-duty",
                                      ".venv", "Scripts", "python.exe")
                 _py = _venv if os.path.isfile(_venv) else "python"
                 _sp2.Popen([_py, script],
@@ -3384,27 +3357,9 @@ class Handler(SimpleHTTPRequestHandler):
             code, result = update_source_repository()
             return self._json(code, result)
 
-        if path == "/api/memory/edit":
+        if path in ("/api/memory/edit", "/api/memory/add", "/api/memory/delete"):
             try:
-                return self._json(200, memory_mutation("edit", body))
-            except ValueError as error:
-                return self._json(getattr(error, "status", 400),
-                                  {"ok": False, "error": str(error), "code": getattr(error, "code", "invalid_request")})
-            except Exception:
-                return self._json(500, {"ok": False, "error": "memory maintenance failed"})
-
-        if path == "/api/memory/add":
-            try:
-                return self._json(200, memory_mutation("add", body))
-            except ValueError as error:
-                return self._json(getattr(error, "status", 400),
-                                  {"ok": False, "error": str(error), "code": getattr(error, "code", "invalid_request")})
-            except Exception:
-                return self._json(500, {"ok": False, "error": "memory maintenance failed"})
-
-        if path == "/api/memory/delete":
-            try:
-                return self._json(200, memory_mutation("delete", body))
+                return self._json(200, memory_mutation(path.rsplit("/", 1)[1], body))
             except ValueError as error:
                 return self._json(getattr(error, "status", 400),
                                   {"ok": False, "error": str(error), "code": getattr(error, "code", "invalid_request")})

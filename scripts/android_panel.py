@@ -1,5 +1,5 @@
 """Local panel adapter for androidd's single-slot queue. Never invokes ADB."""
-import errno
+from runtime_capabilities import lock_held as worker_running
 import hashlib
 import json
 import math
@@ -11,7 +11,7 @@ import stat
 import time
 import uuid
 
-from androidd import AndroidError, atomic_json, verify_png, worker_lock
+from androidd import AGENT_JOB_SECONDS, AndroidError, atomic_json, verify_png, worker_lock
 from project_conf import data_dir, get
 
 
@@ -21,35 +21,7 @@ class PanelAndroidError(ValueError):
         self.code, self.http_status = code, http_status
 
 
-def worker_running(path):
-    """Probe the OS lock, never mistake a leftover lock file for a worker."""
-    try:
-        stream = Path(path).open("r+b")
-    except FileNotFoundError:
-        return False
-    with stream:
-        locked = False
-        try:
-            if os.name == "nt":
-                import msvcrt
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            locked = True
-            return False
-        except OSError as error:
-            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                return True
-            raise
-        finally:
-            if locked:
-                if os.name == "nt":
-                    stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(stream, fcntl.LOCK_UN)
+
 
 
 class AndroidPanel:
@@ -274,7 +246,7 @@ class AndroidPanel:
                 raise PanelAndroidError("bad_job", "Only worker read-only inspection commands are allowed", 400)
         return job
 
-    def submit(self, body):
+    def submit(self, body, *, agent=False):
         # No directory/lock creation while the worker is offline.
         self._target(body.get("serial") if isinstance(body, dict) else None)
         if not self.is_running(self.directory / "worker.lock"):
@@ -292,6 +264,10 @@ class AndroidPanel:
                 job = self._job(body)
                 seq = max(int(self.now() * 1000), result_seq + 1, previous_seq + 1)
                 job["seq"] = seq
+                if agent:
+                    # The worker and producer share the host monotonic clock.
+                    # A queued action must not start after the agent gave up.
+                    job["agent_deadline"] = time.monotonic() + AGENT_JOB_SECONDS
                 # Record invalidation before publishing the request. Even a crash must not
                 # leave an old image available for a second action.
                 request = {"seq": seq, "serial": self.serial, "submitted_at": self.now()}

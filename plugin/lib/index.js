@@ -22,6 +22,7 @@ import { request as httpRequest } from 'node:http'
 import { readJson, resolveRuntime, processReminders, acquireReminderLock } from './runtime.js'
 import { createReminderObserver } from './reminder-observer.js'
 import { resolveOneBotEndpoint, readBackendSelection } from './qq-backend.js'
+import { panelServiceSnapshot, startPanelServiceBridge } from './panel-service-bridge.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -672,12 +673,33 @@ function readBody(req) {
   })
 }
 
+// DSH 0.3 persists each section's order in system/message. Some integrations
+// append sections after registration, so an absent order reaches the JSON store.
+const sectionOrders = new Map([
+  ['mnemon:strategy', 149],
+  ['mnemon:routing', 150],
+  ['dsh-expression:companion', 151]
+])
+
+export async function completePromptOrder(_assembly, _context, next) {
+  const result = await next()
+  const needsOrder = entry => entry.order === undefined && sectionOrders.has(entry.name)
+  if (!result.sections.some(needsOrder)) return result
+  return {
+    ...result,
+    sections: result.sections.map(entry => needsOrder(entry)
+      ? { ...entry, order: sectionOrders.get(entry.name) }
+      : entry)
+  }
+}
+
 export function apply(ctx, config = {}) {
   if (config.enabled === false) {
     ctx.logger?.info?.('dsh-lanya \u5df2\u505c\u7528')
     return
   }
   const runtime = resolveRuntime(config)
+  ctx.on('system-prompt/assemble', completePromptOrder, { prepend: true })
   const { personaFile, affinityFile, project } = runtime
   const NAPCAT_DIR = runtime.napcatDir
   const DAFEIYU_DIR = runtime.dataDir
@@ -980,6 +1002,14 @@ export function apply(ctx, config = {}) {
 
   ctx.inject(['webServer'], (scope) => {
     const disposers = []
+    if (project.panelServiceBridge === true && scope.webServer.port !== 19387) {
+      scope.effect(() => {
+        const bridge = startPanelServiceBridge(panelSupervisor, {
+          onError: code => scope.logger?.warn?.('Local panel supervisor unavailable (' + code + ')')
+        })
+        return () => { bridge.close(); bridge.closeAllConnections() }
+      }, 'dsh-lanya: loopback panel supervisor')
+    }
     // 统一处理 CORS 预检。之前跨端口页面读接口一直 Failed to fetch，根因就在这:
     // 浏览器先发 OPTIONS，而这个路径只注册了一个 handler，它按 GET/POST 分支走，
     // OPTIONS 落到 else 分支返回 400 —— 预检失败，正式请求根本不会发出。
@@ -1030,8 +1060,7 @@ export function apply(ctx, config = {}) {
 
     route('/dsh-lanya/api/services', async (req, res) => {
       if (req.method !== 'GET') { sendJson(res, 405, { ok: false }); return }
-      const [api, works] = await Promise.all(['api', 'works'].map(role => panelSupervisor.status(role)))
-      sendJson(res, 200, { ok: true, services: { api, works } })
+      sendJson(res, 200, await panelServiceSnapshot(panelSupervisor))
     })
 
     route('/dsh-lanya/api/action', async (req, res) => {

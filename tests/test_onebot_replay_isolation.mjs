@@ -11,6 +11,7 @@ after(()=>{assert.ok(path.basename(root).startsWith('lanya-replay-integration-')
 const plugin=path.join(root,'plugin');
 fs.cpSync(path.join(repo,'tests/fixtures/onebot_policy'),plugin,{recursive:true});
 fs.cpSync(path.join(repo,'tests/fixtures/onebot_replay/lib'),path.join(plugin,'lib'),{recursive:true});
+fs.copyFileSync(path.join(repo,'tests/fixtures/onebot_egress/lib/replay.js'), path.join(plugin,'lib/replay.js'));
 function command(args){const value=spawnSync('python',['-B',...args],{encoding:'utf8',windowsHide:true});assert.equal(value.status,0,value.stderr);return JSON.parse(value.stdout)}
 const firstArgs=[path.join(repo,'scripts/patch_onebot_policy.py'),'--plugin-dir',plugin,'--state-file',path.join(root,'production-state.json')];
 const first=command(firstArgs);

@@ -1,6 +1,6 @@
 # OneBot replay fixture
 
-`lib/replay.js` is the unmodified public program module shipped by
+`../onebot_egress/lib/replay.js` is the shared, unmodified public program module shipped by
 `dsh-onebot-qq` 0.8.1, SHA-256
 `73f0c8f0241c5943b578e772a4814a0c9b257881c1400a6ec87d00960e2d7cef`.
 It contains no installed configuration, account data, local paths or chat data.

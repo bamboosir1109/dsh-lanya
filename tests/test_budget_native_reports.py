@@ -87,6 +87,39 @@ class NativeDailyReportTests(unittest.TestCase):
         options.update(kwargs)
         return reports.native_daily_spending(**options)
 
+    def test_suffix_prices_match_a_full_rescan_and_preserve_the_owner(self):
+        path, rows = self.rows['private']
+        def read():
+            return reports._native_rows(path, 'fixture-private', str(self.work), 'fixture')
+        first = read()
+        first[0].clear()
+        appended = copy.deepcopy(rows[1:])
+        for row in appended:
+            row['seq'] += 4
+            row['time'] += 10000
+            if 'turn' in row['data']:
+                row['data']['turn'] = 1
+        rows.extend(appended)
+        self.save('private')
+        with mock.patch.object(activity, '_json', wraps=activity._json) as parse:
+            second = read()
+            self.assertEqual(parse.call_count, 4)
+        with mock.patch.object(reports, '_NATIVE_SOURCE_CACHE', reports.ReadCache()):
+            self.assertEqual(read(), second)
+        self.assertEqual(len(second[1]), 2)
+        self.assertNotIn('PRIVATE', json.dumps(second))
+        self.assertNotIn('TOKEN', json.dumps(second))
+        rows[3]['data']['usage']['inputTokens'] = 50000
+        self.save('private')
+        self.assertEqual(read()[0][1]['data']['usage']['inputTokens'], 50000)
+        rows.append({'seq': 8, 'time': self.now, 'type': 'agent-preset/selected', 'data': {'agentPreset': 'other'}})
+        self.save('private')
+        with self.assertRaisesRegex(activity.ActivityUnavailable, 'owner_mismatch'):
+            read()
+        rows.pop()
+        self.save('private')
+        self.assertEqual(len(read()[1]), 2)
+
     def test_real_subprocess_rebuilds_three_categories_not_session_names(self):
         result = self.report()
         self.assertEqual(result['availability'], 'available')
@@ -166,6 +199,26 @@ class NativeDailyReportTests(unittest.TestCase):
         self.save('private')
         self.assertIsNone(self.report()['days'][-1]['total'])
 
+    def test_turn_context_counts_as_neither_a_second_origin_nor_an_input(self):
+        for role in ('private', 'group'):
+            rows = self.rows[role][1]
+            context = copy.deepcopy(rows[2])
+            context['data']['source']['kind'] = 'plugin:dsh-lanya-turn-context'
+            rows.insert(3, context)
+            catalog = copy.deepcopy(context)
+            catalog['data']['source'] = dict(kind='skill-catalog', form='catalog', entries=[])
+            rows.insert(4, catalog)
+            for seq, row in enumerate(rows[1:]):
+                row['seq'] = seq
+            self.save(role)
+        today = self.report()['days'][-1]
+        self.assertEqual((today['autonomy'], today['group'], today['total']), (0.01, 0.02, 0.03))
+        self.rows['private'][1][2]['data']['source']['kind'] = 'plugin:dsh-lanya-turn-context'
+        self.save('private')
+        today = self.report()['days'][-1]
+        self.assertIsNone(today['total'])
+        self.assertEqual(today['unclassified_count'], 1)
+
     def test_mismatched_ledger_is_null_not_silently_repriced(self):
         value = json.loads(self.ledger.read_text()); value['days'][self.day]['sessions'][0]['apiCost'] = 99
         self.write(self.ledger, value)
@@ -221,6 +274,33 @@ class NativeDailyReportTests(unittest.TestCase):
         self.assertEqual(result['days'][-1]['total'], 0.03)
         self.assertEqual(self.report()['availability'], 'unavailable')
 
+    def test_identical_mapping_republished_mid_projection_keeps_confirmed_costs(self):
+        original = reports.subprocess.run
+        def republish(*args, **kwargs):
+            answer = original(*args, **kwargs)
+            replacement = self.mapping.with_suffix('.replacement')
+            replacement.write_bytes(self.mapping.read_bytes())
+            replacement.replace(self.mapping)
+            return answer
+        with mock.patch.object(reports.subprocess, 'run', side_effect=republish):
+            result = self.report()
+        self.assertEqual(result['availability'], 'available')
+        self.assertEqual(result['days'][-1]['total'], 0.03)
+
+    def test_budget_cache_hit_must_still_open_current_sources(self):
+        original = Path.open
+        with mock.patch.object(reports.time,'time',return_value=self.now/1000):
+            self.assertEqual(self.report(now=None)['availability'],'available')
+            for forbidden in (self.rows['private'][0], self.ledger):
+                def denied(path, *args, **kwargs):
+                    if path == forbidden:
+                        raise PermissionError('synthetic denied read')
+                    return original(path,*args,**kwargs)
+                with mock.patch.object(Path,'open',denied):
+                    result = self.report(now=None)
+                self.assertEqual(result['availability'],'unavailable')
+                self.assertTrue(all(day['total'] is None for day in result['days']))
+
     def test_changed_routing_or_pricing_during_projection_is_refused(self):
         original = reports.subprocess.run
         for path, patch in [(self.mapping, lambda value: value.update({'private:101': 'foreign'})),
@@ -247,6 +327,34 @@ class NativeDailyReportTests(unittest.TestCase):
         self.assertEqual(result['days'][-1]['total'], 0.03)
         self.assertIsNone(self.report()['days'][-1]['total'])
         self.assertEqual(json.loads(self.ledger.read_bytes())['days'][self.day]['sessions'][0]['apiCost'], 0.04)
+
+    def test_refresh_reuses_unchanged_reports_only_and_rechecks_republished_mapping_bytes(self):
+        original = reports.subprocess.run
+        clock = [self.now/1000]
+        def republish():
+            replacement=self.mapping.with_suffix('.replacement')
+            replacement.write_bytes(self.mapping.read_bytes())
+            replacement.replace(self.mapping)
+        with mock.patch.object(reports.time,'time',side_effect=lambda:clock[0]), \
+             mock.patch.object(reports.subprocess,'run',wraps=original) as runner:
+            before = self.report(now=None)
+            for _ in range(2):
+                clock[0] += 15
+                republish()
+                self.assertEqual(self.report(now=None),before)
+            self.assertEqual(runner.call_count,1)
+            clock[0] += 15
+            self.assertEqual(self.report(now=None)['availability'],'available')
+            self.assertEqual(runner.call_count,2)
+            ledger=json.loads(self.ledger.read_bytes())
+            ledger['days'][self.day]['sessions'][0]['apiCost']=0.061
+            self.write(self.ledger,ledger)
+            self.report(now=None)
+            self.assertEqual(runner.call_count,3)
+            original_mapping = json.loads(self.mapping.read_bytes())
+            original_mapping['private:101']='foreign'
+            self.write(self.mapping,original_mapping)
+            self.assertEqual(self.report(now=None)['availability'],'unavailable')
 
     def test_cache_reuses_only_same_date_owner_and_stable_files(self):
         original = reports.subprocess.run
@@ -317,6 +425,47 @@ class NativeDailyReportTests(unittest.TestCase):
             source.write_text(source.read_text() + '\n// pricing source changed\n', encoding='utf-8')
             self.report(now=None)
         self.assertEqual(runner.call_count, 2)
+
+    def test_source_cache_reuses_metadata_but_rechecks_owner_and_file_changes(self):
+        path, rows = self.rows['private']
+        original = reports._native_metadata
+        with mock.patch.object(reports, '_native_metadata', wraps=original) as reader:
+            first = reports._native_rows(path, 'fixture-private', str(self.work), 'fixture')
+            first[0][0]['data']['turn'] = 999
+            second = reports._native_rows(path, 'fixture-private', str(self.work), 'fixture')
+            self.assertEqual(second[0][0]['data']['turn'], 0)
+            self.assertEqual(reader.call_count, 1)
+            with self.assertRaises(activity.ActivityUnavailable):
+                reports._native_rows(path, 'another-session', str(self.work), 'fixture')
+            rows[0]['agentPreset'] = 'another-owner'
+            self.save('private')
+            with self.assertRaises(activity.ActivityUnavailable):
+                reports._native_rows(path, 'fixture-private', str(self.work), 'fixture')
+
+    def test_source_cache_checks_read_access_on_every_hit(self):
+        path, _ = self.rows['private']
+        reports._native_rows(path, 'fixture-private', str(self.work), 'fixture')
+        original = Path.open
+        def deny(current, *args, **kwargs):
+            if current == path:
+                raise PermissionError('synthetic denied read')
+            return original(current, *args, **kwargs)
+        with mock.patch.object(Path, 'open', deny):
+            with self.assertRaises(PermissionError):
+                reports._native_rows(path, 'fixture-private', str(self.work), 'fixture')
+
+    def test_slow_success_remains_cached_for_the_next_read(self):
+        original = reports.subprocess.run
+        stamp = [self.now / 1000]
+        def delayed(*args, **kwargs):
+            response = original(*args, **kwargs)
+            stamp[0] += 10
+            return response
+        with mock.patch.object(reports.time, 'time', side_effect=lambda: stamp[0]), \
+             mock.patch.object(reports.subprocess, 'run', side_effect=delayed) as runner:
+            self.assertEqual(self.report(now=None)['availability'], 'available')
+            self.assertEqual(self.report(now=None)['availability'], 'available')
+        self.assertEqual(runner.call_count, 1)
 
 
 if __name__ == '__main__': unittest.main()

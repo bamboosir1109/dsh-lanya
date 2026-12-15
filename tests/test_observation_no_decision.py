@@ -103,6 +103,26 @@ class NoDecisionEvidenceTests(unittest.TestCase):
         pending.unlink()
         self.assertEqual(self.completion(), marker)
 
+    def test_private_greeting_requires_consistent_producer_day_peer_and_zero_step_refusal(self):
+        payload = dict(date="2024-02-29", prior_conversation=True)
+        event = dict(self.event, kind="social_review", producer="greet", event_id="greet:2024-02-29:101",
+                     payload=payload)
+        for change in ({}, {"scope": "group:101"}, {"scope": "private:102"}, {"producer": "other"},
+                       {"kind": "reminder.due"}, {"payload": dict(payload, prior_conversation=1)},
+                       {"payload": dict(payload, date="2024-03-01")},
+                       {"payload": dict(payload, date="2024-02-31"), "event_id": "greet:2024-02-31:101"}):
+            value = dict(event, **change)
+            _, done, marker, _ = self.write(value)
+            with self.assertRaises(events.ObservationError):
+                self.completion(value)
+            marker.update(reason="native_admission_refused", native_turn_completed=False)
+            done.write_text(json.dumps(marker), encoding="utf-8")
+            if change:
+                with self.subTest(change=change), self.assertRaises(events.ObservationError):
+                    self.completion(value)
+            else:
+                self.assertEqual(self.completion(value), marker)
+
     def test_admission_refusal_rejects_mismatched_reason_completion_and_additional_authority(self):
         _, done, marker, _ = self.write()
         marker.update(reason="native_admission_refused", native_turn_completed=False)
@@ -115,6 +135,15 @@ class NoDecisionEvidenceTests(unittest.TestCase):
                 done.write_text(json.dumps(dict(marker, **change)), encoding="utf-8")
                 with self.assertRaises(events.ObservationError):
                     self.completion()
+
+    def test_foreground_interruption_requires_a_trusted_activity_and_unfinished_native_turn(self):
+        _, _, marker, raw = self.write()
+        marker.update(reason="superseded_live_input", native_turn_completed=False)
+        self.assertEqual(events._validated_completion(marker, self.event, raw), marker)
+        with self.assertRaises(events.ObservationError):
+            events._validated_completion({**marker, "native_turn_completed": True}, self.event, raw)
+        with self.assertRaises(events.ObservationError):
+            events._validated_completion(marker, {**self.event, "producer": "fixture"}, raw)
 
     def test_present_corrupt_pending_cannot_be_hidden_by_completed_original(self):
         pending, _, _, _ = self.write()

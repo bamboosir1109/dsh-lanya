@@ -84,6 +84,141 @@ class PanelActivityTests(unittest.TestCase):
         self.rows[4]['data']['turn']=1
         self.assertEqual(self.snapshot()['mainAgent']['status'],'unavailable')
 
+    def test_account_status_and_post_use_first_receipt_and_keep_text_private(self):
+        self.event('turn/start', {'turn': 1})
+        self.event('user/message', {'source': {'kind': 'plugin:dsh-lanya-observation'}})
+        self.call('qq_account_activity', dict(schema='dsh-account-activity/v1', read_only=True,
+                                             recent=[dict(text=SECRET)]), args=dict(action='status'))
+        receipt = dict(ok=True, accepted=True, action='post', audience='friends', text=SECRET,
+                       receipt_boundary='backend_accepted', client_visible_verified=False)
+        self.call('qq_account_activity', receipt, args=dict(action='post', text=SECRET))
+        self.event('turn/end', {'turn': 1})
+        self.call('qq_account_activity', receipt, args=dict(action='signature'), turn=2)
+        self.call('qq_account_activity', dict(receipt, client_visible_verified=True), args=dict(action='post'), turn=3)
+        self.call('qq_account_activity', receipt, args=dict(action='post'), turn=4, error=True)
+        self.call('qq_account_activity', dict(ok=False, accepted=False, reason=SECRET), args=dict(action='post'), turn=5)
+        self.call('qq_account_activity', args=dict(action='signature'), turn=6, pending=True)
+        view = self.snapshot()['recentActivity']
+        self.assertNotIn(SECRET, json.dumps(view, ensure_ascii=False))
+        self.assertNotIn('_account_', json.dumps([list(row) for row in view['records']]))
+        waiting, rejected, error, forged, mismatch, actual = view['episodes']
+        self.assertEqual(actual['trigger_origin'], 'observation')
+        self.assertEqual(actual['status'], 'observed')
+        self.assertEqual(actual['title'], '发布 QQ 说说')
+        self.assertIn('查看了说说与签名', actual['summary'])
+        self.assertIn('接口已受理，客户端可见性待核实', actual['summary'])
+        self.assertEqual([v['status'] for v in actual['evidence']], ['returned', 'accepted'])
+        for row in (error, forged, mismatch):
+            self.assertEqual(row['status'], 'unknown')
+            self.assertNotIn('已受理', row['summary'])
+        self.assertEqual(rejected['evidence'][0]['status'], 'rejected')
+        self.assertEqual(waiting['status'], 'pending')
+        self.assertIn('等待回执', waiting['summary'])
+        group = activity._native_events(iter(self.path.read_bytes().splitlines()), self.header['id'],
+                str(self.work), 'Fixture', 'social', 0, NOW)
+        self.assertFalse(any(row.get('_account_fact') or row.get('_account_action') for row in group))
+
+    def test_life_facts_require_primary_native_receipt_and_hide_attachments(self):
+        result = dict(receipt='a'*32, episode='b'*32, status='observed',
+                      fact='独立浏览器 · 2048，走了 2 步，当前第 7 步，16 分', excerpt=SECRET, file=SECRET)
+        self.call('life_activity', result, args={'goal':SECRET})
+        self.call('life_activity', dict(result, receipt=None, fact='安卓 · '+SECRET), turn=2)
+        self.call('life_activity', dict(result, status='unknown', fact='安卓 · 结果待核对'), turn=3)
+        data=self.snapshot()['recentActivity']
+        self.assertNotIn(SECRET,json.dumps(data, ensure_ascii=False))
+        self.assertEqual(data['episodes'][0]['status'],'unknown')
+        self.assertEqual(data['episodes'][1]['status'],'unknown')
+        episode=data['episodes'][2]
+        self.assertEqual(episode['status'],'observed')
+        self.assertEqual(episode['summary'],result['fact'])
+        self.assertEqual(episode['evidence'][0]['summary'],result['fact'])
+        group = activity._native_events(iter(self.path.read_bytes().splitlines()), self.header['id'],
+                str(self.work),'Fixture','social',0,NOW)
+        self.assertFalse(any(row.get('_life_fact') for row in group))
+
+    def game(self, move, points, *, step=False, browser=False, **extra):
+        device = '独立浏览器' if browser else '安卓'
+        progress = [dict(direction='left', moves=move, score=points, highest=4)] if step else []
+        fact = device + ' · 2048，' + ('走了 1 步，' if step else '') + f'当前第 {move} 步，{points} 分'
+        result = dict(receipt=f'{len(self.rows):032x}', episode='f'*32, status='observed', fact=fact,
+                      moves=move, score=points, progress=progress, file=SECRET,
+                      board=([4, 2] + [0]*14 if step else [2, 2] + [0]*14))
+        result.update(dict(kind='2048', game='b'*32) if browser else dict(kind='app'))
+        result.update(extra)
+        self.call('life_activity', result, args={'secret': SECRET})
+
+    def test_inbox_and_game_keep_one_honest_episode_on_timeline_and_in_day(self):
+        self.call('bili_social_inbox', {'ok': True, 'items': [{'text': SECRET}]})
+        self.game(0, 0)
+        self.game(1, 4, step=True)
+        self.call('edit', {'text': SECRET})
+        data = self.snapshot()
+        day = activity.dt.datetime.fromtimestamp(NOW / 1000, activity.CHINA).date().isoformat()
+        daily = activity.daily_facts(day=day, **self.trusted_options())
+        episode, = data['recentActivity']['episodes']
+        self.assertEqual(daily['episodes'], [episode])
+        self.assertEqual((episode['title'], episode['activity_kind']), ('安卓 2048', 'mixed'))
+        self.assertIn('第 0 步到第 1 步，0 分到 4 分', episode['summary'])
+        self.assertIn('查看B站回复与提及 1 次', episode['summary'])
+        self.assertNotIn('日常探索 2 次', episode['summary'])
+        self.assertEqual(len(episode['evidence']), 4)
+        self.assertEqual(data['mainAgent']['recent_videos'], [])
+        self.assertEqual(data['mainAgent']['counts']['social_inbox'], 1)
+        for private in (SECRET, 'f'*32, '_life_game', '"board"', '"progress"'):
+            self.assertNotIn(private, json.dumps([data, daily], ensure_ascii=False))
+
+    def test_mixed_game_keeps_video_title_and_subtitle_details(self):
+        self.game(0, 0, browser=True)
+        self.call('bili_subtitle', {'bvid': BV, 'title': '练习节拍', 'segments': 1, 'text': '公开字幕'}, args={'bvid': BV})
+        self.game(1, 4, step=True, browser=True)
+        episode, = self.snapshot()['recentActivity']['episodes']
+        self.assertIn('独立浏览器 2048', episode['title'])
+        self.assertIn('练习节拍', episode['title'])
+        self.assertEqual(episode['videos'][0]['bvid'], BV)
+        self.assertEqual(episode['evidence'][1]['content_excerpt'], '公开字幕')
+        self.assertNotIn('b'*32, json.dumps(episode))
+
+    def test_game_range_requires_continuous_receipts_in_the_same_game(self):
+        for change in ({'episode':'e'*32}, {'game':'c'*32}, {'moves':True}, {'moves':3},
+                       {'progress':[]}, {'progress':'invalid'}, {'board':[]}, {'score':-1},
+                       {'status':'unknown'}, {'status':'blocked'}, {'receipt':None}):
+            with self.subTest(change=change):
+                self.rows.clear()
+                self.game(0, 0, browser=True)
+                self.game(1, 4, step=True, browser=True, **change)
+                episode, = self.snapshot()['recentActivity']['episodes']
+                self.assertNotIn('步到第', episode['summary'])
+                self.assertEqual(len(episode['evidence']), 2)
+
+    def test_unfinished_exploration_does_not_mask_earlier_errors_or_invent_progress(self):
+        self.call('bili_social_inbox', {'ok': True, 'items': []})
+        self.game(0, 0)
+        self.call('life_activity', error=True)
+        self.game(1, 4, step=True)
+        self.call('life_activity', pending=True)
+        episode, = self.snapshot()['recentActivity']['episodes']
+        self.assertEqual(episode['status'], 'partial')
+        self.assertNotIn('步到第', episode['summary'])
+        self.assertIn('当前第 1 步', episode['summary'])
+        self.assertEqual([e['status'] for e in episode['evidence']][-3:], ['failed','succeeded','pending'])
+
+    def test_inbox_only_is_not_video_watch_history(self):
+        self.call('bili_social_inbox', {'ok': True, 'items': []})
+        episode, = self.snapshot()['recentActivity']['episodes']
+        self.assertEqual(episode['title'], '查看B站回复与提及')
+        self.assertEqual(episode['activity_kind'], 'bili')
+        self.assertEqual(episode['videos'], [])
+
+    def test_mixed_blocked_device_is_not_completed_by_successful_inbox(self):
+        self.call('bili_social_inbox', {'ok': True, 'items': []})
+        self.call('life_activity', dict(receipt='a'*32, episode='b'*32, status='blocked',
+                                        fact='安卓 · 打开应用，需要本人检查登录状态'))
+        episode, = self.snapshot()['recentActivity']['episodes']
+        self.assertEqual((episode['status'], episode['title']), ('partial', '日常探索'))
+        self.assertIn('需要本人检查登录状态', episode['summary'])
+        self.assertEqual(episode['videos'], [])
+
+
     def test_actual_native_shapes_remain_distinct_and_private_text_is_not_projected(self):
         self.event('user/message', {'content': [{'type': 'text', 'text': SECRET}]})
         self.call('bili_recommend', {'ok': True, 'videos': [{'bvid': BV, 'title': 'Public fixture'}, {'bvid': BV}]})
@@ -578,19 +713,28 @@ class PanelActivityTests(unittest.TestCase):
         self.assertTrue(recent['coverage']['decisions_truncated'])
 
     def test_only_complete_native_single_input_turns_have_a_known_origin(self):
-        cases = [(['plugin:dsh-onebot', 'runtime-context'], 'live'),
-                 (['plugin:dsh-lanya-observation', 'agent-instructions'], 'observation'),
+        cases = [(['plugin:dsh-onebot', 'runtime-context', 'plugin:dsh-lanya-decision-reminder'], 'live'),
+                 (['plugin:dsh-onebot', 'plugin:dsh-lanya-turn-context'], 'live'),
+                 (['plugin:dsh-lanya-turn-context', 'plugin:dsh-lanya-observation'], 'observation'),
+                 (['plugin:dsh-lanya-observation', 'runtime-context', 'plugin:dsh-lanya-turn-context', 'skill-catalog'], 'observation'),
+                 (['skill-catalog', 'plugin:dsh-onebot'], 'live'),
+                 (['skill-catalog'], 'unknown'),
+                 (['skill-catalog', 'plugin:dsh-onebot', 'plugin:dsh-lanya-observation'], 'unknown'),
+                 (['plugin:dsh-lanya-turn-context'], 'unknown'),
+                 (['plugin:dsh-lanya-turn-context', 'plugin:dsh-onebot', 'plugin:dsh-onebot'], 'unknown'),
+                 (['plugin:dsh-lanya-observation', 'agent-instructions', 'plugin:dsh-lanya-decision-reminder'], 'observation'),
                  (['plugin:dsh-lanya-observation', 'plugin:dsh-onebot'], 'unknown'),
-                 (['runtime-context'], 'unknown'), (['other'], 'unknown')]
+                 (['plugin:dsh-lanya-decision-reminder'], 'unknown'), (['other'], 'unknown')]
         for turn, (kinds, expected) in enumerate(cases, 1):
             self.event('turn/start', {'turn': turn})
             for kind in kinds:
                 self.event('user/message', {'source': {'kind': kind}, 'content': SECRET})
             self.call('bili_video_info', {'bvid': BV, 'title': expected}, args={'bvid': BV}, turn=turn)
             self.event('turn/end', {'turn': turn})
-        self.event('turn/start', {'turn': 6})
+        pending_turn = len(cases) + 1
+        self.event('turn/start', {'turn': pending_turn})
         self.event('user/message', {'source': {'kind': 'plugin:dsh-onebot'}})
-        self.call('read', {'text': SECRET}, turn=6)
+        self.call('read', {'text': SECRET}, turn=pending_turn)
         episodes = self.snapshot()['recentActivity']['episodes']
         self.assertEqual([row['trigger_origin'] for row in episodes],
                          ['unknown', *[expected for _, expected in reversed(cases)]])

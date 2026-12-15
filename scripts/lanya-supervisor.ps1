@@ -20,14 +20,16 @@
 
 param(
   [switch]$Once,
-  [switch]$List
+  [switch]$List,
+  [switch]$LegacySchedule
 )
 
 $ErrorActionPreference = 'Continue'
 
 $root = $PSScriptRoot
-if ($env:LANYA_WORKDIR) { $root = Join-Path $env:LANYA_WORKDIR 'napcat' }
+if (-not $LegacySchedule -and $env:LANYA_WORKDIR) { $root = Join-Path $env:LANYA_WORKDIR 'napcat' }
 $logPath = Join-Path $root 'lanya-supervisor.log'
+if ($LegacySchedule) { $logPath = Join-Path $root 'dafeiyu-supervisor.log' }
 $py = 'python'
 $ps = 'powershell.exe'
 
@@ -60,6 +62,10 @@ $jobs = @(
   @{ n = 'bili-social'; m = 90;    exe = $py; args = @((Join-Path $root 'bili_social.py'), '--max=3') },
   @{ n = 'patchcheck'; m = 1440;   exe = $ps; args = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', (Join-Path $root 'check-patches.ps1')) }
 )
+
+if ($LegacySchedule) {
+  $jobs = @($jobs | Where-Object { $_.n -notin @('mind', 'bili', 'bili-social') })
+}
 
 # Skip a job silently if its script is missing - do not spam the log every tick.
 $jobs = @($jobs | Where-Object {

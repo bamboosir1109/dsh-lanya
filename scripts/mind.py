@@ -571,13 +571,45 @@ def _diary_hint(primary):
 
 
 def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None, prior_rest_lifecycle=None):
+    evidence = {
+        **({"prior_admission_refusal": dict(prior_admission_refusal)} if prior_admission_refusal is not None else {}),
+        **({"prior_rest_lifecycle": dict(prior_rest_lifecycle)} if prior_rest_lifecycle is not None else {}),
+    }
+    if not primary:
+        return {"legacy_plan_reference": None, "mood": None, "interrupts": hits,
+                "activity_role": "conversation_social", **evidence,
+                "instruction": (
+                    "Read this group's latest shared topic and decide whether you actually have something to add. "
+                    "A specific thought, short joke, question or fitting meme is enough; you do not need a mention. "
+                    "If the group is quiet, you may start a short fresh topic from a shared group interest. "
+                    "If people are reacting to an available group image, inspect it once if it helps. "
+                    "Use one natural contribution, or choose idle/defer when you have nothing to add. "
+                    "Keep the current group's scope and silence. If a prior result is uncertain, leave that action alone "
+                    "and only consider the current topic. Use the current conversation's decision and ticket. "
+                    "Leisure and private plans belong to the primary session; do not start a second copy here.")}
     diary = _diary_hint(primary)
-    return {"legacy_plan_reference": mind.get("plan") if primary else None,
-            "mood": mind.get("mood") if primary else None, "interrupts": hits,
-            "activity_role": "internal_leisure" if primary else "conversation_social",
+    controlled = os.path.lexists(os.path.join(DATA, "leisure.sqlite3"))
+    visit = (
+        "你有自己的日常。先看这次有什么真的想接着做的，结合最近的聊天、记忆和工具实测。"
+        "一个片段可以勾起一个问题，读过一篇文章也可以自己试做点东西。选一件感兴趣的小事，想好做到哪里就停。"
+        "有劲就接着做，没进展可以换个方向，想休息也行。别机械轮换，不用给别人汇报进度。"
+        "网页阅读、游戏、安卓和画板只用 trusted_runtime_capabilities.tools.life_activity，"
+        "先查 enabled 和 recent。选择 qq_decide(tool_action) 后再操作，一轮只做一小段。"
+        "沿用对应的 intent_id，有续玩记录就带 resume 先 observe，看清当前画面再决定。"
+        "没有授权或遇到登录就停，待办由工具记录。之后若仍需要帮忙，只在符合联系条件的自主轮决定前用 remind。"
+        "暂停或工具不可用时不走命令行、文件队列或手工入口。B 站继续用已注册的专用工具。"
+        "记下实际做到了哪一步和还想试什么。用当前会话的 qq_intent 保存。 "
+        if controlled else
+        "Try a small real game, a short video, a creative project or an Android app with a specific goal. "
+        "Use tools.android.agent_navigation. On a real login block, use android_phone request_login "
+        "and consider ask_owner on a later eligible opportunity. Check the fresh screen before each action. "
+        "Use local games and scoped activity notes only as listed by trusted_runtime_capabilities.tools.entertainment. "
+    )
+    return {"legacy_plan_reference": mind.get("plan"),
+            "mood": mind.get("mood"), "interrupts": hits,
+            "activity_role": "internal_leisure",
             **({'memory': {'diary': diary}} if diary is not None else {}),
-            **({"prior_admission_refusal": dict(prior_admission_refusal)} if prior_admission_refusal is not None else {}),
-            **({"prior_rest_lifecycle": dict(prior_rest_lifecycle)} if prior_rest_lifecycle is not None else {}),
+            **evidence,
             "instruction": (
                 "If memory.diary.status=due, read qq_diary with that day and finish one grounded write "
                 "using its fact_revision, expected_revision and actual evidence refs before optional leisure. "
@@ -593,16 +625,9 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
                 "earlier activity. Its old budget reservation remains unresolved; do not clear it, assume "
                 "the earlier activity did not happen, or repeat an uncertain external action. Read current "
                 "confirmed state before choosing a fresh activity or social response. "
-                + ("This primary private conversation owns internal leisure: actively consider continuing "
-                   "one small real game, browsing Bilibili, or making something you are interested in. "
-                   "Prefer a concrete small activity over repeatedly planning to act later when the tools "
-                   "and situation permit it; idle/defer is still valid when there is a real reason. "
-                   "The user wants more initiative: having no QQ message to send is not a reason to "
-                   "skip a real internal activity. If tools are available and no concrete rest or "
-                   "foreground task blocks it, do one small step now instead of another plan-only turn. "
-                   "Use trusted_runtime_capabilities.tools.entertainment for available games, real local "
-                   "URLs, Bilibili tools and the activity-notes location. Read fresh screenshots before "
-                   "game moves; use real recommendation/detail/subtitle tools before claiming video content. "
+                + visit +
+                   "When there is a useful step available, try it instead of repeating the plan. "
+                   "Daytime internal activities do not need an outgoing QQ message. "
                    "For Bilibili, consult the trusted bilibili guide and prefer the registered bili_observe_video "
                    "for one actual page and bounded timestamped segment, with real frame images when visuals matter. "
                    "Consider the real bili_social_inbox and fresh bili_thread before answering other people's "
@@ -623,13 +648,8 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
                     "The recipient independently decides with its own context and new ticket, using a user-only "
                     "private route; refusal or unknown delivery stops without retry or group fallback. "
                     "Actual group search and applying to join are unavailable; do not treat handling an inbound "
-                    "join request or opening a share link as applying to a new group. " if primary else
-                   "This group opportunity is for this conversation's social context and interests. Review the actual recent group conversation and choose for yourself whether to join with a relevant thought, a brief joke, a question or one fitting real meme; a personal mention is not required. Do not force participation or interpret every group sentence as directed to you. "
-                   "Only contact this group when there is a reason, or idle/defer. Internal games, Bilibili "
-                   "browsing and creative work are owned by the primary private opportunity; do not start "
-                   "a second copy of that activity here or borrow its private plan or notes. ") +
-                "Keep scoped plan/progress notes in this same agent session and only the activity-notes "
-                "location supplied by the trusted guide. Do not edit mind.json, decision-inbox, scheduler, "
+                    "join request or opening a share link as applying to a new group. "
+                "Keep plans in this same agent session. Do not edit mind.json, decision-inbox, scheduler, "
                 "policy, agent/profile or configuration files to arrange activities or mark completion. "
                 "When qq_intent is registered, read this scope's intentions with action=list, then create or "
                 "CAS-update concise goals, confirmed progress and next_step using the returned intent_id and "
@@ -822,7 +842,8 @@ def _observe_cycle(mind, dry=False, force=False):
         raise ValueError("invalid autonomous opportunity interval")
     interval = int(value * 60_000)
     now = int(time.time() * 1000)
-    if autonomous_rest_state(now)["resting"]:
+    rest = autonomous_rest_state(now)
+    if rest["resting"]:
         log("Shanghai rest window; no autonomous opportunity or overdue greeting is submitted")
         return 0
     states = _observer_states(mind, scopes, now, interval)
@@ -869,7 +890,8 @@ def _observe_cycle(mind, dry=False, force=False):
                 continue
             state["last_status"] = completed["status"]
             state["last_completed_at"] = completed.get("completed_at", chain["event"]["created_at"])
-            if completed["status"] == "no_decision" and completed.get("reason") in ("autonomy_rest", "observation_expired"):
+            rest_closure = completed["status"] == "no_decision" and completed.get("reason") in ("autonomy_rest", "observation_expired")
+            if rest_closure:
                 state["last_rest_lifecycle"] = {
                     "event_id": chain["event"]["event_id"], "completed_at": completed["completed_at"],
                     "reason": completed["reason"], "previous_activity_status": "unknown",
@@ -890,8 +912,15 @@ def _observe_cycle(mind, dry=False, force=False):
                 # retains its producer clock until its next opportunity.
                 continue
             state["completed_signature"] = _observation_signature(mind, [], primary)
-            state["next_opportunity_at"] = (None if completed["status"] == "unknown" else
-                                              (review if review is not None else state["last_completed_at"] + interval))
+            if completed["status"] == "unknown":
+                state["next_opportunity_at"] = None
+            elif rest_closure and (completed.get("reason") == "observation_expired" or
+                                   chain["event"]["created_at"] < rest["current_day_wake_at"]):
+                # The native expiry uses the verified root age. A queued
+                # descendant can carry today's due time and still be expired.
+                state["next_opportunity_at"] = now
+            else:
+                state["next_opportunity_at"] = review if review is not None else state["last_completed_at"] + interval
             _acknowledge_scope_hits(pending["interrupts"], scope, primary)
             state.pop("pending")
             hits = _read_observer_hits()
@@ -901,7 +930,20 @@ def _observe_cycle(mind, dry=False, force=False):
         changed = signature != state.get("completed_signature")
         due = state.get("next_opportunity_at")
         if state.get("last_status") == "unknown" and not changed:
-            continue
+            from interaction_health import latest_group_activity
+            completed_at = state.get("last_completed_at")
+            new_group_day = not primary and _valid_ms(completed_at) and completed_at < rest["current_day_wake_at"]
+            activity = (latest_group_activity(os.path.join(DATA, "interaction-health.jsonl"), scope,
+                                              after=max(completed_at, now - 60 * 60_000), now=now)
+                        if not primary and not new_group_day and _valid_ms(completed_at) and now >= completed_at + interval else None)
+            if activity is None and not new_group_day:
+                continue
+            if activity is not None:
+                payload["fresh_group_activity_at"] = activity
+            payload["instruction"] += (" This is a fresh group activity opportunity after the daily rest or a later live message. "
+                                       "Read the recent group context, contribute only if there is a new topic you can join, "
+                                       "and never repeat the previous message with an uncertain outcome.")
+            changed = True
         if not changed and not force and (due is None or due > now):
             continue
         if state["generation"] >= 2**53 - 1:

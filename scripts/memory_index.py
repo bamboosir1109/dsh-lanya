@@ -244,7 +244,9 @@ class Index:
             try:
                 tags = row.get("taglist")
                 if not isinstance(tags, list):
-                    tags = json.loads(row.get("tags") or "[]")
+                    tags = row.get("tags") or []
+                    if isinstance(tags, str):
+                        tags = json.loads(tags)
                 row["taglist"] = [tag for tag in tags if isinstance(tag, str)] if isinstance(tags, list) else []
             except (TypeError, ValueError):
                 row["taglist"] = []
@@ -303,6 +305,10 @@ class Index:
         now = time.time() * 1000 if now is None else now
         scored = []
         lexical = {}
+        low = query.lower()
+        folded = query.casefold()
+        dated = bool(re.search(r'\d{4}[-/]\d{1,2}[-/]\d{1,2}', query))
+        idfs = {term: self._idf(term) for term in qt}
         for e in self.entries:
             tf = e['_tf']
             dl = len(e["tok"]) or 1
@@ -312,9 +318,8 @@ class Index:
                 if not f:
                     continue
                 denom = f + k1 * (1 - b + b * dl / max(1, self.avgdl))
-                score += weight * self._idf(t) * (f * (k1 + 1)) / denom
+                score += weight * idfs[t] * (f * (k1 + 1)) / denom
             # 标签直接命中，加分
-            low = query.lower()
             for tg in e["taglist"]:
                 if tg and tg.lower() in low:
                     score += 1.5
@@ -329,7 +334,7 @@ class Index:
             evidence_at = timestamp(meta.get('occurred_at'))
             evidence_at = e['_fact_times'][1] if evidence_at is None else evidence_at
             age_d = max(0.0, (now - evidence_at) / 86400000.0) if evidence_at is not None else None
-            activity = meta.get('kind') == 'event' or bool(_BV.search(e['_body']) and re.search(r'看|视频|播放|观看|watched|video', e['_body'], re.I))
+            activity = meta.get('kind') == 'event' or e.get('source') == 'bili' or bool(_BV.search(e['_body']) and re.search(r'看|视频|播放|观看|watched|video', e['_body'], re.I))
             half_life = 14 if activity else 180 if meta.get('kind') == 'preference' else 60
             freshness = 0.75 if age_d is None else 0.55 + 0.45 * math.exp(-math.log(2) * age_d / half_life)
             score *= freshness
@@ -343,24 +348,27 @@ class Index:
             rc = e.get('recall_count')
             if type(rc) is int and rc > 0: score *= 1 + min(0.12, math.log1p(rc) * 0.02)
             placeholder = bool(re.fullmatch(r'\s*effect[-_: ]\d+\s*', e['_body'], re.I))
-            if placeholder and 'effect' not in query.casefold(): score *= 0.1
-            e['_retrieval'] = dict(method='local_lexical' if direct > 0 else 'linked_revision', score=round(score, 4), freshness=round(freshness, 4),
+            if placeholder and 'effect' not in folded: score *= 0.1
+            retrieval = dict(method='local_lexical' if direct > 0 else 'linked_revision', score=round(score, 4), freshness=round(freshness, 4),
                                    age_days=round(age_d, 2) if age_d is not None else None, status=status,
                                    validity=validity, activity=activity, fact_time_range=list(e['_fact_times']),
                                    annotation_authority='agent_metadata_not_external_confirmation',
                                    revised_by=[dict(entry_id=ref[0], version=ref[1], relation=ref[2]) for ref in e['_revised_by']],
                                    current_truth='not_verified', relationship_coverage='retrieved_candidates_only')
-            scored.append((score, evidence_at or 0, e))
+            scored.append((score, evidence_at or 0, e, retrieval))
 
         scored.sort(key=lambda x: (-x[0], -x[1], str(x[2]['id'])))
         out = []
         seen = set()
-        for sc, _, e in scored:
-            normalized = re.sub(r'\s+', ' ', e['_body']).strip().casefold()
-            video = _BV.findall(normalized)
-            key = ('video', e.get('role'), tuple(sorted(set(video)))) if e['_retrieval']['activity'] and video and not re.search(r'\d{4}[-/]\d{1,2}[-/]\d{1,2}', query) else ('text', e.get('role'), normalized)
-            if key in seen: continue
-            seen.add(key)
+        for sc, _, e, retrieval in scored:
+            # Every editable row needs its own result, including identical
+            # wording recorded for different people or on different dates.
+            if not self.management_view:
+                normalized = re.sub(r'\s+', ' ', e['_body']).strip().casefold()
+                video = _BV.findall(normalized)
+                key = ('video', e.get('role'), tuple(sorted(set(video)))) if retrieval['activity'] and video and not dated else ('text', e.get('role'), normalized)
+                if key in seen: continue
+                seen.add(key)
             out.append({
                 "id": e["id"],
                 "text": e["text"],
@@ -374,7 +382,7 @@ class Index:
                 "scope": e.get("scope"),
                 "workspace_key": e.get("workspace_key"),
                 "agent_key": e.get("agent_key"),
-                "retrieval": e['_retrieval'],
+                "retrieval": retrieval,
             })
             if len(out) >= limit: break
         return out

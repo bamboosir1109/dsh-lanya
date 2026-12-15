@@ -13,8 +13,10 @@ import time
 import urllib.parse
 import urllib.request
 
-ROUTES = ('/service-health', '/state', '/budget/summary', '/budget', '/bili', '/live',
-          '/autonomy/settings', '/activity/journal', '/memory', '/memory/diary',
+ROUTES = ('/service-health', '/android/status', '/voice-status', '/state',
+          '/budget/summary', '/budget', '/bili', '/live', '/autonomy',
+          '/autonomy/settings', '/activity/journal', '/leisure', '/reply-times', '/memory', '/memory/diary',
+          '/memory/search?limit=1', '/memory/owners', '/memory/graph', '/memory/corpus',
           '/memes', '/memes/config', '/works', '/files?dir=diary', '/tools',
           '/schedule', '/persona', '/config', '/qq/backend', '/qq/backend/status',
           '/qq/backend/health', '/qq/profile', '/qq/friends', '/qq/groups')
@@ -35,7 +37,10 @@ def _timestamp(value):
     if not isinstance(value, str):
         return False
     try:
-        return dt.datetime.fromisoformat(value.replace('Z', '+00:00')).utcoffset() is not None
+        normalized = value.replace('Z', '+00:00')
+        normalized = re.sub(r'\.(\d+)(?=[+-]\d{2}:\d{2}$)',
+                            lambda match: '.' + (match[1] + '000000')[:6], normalized)
+        return dt.datetime.fromisoformat(normalized).utcoffset() is not None
     except ValueError:
         return False
 
@@ -59,12 +64,53 @@ def validate(route, value):
     """Return healthy/degraded or raise; partial estimates are not zero costs."""
     _need(isinstance(value, dict))
     bare = route.split('?')[0]
-    if bare != '/state' and bare != '/activity/journal':
+    if bare not in ('/state', '/activity/journal', '/android/status'):
         _need(value.get('ok') is True)
     degraded = False
     if bare == '/state':
         _need(_timestamp(value.get('at')) and isinstance(value.get('components'), list)
               and isinstance(value.get('plugins'), list) and isinstance(value.get('memory'), dict))
+    elif bare == '/leisure':
+        leisure = value.get('leisure') or {}
+        settings, installed = leisure.get('settings') or {}, leisure.get('installed') or {}
+        devices = ('android', 'browser', 'desktop')
+        _need(leisure.get('schema') == 'dsh-leisure/v1' and type(leisure.get('revision')) is int
+              and all(type(settings.get(k)) is bool for k in (*devices, 'paused'))
+              and all(type(installed.get(k)) is bool for k in devices)
+              and all(isinstance(leisure.get(k), list) for k in ('requests', 'permissions', 'activity'))
+              and isinstance(leisure.get('workers'), dict))
+        degraded = any(settings[k] and not installed[k] for k in devices)
+    elif bare == '/reply-times':
+        lanes = value.get('channels')
+        _need(isinstance(lanes, dict) and not set(lanes) - {'owner','friend','direct_at'}
+              and type(value.get('partial')) is bool and type(value.get('until_ms')) is int
+              and type(value.get('since_ms')) is int and value['until_ms'] - value['since_ms'] == 86_400_000)
+        degraded = value['partial']
+        for lane in lanes.values():
+            _need(isinstance(lane, dict) and type(lane.get('long_open')) is int and lane['long_open'] >= 0)
+            stats = lane.get('accepted') or {}
+            count = stats.get('samples')
+            _need(type(count) is int and count >= 0 and
+                  (_amount(stats.get('p50_ms')) if count else stats.get('p50_ms') is None) and
+                  (_amount(stats.get('p95_ms')) if count >= 20 else stats.get('p95_ms') is None))
+            degraded = degraded or bool(lane['long_open'])
+    elif bare == '/android/status':
+        if value.get('ok') is True:
+            _need(value.get('status') == 'observed' and value.get('shot_id')
+                  and all(type(value.get(k)) is int and value[k] > 0 for k in ('width', 'height'))
+                  and _amount(value.get('age_seconds')) and _amount(value.get('max_age'))
+                  and value['age_seconds'] <= value['max_age'])
+        else:
+            _need(value.get('ok') is False and (value.get('status'), value.get('code')) in
+                  (('pending', 'pending'), ('error', 'capture_required'), ('error', 'stale_view')))
+            degraded = True
+    elif bare == '/voice-status':
+        voice = value.get('voice') or {}
+        _need(voice.get('schema') == 'dsh-voice-status/v1' and voice.get('read_only') is True
+              and (voice.get('executor') or {}).get('installed') is True)
+        engine = voice.get('engine') or {}
+        degraded = (engine.get('observation_state') != 'fresh' or not engine.get('process_count')
+                    or (voice.get('daemon_required') and not voice.get('daemon_process_count')))
     elif bare in ('/budget', '/budget/summary'):
         budget = value.get('budget'); _budget(budget)
         if bare == '/budget':
@@ -97,10 +143,30 @@ def validate(route, value):
     elif bare == '/memory':
         memory = value.get('memory') or {}
         _need((memory.get('availability') or {}).get('status') == 'available' and isinstance(memory.get('entries'), list))
+    elif bare in ('/memory/search', '/memory/owners', '/memory/graph', '/memory/corpus'):
+        _need(value.get('view') == 'management')
+        if bare == '/memory/search':
+            _need(value.get('read_only') is True and type(value.get('has_more')) is bool
+                  and isinstance(value.get('hits'), list) and len(value['hits']) <= 1
+                  and type(value.get('total')) is int and value['total'] >= len(value['hits']))
+            degraded = value.get('truncated') is True
+        elif bare == '/memory/owners':
+            _need(isinstance(value.get('owners'), list))
+        elif bare == '/memory/graph':
+            _need(isinstance(value.get('nodes'), list) and isinstance(value.get('edges'), list))
+        else:
+            count = (value.get('stats') or {}).get('db')
+            _need(type(count) is int and type(value.get('dbAfterMerge')) is int
+                  and 0 <= value['dbAfterMerge'] <= count and type(value.get('mergeable')) is int
+                  and 0 <= value['mergeable'] <= count - value['dbAfterMerge'])
     elif bare == '/memory/diary':
         diary = value.get('diary') or {}
         _need(diary.get('status') in ('ok', 'empty', 'partial', 'not_started'))
         degraded = diary['status'] == 'partial'
+    elif bare == '/autonomy':
+        autonomy = value.get('autonomy') or {}
+        _need(autonomy.get('mode') == 'unified' and autonomy.get('status'))
+        degraded = not all(autonomy.get(k) is True for k in ('scheduler_verified', 'consumer_verified'))
     elif bare == '/autonomy/settings':
         _need((value.get('settings') or {}).get('availability') == 'available')
     elif bare in ('/memes', '/tools', '/works', '/files'):
@@ -157,7 +223,11 @@ def check(base, routes=ROUTES, timeout=20):
         _need(route in ROUTES)
         start = time.monotonic()
         try:
-            with opener.open(base + '/api' + route, timeout=timeout) as response:
+            url = base + '/api' + route
+            if route in ('/leisure', '/reply-times'):
+                url = urllib.request.Request(url, headers={'Referer':base + '/lanya-panel.html',
+                    'X-Lanya-Panel':'operator','Sec-Fetch-Site':'same-origin','Sec-Fetch-Dest':'empty'})
+            with opener.open(url, timeout=timeout) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
                 _need(response.status == 200 and len(raw) <= 8 * 1024 * 1024)
             state = validate(route, json.loads(raw))
