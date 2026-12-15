@@ -739,8 +739,53 @@ def _life_result(record, value):
     record['_life_fact'] = fact
     if value.get('status') == 'observed':
         record['status'] = 'succeeded'
+        point = _game_point(value, fact)
+        if point:
+            record['_life_game'] = point
     elif value.get('status') == 'blocked':
         record['status'] = 'returned'
+
+
+def _game_point(value, fact):
+    """Keep numbers already present in the approved fact. Never copy the screen or a resume token."""
+    if fact.startswith('安卓 · 2048，') and value.get('kind') == 'app':
+        device, game = '安卓', ''
+    elif fact.startswith('独立浏览器 · 2048，') and value.get('kind') == '2048':
+        device, game = '独立浏览器', value.get('game')
+        if not isinstance(game, str) or not re.fullmatch('[a-f0-9]{32}', game):
+            return
+    else:
+        return
+    from life_board import valid_board
+    moves, score, steps = value.get('moves'), value.get('score'), value.get('progress')
+    if not (_integer(moves) and _integer(score) and fact.endswith(f'当前第 {moves} 步，{score} 分')
+            and valid_board(value.get('board')) and isinstance(steps, list) and len(steps) <= 3):
+        return
+    for i, step in enumerate(steps):
+        if not (isinstance(step, dict) and _integer(step.get('moves')) and _integer(step.get('score'))
+                and step['moves'] == moves - len(steps) + i + 1 and step['score'] <= score
+                and (not i or step['score'] >= steps[i-1]['score'])):
+            return
+    if steps and steps[-1]['score'] != score:
+        return
+    return dict(device=device, series=hashlib.sha256((device + value['episode'] + game).encode()).hexdigest(),
+                moves=moves, score=score, steps=len(steps), first_score=steps[0]['score'] if steps else score)
+
+
+def _game_span(rows):
+    """Collapse only a continuous series of successful game observations in one turn."""
+    points = [row.get('_life_game') for row in rows if row['tool'] == 'life_activity']
+    if not points or not all(points):
+        return '', ''
+    first, last = points[0], points[-1]
+    for prev, cur in zip(points, points[1:]):
+        if (prev['series'] != cur['series'] or cur['moves'] != prev['moves'] + cur['steps']
+                or cur['first_score'] < prev['score'] or not cur['steps'] and cur['score'] != prev['score']):
+            return '', ''
+    span = ''
+    if last['moves'] > first['moves']:
+        span = f"第 {first['moves']} 步到第 {last['moves']} 步，{first['score']} 分到 {last['score']} 分"
+    return first['device'] + ' 2048', span
 
 
 def _account_result(record, result):
@@ -795,16 +840,19 @@ def _episodes(records, limit):
         bili = [row for row in rows if row['tool'] in BILI_TOOLS]
         successful = [row for row in bili if row['status'] == 'succeeded']
         exploration = [row for row in rows if row.get('_life_fact')]
+        game, span = _game_span(rows) if exploration else ('', '')
+        inbox_only = bool(bili) and all(row['kind'] == 'social_inbox' for row in bili)
         account = [row for row in rows if row.get('_account_action')]
         observed = (bool(successful) or any(row['status'] == 'succeeded' for row in exploration)
                     or any(row['status'] == 'accepted' for row in account))
         videos = _recent_videos(bili, 20)
         states = {row['status'] for row in rows}
-        status = ('partial' if len(states) > 1 and states & {'failed', 'pending', 'unknown', 'rejected'} else
+        blocked = observed and any(row['status'] == 'returned' for row in exploration)
+        status = ('partial' if blocked or len(states) > 1 and states & {'failed', 'pending', 'unknown', 'rejected'} else
                   'failed' if states in ({'failed'}, {'rejected'}) else 'observed' if observed else
                   'pending' if 'pending' in states else 'unknown' if 'unknown' in states else 'returned')
         title = '工具活动'
-        if bili:
+        if bili and not (inbox_only and (exploration or account)):
             title = 'B站活动'
             successful_reads = [row for row in successful if row['kind'] in {'subtitle', 'details', 'frames', 'cover', 'observation'} and row.get('video')]
             if successful_reads:
@@ -815,8 +863,12 @@ def _episodes(records, limit):
                 title = '读取B站推荐'
             elif any(row['kind'] == 'action' for row in bili):
                 title = 'B站操作回执'
+            elif inbox_only:
+                title = TOOL_LABELS['social_inbox']
+            if game:
+                title += ' · ' + game
         elif exploration:
-            title = '日常探索'
+            title = game or '日常探索'
         elif account:
             title = _label(next((row for row in reversed(account) if row['_account_action'] != 'status'), account[-1]))
         else:
@@ -832,11 +884,15 @@ def _episodes(records, limit):
             else:
                 title = ' · '.join(NAMED_TOOL_LABELS.get(name, '调用工具 ' + name) for name in sorted(names)[:2])
         counts = {}
-        for row in rows:
+        compact = bool(span and not account)
+        for row in bili if compact else rows:
             label = _label(row)
             counts[label] = counts.get(label, 0) + 1
         summary = ' · '.join('%s %d 次' % item for item in counts.items())
-        if exploration or account:
+        if compact:
+            # Intermediate views and file edits remain in the original evidence.
+            summary = span + (' · ' + summary if summary else '')
+        elif exploration or account:
             facts = list(dict.fromkeys(row.get('_life_fact') or row.get('_account_fact') or
                                        (_label(row) + '，等待回执') for row in rows
                                        if row.get('_life_fact') or row.get('_account_action')))[-3:]
@@ -844,7 +900,8 @@ def _episodes(records, limit):
         start = min(row['at'] for row in rows)
         episodes.append({'id': key, 'day': dt.datetime.fromtimestamp(start / 1000, CHINA).date().isoformat(),
                          'started_at': start, 'updated_at': max(row.get('completed_at', row['at']) for row in rows),
-                         'title': title, 'status': status, 'activity_kind': 'bili' if bili else 'tools',
+                         'title': title, 'status': status,
+                         'activity_kind': 'mixed' if bili and (exploration or account) else 'bili' if bili else 'tools',
                          'trigger_origin': rows[0]['trigger_origin'], 'conversation_role': rows[0]['source'],
                          'summary': summary,
                          'tool_names': sorted({row['tool'] for row in rows}), 'turn_count': 1,

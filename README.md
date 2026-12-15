@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.307 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.308 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> 当前为 **v1.4.0-dev.307 开发预览**。在「自主活动 → 日常探索」启用独立网页或安卓。主模型可自己选一段读物、试几步游戏，收到 QQ 来信先让路，回来再核对进度。桌面仅支持你主动交出的专用画板。见[开启与暂停](docs/LEISURE.md)、[回复排查](docs/INTERACTION-RELIABILITY.md)、[记忆与日记](docs/MEMORY.md)和 [main 安装说明](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> 当前为 **v1.4.0-dev.308 开发预览**。在「自主活动 → 日常探索」启用独立网页或安卓。主模型可自己选一段读物、试几步游戏，收到 QQ 来信先让路，回来再核对进度。桌面仅支持你主动交出的专用画板。见[开启与暂停](docs/LEISURE.md)、[回复排查](docs/INTERACTION-RELIABILITY.md)、[记忆与日记](docs/MEMORY.md)和 [main 安装说明](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
 > 这是插件与配套服务的集成包，QQ 后端、B 站及语音引擎需分别安装配置，详见[组件接入表](docs/INTEGRATIONS.md)。
 >
