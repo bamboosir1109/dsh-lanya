@@ -3194,7 +3194,7 @@ export class OneBotDecisionAdapter {
     else exec.signal?.addEventListener('abort', abort, { once: true })
     ;(this.leisureActive ??= new Set()).add(entry)
     this.diagnose(scope, binding.messageId, 'activity_start', { device: entry.device })
-    let status = 'unknown'
+    let status = 'unknown', dispatched = false
     const work = (async () => {
       const owner = await this.trustedOwner(scope)
       if (!path.isAbsolute(owner.cwd)) throw new Error('Trusted activity workspace required')
@@ -3225,6 +3225,7 @@ export class OneBotDecisionAdapter {
         this.requireAutonomousTime(binding)
         if (!notify) {
           const permit = await this.policy.check(record.ticket, { scope, kind: 'tool_action' })
+          signal.throwIfAborted()
           if (!permit.allowed) throw new PolicyDeliveryError('suppressed', permit.reason)
         }
         if (this.captureExec(exec) !== record || signal.aborted || record.leisureInterrupted) {
@@ -3238,8 +3239,10 @@ export class OneBotDecisionAdapter {
       if (!funds.allowed) return { status: 'unavailable', code: funds.reason }
       await check()
       if (notify) return this.leisureNotice(record, exec, job.id, invoke, check)
+      signal.throwIfAborted()
       let result
       try {
+        dispatched = true
         result = await invoke(job)
       } catch {
         void invoke({ action: 'interrupt' }, { signal: undefined, timeout: 2500 }).catch(() => {})
@@ -3248,6 +3251,7 @@ export class OneBotDecisionAdapter {
       const fresh = await this.trustedOwner(scope)
       this.validateOwnerContext(result, 'dsh-leisure-result/v1', scope, fresh)
       await check()
+      signal.throwIfAborted()
       const { schema, owner: bound, conversation_key, file, bytes, ...value } = result
       if (!['observed','blocked','unknown','unavailable','cancelled','error'].includes(value.status) ||
           value.receipt && value.receipt !== call || value.status === 'observed' && value.receipt !== call) {
@@ -3261,13 +3265,20 @@ export class OneBotDecisionAdapter {
           else value.inspect = { tool: 'read_image', file_path: file }
         }
         await check()
+        signal.throwIfAborted()
         views.set(job.device, value.view)
         if (BOARD_CONTROLS[job.device] && Array.isArray(value.board) && value.board.length === 16 &&
             Array.isArray(value.legal)) value.controls = BOARD_CONTROLS[job.device]
         if (goal) plans.set(job.device, goal)
       }
       return value
-    })().then(value => { status = value.status; return value }).finally(() => {
+    })().catch(error => {
+      // A live message can arrive while validating the returned receipt or image.
+      // Only consume this background job's own cancellation. Never replay the input.
+      if (notify || !opportunity || !record.leisureInterrupted || !signal.aborted || error !== signal.reason) throw error
+      return dispatched ? { status:'unknown', code:'interrupted' }
+        : { status:'cancelled', code:'interrupted', executed:false }
+    }).then(value => { status = value.status; return value }).finally(() => {
       record.leisureBusy = false
       exec.signal?.removeEventListener('abort', abort)
       this.leisureActive.delete(entry)

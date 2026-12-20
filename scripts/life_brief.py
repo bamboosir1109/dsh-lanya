@@ -1,7 +1,7 @@
 """Short factual labels shared by the private timeline, diary and owner's next review."""
 from datetime import datetime
 
-from life_state import BEIJING, HEX, safe_label
+from life_state import BEIJING, HEX, safe_label, skip_browser_receipt
 
 DEVICES = {"browser": "独立浏览器", "android": "安卓", "desktop": "桌面画板"}
 ACTIONS = {
@@ -69,17 +69,30 @@ def describe(row):
 def short_history(snapshot, now):
     """A few prior receipts for resumption, including interruption and the last measured state."""
     result, counts = [], {}
+    browser_seen, browser_skips = set(), set()
     for row in snapshot["activity"]:
-        if not 0 <= now - row["started"] < 7 * 86400000 or row["status"] in ("queued", "running"):
-            continue
         if not snapshot["settings"].get(row["device"]):
             continue
-        episode = row["episode"]
+        episode, status = row["episode"], row["status"]
+        resumable = status in ("observed", "blocked", "unknown", "cancelled")
+        if row["device"] == "browser":
+            if skip_browser_receipt(row):
+                # Keep the interruption visible once, leaving room for the actual board.
+                if episode in browser_skips:
+                    continue
+                browser_skips.add(episode)
+                resumable = False
+            else:
+                # A later claimed, uncertain or active action rules out every older board.
+                resumable = episode not in browser_seen and status in ("observed", "blocked")
+                browser_seen.add(episode)
+        if status in ("queued", "running") or not 0 <= now - row["started"] < 7 * 86400000:
+            continue
         if counts.get(episode, 0) >= 2:
             continue
         at = datetime.fromtimestamp(row["started"]/1000, BEIJING).isoformat(timespec="minutes")
         note = dict(at=at, device=row["device"], status=row["status"], fact=describe(row))
-        if row["status"] in ("observed", "blocked", "unknown", "cancelled") and HEX.fullmatch(row["id"]):
+        if resumable and HEX.fullmatch(row["id"]):
             note["resume"] = row["id"]
         note["episode"] = episode
         result.append(note)

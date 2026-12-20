@@ -37,6 +37,26 @@ class StateTest(unittest.TestCase):
     def begin(self, uid=None, *, envelope=None):
         self.s.begin(uid or self.uid, "browser", "open", self.episode, self.run, envelope=envelope)
 
+    def test_expiry_keeps_claimed_and_unclaimed_operations_distinct(self):
+        self.enable()
+        for taken in (False, True):
+            uid = key("expiring", taken)
+            self.begin(uid, envelope={"job": {"action": "play"}})
+            if taken:
+                self.assertEqual(self.s.take("browser")[0], uid)
+            self.now += 16000
+            predicted = self.s.snapshot()["activity"][0]
+            self.assertEqual(predicted["status"], "unknown" if taken else "cancelled")
+            self.assertEqual(predicted["summary"], {} if taken else {"unclaimed": True})
+            self.assertIsNone(self.s.take("browser"))
+            self.begin(key("next", taken))
+            actual = self.s.snapshot()["activity"][1]
+            self.assertEqual(actual["id"], uid)
+            for name in ("status", "summary", "code"):
+                self.assertEqual(predicted[name], actual[name])
+            self.assertFalse(self.s.finish(uid, "observed", summary={"moves": 1}))
+            self.assertEqual(self.s.interrupt(self.run), 1)
+
     def test_disabled_and_read_only(self):
         self.assertEqual(self.s.snapshot()["settings"], DEFAULTS)
         with self.assertRaisesRegex(LifeError, "not_enabled"):

@@ -1428,6 +1428,68 @@ test('life activity binds the private actor, current view, plan, same call and p
   await h.end(group,gt)
 })
 
+for (const timing of ['before dispatch', 'after reply', 'reading image', 'unrelated error']) {
+  test('life activity handles a priority interruption ' + timing, async t => {
+    const h = await setup(t)
+    await cadenceFixture(h)
+    const adapter = h.bridge.lanyaPolicy
+    const phase = await opportunity(h)
+    await h.decide(phase.chat, 'tool_action')
+    const gate = deferred(), release = deferred()
+    const jobs = []
+    const blocked = async () => { gate.resolve(); await release.promise }
+    if (timing === 'before dispatch') {
+      const original = adapter.checkBudget.bind(adapter)
+      adapter.checkBudget = async record => {
+        if (record.binding.origin === 'observation') await blocked()
+        return original(record)
+      }
+    }
+    adapter.readTrustedHelper = async (_script, input) => {
+      jobs.push(input.job.action)
+      const owner = await adapter.trustedOwner(input.conversation_key)
+      if (timing === 'after reply') await blocked()
+      return { schema:'dsh-leisure-result/v1', owner, conversation_key:input.conversation_key,
+        status:'observed', receipt:input.call, view:input.call, file:'private-image', bytes:123 }
+    }
+    adapter.activityImage = async () => {
+      assert.ok(['reading image','unrelated error'].includes(timing))
+      await blocked()
+      if (timing === 'unrelated error') throw new Error('fixture image check')
+      return { file:'private-image' }
+    }
+    const job = { device:'browser', action:'observe' }
+    const tool = h.tools.get('life_activity')
+    const context = h.exec(phase.chat)
+    const work = tool.execute(job,context)
+    await gate.promise
+    const friend = await h.receive({ scope:'private:205', text:'another question' })
+    const incoming = h.start(friend)
+    assert.equal(adapter.state(phase.chat).active.leisureInterrupted,true)
+    release.resolve()
+    if (timing === 'unrelated error') {
+      await assert.rejects(work,/fixture image check/)
+    } else {
+      const value = await work
+      assert.deepEqual(value,timing === 'before dispatch'
+        ? {status:'cancelled',code:'interrupted',executed:false}
+        : {status:'unknown',code:'interrupted'})
+      assert.deepEqual(await tool.execute(job,context),value)
+    }
+    assert.deepEqual(jobs,timing === 'before dispatch' ? [] : ['observe'])
+    assert.equal(adapter.leisureActive.size,0)
+    assert.equal(adapter.state(phase.chat).active.leisureViews.size,0)
+    await assert.rejects(tool.execute(job,h.exec(phase.chat)),{reason:'activity_paused_or_busy'})
+    await h.decide(friend,'reply',{text:'好呀'})
+    await h.end(friend,incoming)
+    await phase.end()
+    await phase.completion
+    assert.equal(h.calls.length,1)
+    assert.equal(String(h.calls[0].params.user_id),'205')
+    assert.ok(!JSON.stringify(h.calls).includes('private-image'))
+  })
+}
+
 test('life reminder is deferred before transport, claimed once and never duplicated after acceptance', async t => {
   const h = await setup(t)
   const clock = await cadenceFixture(h)

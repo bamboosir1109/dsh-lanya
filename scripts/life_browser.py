@@ -6,7 +6,7 @@ import time
 
 from life_guard import frame, new_view, require_view
 from life_board import choices, valid_board, verify_move
-from life_state import HEX, key, need, ordinary, site
+from life_state import HEX, key, need, ordinary, site, skip_browser_receipt
 from life_reader import Article, fetch
 
 
@@ -43,20 +43,23 @@ def assets(directory):
 
 
 
-def saved_game(lease, *, active=False):
-    """Only the most recent confirmed board of this episode can be restored."""
+def saved_checkpoint(lease, *, active=False):
+    """Restore a confirmed game or verify the identity of a still-open document."""
     store, receipt = lease.store, lease.resume
     with store.connect() as db:
-        row = db.execute(
-            "SELECT id,status,started,summary FROM operations WHERE actor=? AND device='browser' "
-            "AND episode=? AND id<>? AND NOT (operation='observe' AND status='unavailable') "
-            "ORDER BY rowid DESC LIMIT 1",
-            (store.actor, lease.row["episode"], lease.uid)).fetchone()
+        rows = db.execute(
+            "SELECT id,operation,status,started,summary FROM operations WHERE actor=? AND device='browser' "
+            "AND episode=? AND id<>? ORDER BY rowid DESC",
+            (store.actor, lease.row["episode"], lease.uid))
+        row = next((r for r in rows if not skip_browser_receipt(r)), None)
     need(row and row["id"] == receipt and row["status"] in ("observed", "blocked") and
          0 <= store.now() - row["started"] < 7*86400000, "resume_not_current")
     saved = json.loads(row["summary"])
     if active and saved.get("target") != "2048":
-        return None
+        # Two articles can have the same title and site. Do not store their URLs.
+        article_id = saved.get("article_id")
+        need(isinstance(article_id, str) and HEX.fullmatch(article_id), "resume_not_current")
+        return dict(article_id=article_id)
     board, moves, score, game = (saved.get(k) for k in ("board","moves","score","game"))
     need(saved.get("target") == "2048" and isinstance(game,str) and HEX.fullmatch(game)
          and valid_board(board)
@@ -113,7 +116,7 @@ class Browser:
         self.page.set_default_timeout(3800)
         self.article = article
         self.view = None
-        self.round = None if article else saved["game"] if saved else new_view()
+        self.round = saved["game"] if saved else new_view()
         if saved:
             # Never load a profile or replay moves. Supply only validated numbers
             # to the hash-pinned game in this new, network-isolated context.
@@ -153,7 +156,7 @@ class Browser:
         result = frame(self.data, png, self.view)
         if self.article:
             target = site(self.article.url)
-            lease.bind(target=target, title=self.article.title, position=self.state["position"])
+            lease.bind(target=target, title=self.article.title, position=self.state["position"], article_id=self.round)
             result.update(kind="article", title=self.article.title, site=target, **self.state,
                           links=[dict(index=index, label=x["label"], site=x["site"])
                                  for index, x in enumerate(self.article.links)])
@@ -205,12 +208,12 @@ class Browser:
         if action == "observe":
             if getattr(lease, "resume", None):
                 active = bool(self.page and not self.page.is_closed())
-                saved = saved_game(lease, active=active)
+                saved = saved_checkpoint(lease, active=active)
                 if not active:
                     self.launch(lease, saved=saved)
                     lease.bind(restored=True)
                     return dict(self.present(lease), restored=True)
-                need(self.round == (saved and saved["game"]), "resume_not_current")
+                need(self.round == saved.get("article_id" if self.article else "game"), "resume_not_current")
             return self.present(lease)
         if action == "start_game":
             self.launch(lease)
@@ -235,6 +238,7 @@ class Browser:
                 lease.verified(dict(position=after["position"]))
                 return self.present(lease)
             if action == "request":
+                lease.bind(article_id=self.round)
                 kind = job.get("kind")
                 need(kind in ("interact","login"), "unsupported_request")
                 # A public article has no logged-in identity. Never create a blanket grant for a host.

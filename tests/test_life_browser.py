@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from life_state import LifeError, Store, key
+from life_brief import guide
 from life_guard import Lease
 from life_reader import Article, fetch, public_url, public_addresses
 from life_browser import Browser, assets
@@ -78,15 +79,18 @@ class PlayTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.data = Path(tmp.name)
-        cls.store = Store(cls.data, key("isolated"), now=lambda: 12*3600000)
-        cls.store.manage(dict(action="switch", revision=0, feature="browser", enabled=True))
         cls.browser = Browser(cls.data, source=ROOT / "games" / "2048",
                               read=lambda url,check:(url, '<a href="/art">下一章</a>'+"<p>一篇公开文章</p>"*60))
         cls.addClassCleanup(cls.browser.close)
 
-    def call(self, action, *, alive=lambda pid: True, check=lambda: None, resume=None, **opts):
+    def setUp(self):
+        # Reuse Chromium, but never carry earlier tests' plans into the resume list.
+        self.store = Store(self.data, key("isolated", self.id()), now=lambda: 12*3600000)
+        self.store.manage(dict(action="switch", revision=0, feature="browser", enabled=True))
+
+    def call(self, action, *, alive=lambda pid: True, check=lambda: None, resume=None, episode="test", **opts):
         uid = os.urandom(16).hex()
-        self.store.begin(uid, "browser", action, key("test"), key("run"))
+        self.store.begin(uid, "browser", action, key(episode), key("run"))
         self.store.check(uid, True)
         lease = Lease(self.store, uid, {"caller":os.getpid(), "job":dict(action=action, **opts)},
                       parent_alive=alive, budget_check=check)
@@ -117,6 +121,37 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(self.call("observe", resume=current["receipt"])["code"], "save_unavailable")
         self.assertIsNone(self.browser.page)
 
+    def test_interrupted_queued_moves_never_hide_or_replay_the_last_board(self):
+        start = self.call("start_game")
+        saved = self.call("play", expected=start["view"], steps=3)
+        for n in range(3):
+            run = key("not claimed", n)
+            self.store.begin(key("pending", n), "browser", "play" if not n else "observe", key("test"), run)
+            self.assertEqual(self.store.interrupt(run), 1)
+        self.browser.close()
+        history = guide(self.store, full=True)["recent"]
+        self.assertEqual([r["resume"] for r in history if "resume" in r], [saved["receipt"]])
+        self.assertEqual(history[0]["status"], "cancelled")
+        self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
+        fresh = self.call("observe", resume=saved["receipt"])
+        self.assertTrue(fresh.get("restored"))
+        self.assertFalse(fresh["progress"])
+        for k in ("moves", "score", "board", "game"):
+            self.assertEqual(fresh[k], saved[k])
+        self.assertNotEqual(fresh["view"], saved["view"])
+        self.assertEqual(self.call("play", expected=fresh["view"])["moves"], 4)
+
+    def test_unproven_cancellation_does_not_restore_the_previous_board(self):
+        start = self.call("start_game")
+        uid = os.urandom(16).hex()
+        self.store.begin(uid, "browser", "play", key("test"), key("cancel"))
+        self.store.check(uid, True)
+        self.store.finish(uid, "cancelled", "interrupted")
+        self.browser.close()
+        self.assertFalse(any("resume" in r for r in guide(self.store, full=True)["recent"]))
+        self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
+        self.assertIsNone(self.browser.page)
+
     def test_uncertain_later_move_prevents_restoring_older_board(self):
         start = self.call("start_game")
         uid = os.urandom(16).hex()
@@ -124,6 +159,7 @@ class PlayTest(unittest.TestCase):
         self.store.check(uid, True)
         self.store.interrupt(key("other-run"))
         self.browser.close()
+        self.assertFalse(any("resume" in r for r in guide(self.store, full=True)["recent"]))
         self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
         self.assertIsNone(self.browser.page)
 
@@ -165,6 +201,24 @@ class PlayTest(unittest.TestCase):
         fresh = self.call("start_game")
         self.assertNotEqual(fresh["game"], result["game"])
         self.assertEqual(fresh["moves"], 0)
+
+    def test_reading_resume_requires_the_same_open_document_even_on_the_same_site(self):
+        first = self.call("read", url="https://example.org/one", episode="first")
+        same = self.call("observe", resume=first["receipt"], episode="first")
+        self.assertEqual(same["status"], "observed")
+        second = self.call("read", url="https://example.org/two", episode="second")
+        self.assertEqual((first["site"], first["title"]), (second["site"], second["title"]))
+        other = self.call("observe", resume=same["receipt"], episode="first")
+        self.assertEqual(other.get("code"), "resume_not_current")
+        self.assertNotIn("file", other)
+        self.assertEqual(self.browser.view, second["view"])
+        pending = self.call("request", kind="login", expected=second["view"], episode="second")
+        again = self.call("observe", resume=pending["receipt"], episode="second")
+        self.assertEqual(again["status"], "observed")
+        self.assertNotIn("article_id", again)
+        self.browser.close()
+        self.assertEqual(self.call("observe", resume=again["receipt"], episode="second")["code"], "save_unavailable")
+        self.assertIsNone(self.browser.page)
 
     def test_read_follow_and_prevent_forged_authorization(self):
         first = self.call("read", url="https://example.org/")

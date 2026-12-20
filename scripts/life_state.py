@@ -51,6 +51,26 @@ CREATE TABLE IF NOT EXISTS interactions(
 """
 
 
+# The same UPDATE that revokes a queued job records that no worker claimed it.
+# A running command, even a very brief one, cannot gain that assurance.
+STOP_ACTIVE = """UPDATE operations SET
+ status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,
+ summary=CASE WHEN status='queued' AND device='browser' THEN '{"unclaimed":true}' ELSE summary END,
+ code=?,finished=? WHERE actor=? AND status IN ('queued','running')"""
+
+
+def skip_browser_receipt(row):
+    """Use the same checkpoint rules for the model's history and the browser worker."""
+    if row["status"] == "unavailable" and row["operation"] == "observe":
+        return True
+    if row["status"] != "cancelled":
+        return False
+    info = row["summary"]
+    if isinstance(info, str):
+        info = json.loads(info)
+    return isinstance(info, dict) and len(info) == 1 and info.get("unclaimed") is True
+
+
 class LifeError(Exception):
     def __init__(self, code, http_status=409):
         self.code = code
@@ -251,6 +271,8 @@ class Store:
                                   "FROM operations WHERE actor=? ORDER BY started DESC,rowid DESC LIMIT ?", (self.actor, limit)):
                 item = dict(row, summary=json.loads(row["summary"]))
                 if item["status"] in ("queued", "running") and self.now() >= item["expires"]:
+                    if item["device"] == "browser" and item["status"] == "queued":
+                        item["summary"] = {"unclaimed": True}
                     item.update(status="unknown" if item["status"] == "running" else "cancelled", code="expired")
                 result["activity"].append(item)
             return result
@@ -300,9 +322,7 @@ class Store:
                            (self.now(), self.actor, target))
             db.execute("UPDATE controls SET revision=?,flags=? WHERE actor=?", (current+1, json.dumps(flags), self.actor))
             # All grants are checked again after a settings change. Never discard a potentially executed action.
-            db.execute("UPDATE operations SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,"
-                       "code='control_changed',finished=? WHERE actor=? AND status IN ('queued','running')",
-                       (self.now(), self.actor))
+            db.execute(STOP_ACTIVE, ("control_changed", self.now(), self.actor))
             db.execute("DELETE FROM worker WHERE device='desktop' AND actor=?", (self.actor,))
             db.execute("UPDATE mail SET command=NULL WHERE actor=?", (self.actor,))
         return self.snapshot()
@@ -330,9 +350,7 @@ class Store:
             if not db.execute("DELETE FROM worker WHERE actor=? AND device='desktop' AND (? IS NULL OR instance=?)",
                               (self.actor, instance, instance)).rowcount:
                 return
-            db.execute("UPDATE operations SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,"
-                       "code='interrupted',finished=? WHERE actor=? AND device='desktop' AND status IN ('queued','running')",
-                       (self.now(), self.actor))
+            db.execute(STOP_ACTIVE + " AND device='desktop'", ("interrupted", self.now(), self.actor))
             db.execute("DELETE FROM mail WHERE actor=? AND device='desktop'", (self.actor,))
 
     def request(self, target, kind, purpose, *, revision=None):
@@ -403,9 +421,7 @@ class Store:
         with self.connect(True) as db:
             rev = self._check(db, device)
             need(not db.execute("SELECT 1 FROM operations WHERE id=?", (uid,)).fetchone(), "already_submitted", 409)
-            db.execute("UPDATE operations SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,"
-                       "code='expired',finished=? WHERE actor=? "
-                       "AND status IN ('queued','running') AND expires<=?", (now, self.actor, now))
+            db.execute(STOP_ACTIVE + " AND expires<=?", ("expired", now, self.actor, now))
             need(not db.execute("SELECT 1 FROM operations WHERE actor=? AND device=? AND status IN "
                                 "('queued','running')", (self.actor, device)).fetchone(), "device_busy", 409)
             db.execute("INSERT INTO operations VALUES(?,?,?,?,?,?,?,'queued','', '{}',NULL,?,?)",
@@ -455,9 +471,7 @@ class Store:
         """Retain uncertain in-flight receipts and remove unclaimed commands."""
         need(isinstance(run, str) and HEX.fullmatch(run))
         with self.connect(True) as db:
-            changed = db.execute("UPDATE operations SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,"
-                                 "code='interrupted',finished=? WHERE actor=? AND run=? AND status IN ('queued','running')",
-                                 (self.now(), self.actor, run)).rowcount
+            changed = db.execute(STOP_ACTIVE + " AND run=?", ("interrupted", self.now(), self.actor, run)).rowcount
             db.execute("UPDATE mail SET command=NULL WHERE id IN (SELECT id FROM operations WHERE actor=? AND run=?)",
                        (self.actor, run))
             return changed

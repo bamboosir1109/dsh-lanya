@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import life_executor as runner
 import project_conf
-from life_brief import apply_guide, describe
+from life_brief import apply_guide, describe, guide
 from life_guard import Lease
 from life_state import configured, key, LifeError
 from test_life_state import instant
@@ -102,6 +102,24 @@ class ExecutorTest(unittest.TestCase):
         self.now=instant(day=9)
         with self.assertRaisesRegex(LifeError,"resume_expired"):
             self.call(plan=self.plan,resume=result["receipt"])
+
+    def test_only_unclaimed_commands_allow_last_checkpoint_after_pause_or_expiry(self):
+        start = self.call("start_game",plan=self.plan)
+        move = self.call("play",plan=self.plan,expected=start["view"])
+        def references():
+            return [r["resume"] for r in guide(self.store,full=True)["recent"] if "resume" in r]
+        self.assertEqual(references(),[move["receipt"]])
+        self.store.begin(key("held"),"browser","play",self.plan,self.turn,lifetime=5)
+        self.assertEqual(references(),[])
+        self.now += 5001
+        self.assertEqual(references(),[move["receipt"]])
+        self.store.begin(key("second"),"browser","play",self.plan,self.turn)
+        for enabled in (True,False):
+            self.store.manage(dict(action="switch",feature="paused",enabled=enabled,revision=self.store.settings()[0]))
+        self.now=instant(hour=8,day=2)
+        self.assertEqual(references(),[move["receipt"]])
+        self.now=instant(day=8)
+        self.assertEqual(references(),[])
 
     def test_unplanned_resume_survives_multiple_steps_but_not_replay(self):
         old=self.call("start_game")
