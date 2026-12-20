@@ -726,12 +726,15 @@ class RuntimeCapabilitiesTests(unittest.TestCase):
             if scope.startswith('group:'):
                 review = self.module.build_context(str(self.root), 'fixture', scope, context_mode='group_review')
                 self.assertEqual(tone, review['tools']['qq_expression']['tone'])
-            for key in ('finish', 'group_pacing'):
-                self.assertEqual(full['tools']['qq_expression'][key], live['tools']['qq_expression'][key])
+            expression = live['tools']['qq_expression']
+            pacing = 'group_pacing' if scope.startswith('group:') else 'private_reply'
+            for key in ('finish', pacing):
+                self.assertEqual(full['tools']['qq_expression'][key], expression[key])
             self.assertIn('没找到不等于没发生', live['tools']['qq_expression']['finish'])
             self.assertIn('做完了才说做完', live['tools']['qq_expression']['finish'])
             self.assertIn('纯表情发完就结束', live['tools']['qq_expression']['finish'])
-            self.assertIn('十分钟', live['tools']['qq_expression']['group_pacing'])
+            if scope.startswith('group:'):
+                self.assertIn('十分钟', expression['group_pacing'])
             initiative = full['tools']['entertainment']['self_direction']
             self.assertIn('confirmed progress', initiative['initiative'])
             self.assertIn('one-hour', initiative['boundaries'])
@@ -742,6 +745,67 @@ class RuntimeCapabilitiesTests(unittest.TestCase):
             self.assertNotIn('account_activity', live['tools'])
             self.assertIs(type(live['tools']['qq_autonomy']['account_updates']), bool)
         self.assertEqual(self.snapshot(), before)
+
+    def test_private_voice_is_separate_from_listening_and_publication_for_every_contact(self):
+        self.config.write_text(json.dumps({'dataDirName': 'FixtureRole', 'qqBackend': {
+            'provider': 'snowluma', 'accountActivity': {'enabled': True}}}), encoding='utf-8')
+        before = self.snapshot()
+        def read(scope, mode):
+            return self.module.build_context(str(self.root), 'fixture', scope,
+                context_mode=mode, process_probe=lambda _: {})['tools']
+        for key in ('private:101', 'private:303', 'private:404'):
+            live = read(key, 'live_chat')
+            full = read(key, 'full')
+            reply = live['qq_expression']['private_reply']
+            self.assertEqual(reply, full['qq_expression']['private_reply'])
+            self.assertIn('连发', reply)
+            self.assertIn('引用', reply)
+            self.assertIn('新话', full['qq_expression']['private_share'])
+            self.assertNotIn('private_share', live['qq_expression'])
+            self.assertNotIn('account_activity', live)
+            self.assertEqual('post_voice' in full['account_activity'], key == 'private:101')
+            for expression in (live['qq_expression'], full['qq_expression']):
+                self.assertNotIn('group_pacing', expression)
+                self.assertNotIn('group_continuity', expression)
+                self.assertNotIn('group_subject', expression.get('conversation_style', {}))
+                self.assertNotIn('group_conversation=end', str(expression))
+                self.assertNotIn('post_voice', expression)
+        for mode in ('full', 'live_chat', 'group_review'):
+            tools = read('group:202', mode)
+            self.assertIn('group_conversation=end', tools['qq_expression']['group_pacing'])
+            self.assertNotIn('private_reply', tools['qq_expression'])
+            self.assertNotIn('private_share', tools['qq_expression'])
+            self.assertNotIn('post_voice', tools.get('account_activity', {}))
+        self.assertIn('group_subject', read('group:202', 'full')['qq_expression']['conversation_style'])
+        self.assertIn('group_continuity', read('group:202', 'live_chat')['qq_expression'])
+        self.assertEqual(before, self.snapshot())
+
+    def test_publication_voice_requires_matching_channel_flags_and_provider(self):
+        for provider, primary, enabled, posts, signatures in (
+                ('snowluma', True, True, True, True), ('snowluma', True, True, False, True),
+                ('snowluma', True, True, True, False), ('snowluma', True, False, True, True),
+                ('snowluma', False, True, True, True), ('napcat', True, True, True, True)):
+            config = {'qqBackend': {'provider': provider, 'accountActivity': {
+                'enabled': enabled, 'posts': posts, 'signature': signatures}}}
+            guide = self.module.account_activity_guide(config, primary)
+            self.assertIn('settings', guide)
+            self.assertEqual('post_voice' in guide,
+                             primary and enabled and posts and guide['settings']['post_supported'])
+            self.assertEqual('signature_voice' in guide,
+                             primary and enabled and signatures and guide['settings']['signature_supported'])
+            if 'post_voice' in guide:
+                self.assertIn('说说', guide['post_voice'])
+                self.assertIn('不发', guide['post_voice'])
+                self.assertIn('不能换来源', guide['post_voice'])
+                self.assertIn('字幕', guide['post_voice'])
+                self.assertIn('不照搬', guide['post_voice'])
+                self.assertIn('private conversations', guide['privacy'])
+                self.assertIn('no daily publication', guide['choice'])
+                self.assertIn('cooldown', guide['timing'])
+                self.assertNotIn('private_reply', guide)
+        failed = self.module.account_activity_guide({'qqBackend': {'accountActivity': None}}, True)
+        self.assertFalse(failed['available'])
+        self.assertNotIn('post_voice', failed)
 
     def test_account_guide_uses_current_settings_and_only_the_primary_private_agent(self):
         config = {'qqBackend': {'provider': 'snowluma', 'accountActivity': {'enabled': True}}}

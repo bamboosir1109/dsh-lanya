@@ -424,6 +424,11 @@ function withoutImageSendConfirmation(text) {
 
 function cleanProse(text, style) {
   let result = text.replace(/[\[【]\s*表情\s*[:：][^\]】\n]*[\]】]/g, '')
+  // A truncated model tool response can leave closing tags attached to the
+  // last word. Keep literal/code spans and requested diagnostics intact.
+  if (!style.technical && result.includes('DSML')) {
+    result = result.replace(/(?:<\/(?:｜｜|\|\|)DSML(?:｜｜|\|\|)\s+(?:parameter|invoke|calls|function_calls)\s*>\s*){1,8}$/u, '')
+  }
   if (!style.roleplay) {
     result = withoutNarration(result)
   }

@@ -14,6 +14,29 @@ const live = (text, extra = {}) => ({ origin: 'live', text, ...extra })
 const text = (value) => ({ type: 'text', data: { text: value } })
 const chars = (value) => [...new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(value)].length
 
+test('stray model closing tags never become extra QQ bubbles or consume the actual reply', async () => {
+  const suffix = '</｜｜DSML｜｜ parameter> </｜｜DSML｜｜ invoke> </｜｜DSML｜｜ calls>'
+  assert.equal(cleanText('下雨了' + suffix), '下雨了')
+  assert.equal(cleanText('我回来了\n</||DSML|| parameter>\n</||DSML|| invoke>\n</||DSML|| calls> '), '我回来了')
+  assert.deepEqual(textParts(suffix), [])
+  const sent = []
+  const pipeline = { sendToChat: async (_, body) => { sent.push(body); return [] } }
+  await prepareAndSendReply(pipeline, 'private:101', '下雨了' + suffix, {})
+  await prepareAndSendReply(pipeline, 'group:202', suffix, {})
+  assert.deepEqual(sent, ['下雨了'])
+})
+
+test('model tag cleanup preserves code, discussion, verbatim forwarding and requested diagnostics', () => {
+  const tag = '</｜｜DSML｜｜ parameter>'
+  for (const literal of ['`' + tag + '`', '```text\n' + tag + '\n```', '他说「' + tag + '」',
+    '这里有' + tag + '，什么意思？', '写 DSML', 'a</parameter>', '示例</||DSML|| another>']) {
+    assert.equal(cleanText(literal), literal)
+  }
+  const example = '原始报错 ' + tag
+  assert.equal(cleanText(example, { ...NORMAL_STYLE, technical: true }), example)
+  assert.equal(cleanText(example, NORMAL_STYLE, true), example)
+})
+
 test('Windows path casing cannot bypass a staged meme ticket slot', { skip: process.platform !== 'win32' }, async () => {
   const media = fs.mkdtempSync(path.join(root, 'case-alias-'))
   const bytes = Buffer.from('synthetic image bytes'), sha = createHash('sha256').update(bytes).digest('hex')
