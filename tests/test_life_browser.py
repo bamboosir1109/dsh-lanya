@@ -97,8 +97,126 @@ class PlayTest(unittest.TestCase):
         lease.resume = resume
         return lease.run(self.browser.handle)
 
+    def start(self):
+        result = self.call("start_game")
+        self.assertEqual(result["status"], "observed", result.get("code"))
+        self.assertIn("view", result)
+        return result
+
+    def test_capture_timeout_rechecks_and_only_repeats_the_screenshot(self):
+        from playwright.sync_api import TimeoutError as CaptureTimeout
+        start = self.start()
+        page = self.browser.page
+        screenshot = page.screenshot
+        waits = []
+        def slow(**kwargs):
+            waits.append(kwargs["timeout"])
+            if len(waits) == 1:
+                raise CaptureTimeout("test")
+            return screenshot(**kwargs)
+        with patch.object(page, "screenshot", side_effect=slow):
+            result = self.call("play", expected=start["view"], steps=1)
+        self.assertEqual(result["status"], "observed", result.get("code"))
+        self.assertEqual((result["moves"], len(result["progress"]), len(waits)), (1, 1, 2))
+        self.assertEqual(self.browser.observe()["moves"], 1)
+        self.assertLessEqual(sum(waits), 4000)
+
+    def test_launcher_timeout_stays_distinct_without_a_second_browser(self):
+        from playwright.sync_api import BrowserType, TimeoutError as BrowserTimeout
+        self.browser.close()
+        with patch.object(BrowserType, "launch", side_effect=BrowserTimeout("internal path")) as launch:
+            result = self.call("start_game")
+        launch.assert_called_once()
+        self.assertEqual((result["status"], result["code"]), ("unavailable", "browser_start_timeout"))
+        self.assertNotIn("internal path", str(result))
+        self.assertIn("启动超时", result["fact"])
+        self.assertIsNone(self.browser.view)
+
+    def test_startup_screenshot_recovers_on_same_page_but_a_timed_out_navigation_never_replays(self):
+        from playwright.sync_api import Page, TimeoutError as BrowserTimeout
+        original = Page.screenshot
+        pages = []
+        def slow(page, **kwargs):
+            pages.append(page)
+            if len(pages) == 1:
+                raise BrowserTimeout("test")
+            return original(page, **kwargs)
+        with patch.object(Page, "screenshot", slow):
+            start = self.start()
+        self.assertEqual(pages, [self.browser.page, self.browser.page])
+        self.assertEqual(start["moves"], 0)
+        with patch.object(Page, "goto", side_effect=BrowserTimeout("internal URL")) as goto:
+            failed = self.call("start_game")
+        goto.assert_called_once()
+        self.assertEqual((failed["status"], failed["code"]), ("unknown", "navigation_timeout"))
+        self.assertNotIn("internal URL", str(failed))
+        self.assertIsNone(self.browser.view)
+
+    def test_no_second_capture_after_budget_stop_or_device_expiry(self):
+        from playwright.sync_api import TimeoutError as CaptureTimeout
+        self.start()
+        for reason in ("budget_exhausted", "expired"):
+            with self.subTest(reason=reason):
+                stopped = False
+                def check():
+                    if stopped and reason == "budget_exhausted":
+                        raise LifeError(reason)
+                def slow(**kwargs):
+                    nonlocal stopped
+                    stopped = True
+                    if reason == "expired":
+                        self.store.now = lambda: 12 * 3600000 + 16000
+                    raise CaptureTimeout("test")
+                with patch.object(self.browser.page, "screenshot", side_effect=slow) as capture:
+                    result = self.call("observe", check=check)
+                self.assertEqual((result["status"], result["code"]), ("cancelled", reason))
+                capture.assert_called_once()
+                self.assertIsNone(self.browser.view)
+
+    def test_capture_rejects_a_changed_board_and_stops_when_interrupted(self):
+        from playwright.sync_api import TimeoutError as CaptureTimeout
+        start = self.start()
+        page = self.browser.page
+        def change(**kwargs):
+            page.keyboard.press("Arrow" + start["legal"][0].capitalize())
+            raise CaptureTimeout("test")
+        with patch.object(page, "screenshot", side_effect=change) as capture:
+            result = self.call("observe")
+        self.assertEqual(result["code"], "view_changed")
+        capture.assert_called_once()
+        self.assertIsNone(self.browser.view)
+        active = True
+        def interrupt(**kwargs):
+            nonlocal active
+            active = False
+            raise CaptureTimeout("test")
+        with patch.object(page, "screenshot", side_effect=interrupt) as capture:
+            result = self.call("observe", alive=lambda pid: active)
+        self.assertEqual(result["code"], "caller_left")
+        capture.assert_called_once()
+        self.assertIsNone(self.browser.view)
+
+    def test_capture_failure_revokes_stale_view_without_replaying_or_exposing_error_text(self):
+        from playwright.sync_api import TimeoutError as CaptureTimeout
+        start = self.start()
+        with patch.object(self.browser.page, "screenshot", side_effect=CaptureTimeout("private diagnostic")) as grab:
+            result = self.call("observe")
+        self.assertEqual(grab.call_count, 2)
+        self.assertEqual(result["code"], "capture_timeout")
+        self.assertIn("截图", result["fact"])
+        self.assertNotIn("private diagnostic", str(result))
+        self.assertNotIn("view", result)
+        self.assertIsNone(self.browser.view)
+        self.assertEqual(self.call("play", expected=start["view"])["code"], "stale_view")
+        self.assertEqual(self.call("observe")["moves"], 0)
+        with patch.object(self.browser.page, "screenshot", side_effect=RuntimeError("unavailable")) as grab:
+            result = self.call("observe")
+        self.assertEqual(result["code"], "device_error")
+        grab.assert_called_once()
+        self.assertIsNone(self.browser.view)
+
     def test_restore_rehydrates_real_cells_without_counting_moves_or_replaying_inputs(self):
-        start = self.call("start_game")
+        start = self.start()
         moved = self.call("play", expected=start["view"], steps=3)
         self.browser.close()
         self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
@@ -122,7 +240,7 @@ class PlayTest(unittest.TestCase):
         self.assertIsNone(self.browser.page)
 
     def test_interrupted_queued_moves_never_hide_or_replay_the_last_board(self):
-        start = self.call("start_game")
+        start = self.start()
         saved = self.call("play", expected=start["view"], steps=3)
         for n in range(3):
             run = key("not claimed", n)
@@ -142,7 +260,7 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(self.call("play", expected=fresh["view"])["moves"], 4)
 
     def test_unproven_cancellation_does_not_restore_the_previous_board(self):
-        start = self.call("start_game")
+        start = self.start()
         uid = os.urandom(16).hex()
         self.store.begin(uid, "browser", "play", key("test"), key("cancel"))
         self.store.check(uid, True)
@@ -153,7 +271,7 @@ class PlayTest(unittest.TestCase):
         self.assertIsNone(self.browser.page)
 
     def test_uncertain_later_move_prevents_restoring_older_board(self):
-        start = self.call("start_game")
+        start = self.start()
         uid = os.urandom(16).hex()
         self.store.begin(uid, "browser", "play", key("test"), key("other-run"))
         self.store.check(uid, True)
@@ -164,8 +282,7 @@ class PlayTest(unittest.TestCase):
         self.assertIsNone(self.browser.page)
 
     def test_real_moves_stale_view_and_repeat(self):
-        result = self.call("start_game")
-        self.assertEqual(result["status"], "observed", result.get("code"))
+        result = self.start()
         self.assertEqual(hashlib.sha256(Path(result["file"]).read_bytes()).hexdigest(), result["sha256"])
         for expected in range(3,13,3):
             old = result["view"]
@@ -178,7 +295,7 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(self.call("observe")["moves"], 12)
 
     def test_interrupt_during_batch_and_late_arrival(self):
-        start = self.call("start_game")
+        start = self.start()
         def budget():
             if self.browser.state["moves"] >= 1:
                 raise LifeError("budget_exhausted")
@@ -190,7 +307,7 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(self.call("observe")["moves"], 1)
 
     def test_url_change_or_unexpected_interaction(self):
-        result = self.call("start_game")
+        result = self.start()
         self.browser.page.keyboard.press("Arrow" + result["legal"][0].capitalize())
         self.assertEqual(self.call("play", expected=result["view"])["code"], "view_changed")
         result = self.call("observe")
@@ -198,7 +315,7 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(self.call("play", expected=result["view"])["code"], "window_changed")
         self.browser.close()
         self.assertEqual(self.call("observe")["code"], "no_active_view")
-        fresh = self.call("start_game")
+        fresh = self.start()
         self.assertNotEqual(fresh["game"], result["game"])
         self.assertEqual(fresh["moves"], 0)
 

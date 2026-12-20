@@ -6,7 +6,7 @@ import time
 
 from life_guard import frame, new_view, require_view
 from life_board import choices, valid_board, verify_move
-from life_state import HEX, key, need, ordinary, site, skip_browser_receipt
+from life_state import HEX, LifeError, key, need, ordinary, site, skip_browser_receipt
 from life_reader import Article, fetch
 
 
@@ -97,14 +97,19 @@ class Browser:
                       headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"})
 
     def launch(self, lease, *, article=None, saved=None):
+        from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
         if not self.driver:
-            from playwright.sync_api import sync_playwright
             self.driver = sync_playwright().start()
         if not self.browser or not self.browser.is_connected():
-            self.browser = self.driver.chromium.launch(headless=True, timeout=8000)
+            self.view = None
+            try:
+                self.browser = self.driver.chromium.launch(headless=True, timeout=8000)
+            except BrowserTimeout as exc:
+                raise LifeError("browser_start_timeout") from exc
             self.context = None
         served = {READER:article.document().encode()} if article else assets(self.source)
         lease.check()
+        self.view = None
         if self.context:
             self.context.close()
         self.context = self.browser.new_context(accept_downloads=False, service_workers="block",
@@ -115,7 +120,6 @@ class Browser:
         self.page = self.context.new_page()
         self.page.set_default_timeout(3800)
         self.article = article
-        self.view = None
         self.round = saved["game"] if saved else new_view()
         if saved:
             # Never load a profile or replay moves. Supply only validated numbers
@@ -125,7 +129,10 @@ class Browser:
                 " && !sessionStorage.getItem('restored')) { sessionStorage.setItem('restored', '1'); "
                 "globalThis.__lanyaSavedGame = " + json.dumps(values) + "; }")
         lease.before()
-        self.page.goto(READER if article else GAME, wait_until="load")
+        try:
+            self.page.goto(READER if article else GAME, wait_until="load")
+        except BrowserTimeout as exc:
+            raise LifeError("navigation_timeout") from exc
         self.state = self.observe()
         if saved:
             need(all(self.state[k] == saved[k] for k in values), "restore_unconfirmed")
@@ -146,14 +153,39 @@ class Browser:
              }).map(p => p.innerText).join(' ').slice(0,800)
         })""")
 
+    def _capture(self, lease):
+        from playwright.sync_api import TimeoutError as CaptureTimeout
+        # Spend the original four seconds on at most two reads of the same
+        # state. Never repeat navigation, a scroll, or a keypress.
+        deadline = time.monotonic() + 4
+        page = self.page
+        for limit in (2500, 1500):
+            lifetime = lease.row["expires"] - lease.store.now()
+            need(lifetime > 0, "expired")
+            remaining = min(int((deadline - time.monotonic()) * 1000), lifetime)
+            need(remaining > 0, "capture_timeout")
+            try:
+                png = page.screenshot(type="png", animations="disabled", timeout=min(limit, remaining))
+                need(isinstance(png, bytes) and png, "invalid_frame")
+            except CaptureTimeout:
+                lease.check()
+                png = None
+            need(self.page is page and self.observe() == self.state, "view_changed")
+            if png is not None:
+                return png
+        raise LifeError("capture_timeout")
+
     def present(self, lease, *, new=False):
+        self.view = None
         lease.check()
-        self.state = self.observe()
-        png = self.page.screenshot(type="png", animations="disabled", timeout=4000)
-        need(self.observe() == self.state, "view_changed")
-        self.view_time = time.monotonic()
-        self.view = new_view()
-        result = frame(self.data, png, self.view)
+        current = self.observe()
+        if lease.job["action"] != "observe" or lease.summary.get("restored"):
+            need(current == self.state, "view_changed")
+        self.state = current
+        png = self._capture(lease)
+        view = new_view()
+        result = frame(self.data, png, view)
+        self.view_time, self.view = time.monotonic(), view
         if self.article:
             target = site(self.article.url)
             lease.bind(target=target, title=self.article.title, position=self.state["position"], article_id=self.round)
@@ -235,6 +267,7 @@ class Browser:
                 self.page.wait_for_function("start => window.scrollY > start", arg=before, timeout=1000)
                 after = self.observe()
                 need(after["position"] > before, "scroll_unconfirmed")
+                self.state = after
                 lease.verified(dict(position=after["position"]))
                 return self.present(lease)
             if action == "request":

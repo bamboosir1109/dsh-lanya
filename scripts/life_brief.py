@@ -25,7 +25,8 @@ CODES = {
     "interaction_already_attempted": "这项互动已尝试过", "verified_account_required": "无法确认互动账号",
     "public_read_only": "公开阅读模式不支持互动", "worker_timeout": "没有及时收到操作结果",
     "save_unavailable": "没有可核对的棋盘", "resume_not_current": "需要最近一条棋盘记录",
-    "restore_unconfirmed": "没有核实恢复后的棋盘",
+    "restore_unconfirmed": "没有核实恢复后的棋盘", "capture_timeout": "截图超时，需要重新观察",
+    "browser_start_timeout": "独立浏览器启动超时", "navigation_timeout": "打开页面超时",
 }
 STATES = {"queued": "等待执行", "running": "进行中", "unavailable": "暂时无法操作", "error": "操作未完成",
           "blocked": "暂停等待", "cancelled": "已取消", "unknown": "结果待核对"}
@@ -105,7 +106,7 @@ def short_history(snapshot, now):
 def guide(store, *, full=False):
     """Only the verified primary scope receives reminders or resumption references."""
     snapshot = store.snapshot(limit=64) if full else None
-    flags = snapshot["settings"] if full else store.settings()[1]
+    flags = snapshot["settings"] if full else store.settings(live=True)[1]
     enabled = [] if flags["paused"] else [name for name in DEVICES if flags[name]]
     result = dict(tool="life_activity", enabled=enabled, paused=flags["paused"],
                   rule="Only this guarded tool for play. No direct queues, shell, alternate browser or operator controls. "

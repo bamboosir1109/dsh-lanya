@@ -1,4 +1,5 @@
 """Owner isolation, trusted actions, resumption and interruption across the real SQLite queue."""
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -178,6 +179,38 @@ class ExecutorTest(unittest.TestCase):
         self.assertEqual([state for _,state in beats],["ready","ready","stopped"])
         self.assertEqual(len({instance for instance,_ in beats}),1)
         browser.return_value.close.assert_called_once_with()
+
+    def test_live_guide_does_not_wait_for_a_locked_activity_database_or_reuse_permissions(self):
+        def live():
+            tools = {"entertainment": dict(primary_identity_valid=True, primary_internal_leisure=True)}
+            with patch("life_state.configured", return_value=self.store):
+                apply_guide(tools, self.root, self.data, "Daily", "private:101", full=False)
+            return tools
+
+        self.assertEqual(live()["life_activity"]["enabled"], ["browser"])
+        connect, timeouts = sqlite3.connect, []
+        def reader(*args, **kwargs):
+            db = connect(*args, **kwargs)
+            timeouts.append(db.execute("PRAGMA busy_timeout").fetchone()[0])
+            return db
+
+        with closing(connect(self.store.path, isolation_level=None)) as held:
+            held.execute("PRAGMA locking_mode=EXCLUSIVE")
+            held.execute("BEGIN EXCLUSIVE")
+            held.execute("SELECT revision FROM controls").fetchall()
+            with patch("life_state.sqlite3.connect", side_effect=reader), patch("life_state.time.sleep") as wait:
+                tools = live()
+            self.assertEqual(tools["life_activity"]["enabled"], [])
+            self.assertTrue(tools["life_activity"]["paused"])
+            self.assertEqual(tools["browser"]["automation"], "operator_only")
+            self.assertEqual(len(timeouts), 1)
+            self.assertLessEqual(timeouts[0], 50)
+            wait.assert_not_called()
+
+        self.assertEqual(live()["life_activity"]["enabled"], ["browser"])
+        self.store.manage(dict(action="stop", revision=1))
+        self.assertEqual(live()["life_activity"]["enabled"], [])
+        self.assertTrue(self.store.settings()[1]["paused"])
 
     def test_guide_has_no_side_effects_or_private_history_in_other_conversations(self):
         old=self.call()

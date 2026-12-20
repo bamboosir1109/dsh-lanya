@@ -190,7 +190,7 @@ class Store:
         need(HEX.fullmatch(actor), "invalid_owner")
 
     @contextmanager
-    def connect(self, write=False, create=False, *, ephemeral=False, snapshot=False):
+    def connect(self, write=False, create=False, *, ephemeral=False, snapshot=False, read_timeout=0.45):
         exists = ordinary(self.path, missing=True)
         if not exists and not create:
             if write:
@@ -201,7 +201,7 @@ class Store:
             if os.path.lexists(str(self.path) + suffix):
                 ordinary(str(self.path) + suffix, missing=True)
         mode = "rwc" if create else "rw" if write else "ro"
-        timeout = 1.8 if create else 0.55 if write else 0.45
+        timeout = 1.8 if create else 0.55 if write else read_timeout
         db = sqlite3.connect(self.path.as_uri() + "?mode=" + mode, timeout=timeout, uri=True, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
@@ -236,8 +236,12 @@ class Store:
              all(type(v) is bool for v in flags.values()), "settings_unavailable", 503)
         return row["revision"], flags
 
-    def settings(self):
-        with self.connect() as db:
+    def settings(self, *, live=False):
+        # The optional hint for an incoming chat needs just one current SELECT.
+        # Skip the polling reader's WAL setup and retries. A busy read must not
+        # block a reply or fall back to a previously granted device permission.
+        options = dict(snapshot=True, read_timeout=0.04) if live else {}
+        with self.connect(**options) as db:
             return self._config(db)
 
     def _check(self, db, device, revision=None, *, daylight=True):
