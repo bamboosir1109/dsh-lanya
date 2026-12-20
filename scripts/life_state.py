@@ -189,6 +189,11 @@ class Store:
         self.actor, self.now = actor, now
         need(HEX.fullmatch(actor), "invalid_owner")
 
+    def check_sidecars(self):
+        for suffix in ("-journal", "-shm", "-wal"):
+            if os.path.lexists(str(self.path) + suffix):
+                ordinary(str(self.path) + suffix, missing=True)
+
     @contextmanager
     def connect(self, write=False, create=False, *, ephemeral=False, snapshot=False, read_timeout=0.45):
         exists = ordinary(self.path, missing=True)
@@ -197,9 +202,7 @@ class Store:
                 raise LifeError("not_enabled")
             yield None
             return
-        for suffix in ("-journal", "-shm", "-wal"):
-            if os.path.lexists(str(self.path) + suffix):
-                ordinary(str(self.path) + suffix, missing=True)
+        self.check_sidecars()
         mode = "rwc" if create else "rw" if write else "ro"
         timeout = 1.8 if create else 0.55 if write else read_timeout
         db = sqlite3.connect(self.path.as_uri() + "?mode=" + mode, timeout=timeout, uri=True, isolation_level=None)

@@ -10,6 +10,8 @@ import time
 
 
 class ReadCache:
+    UNCHANGED = object()
+
     def __init__(self, *, ttl=5, entries=4, max_bytes=8 * 1024 * 1024, max_wait=10, clock=time.monotonic):
         self.ttl, self.entries, self.max_bytes, self.clock = ttl, entries, max_bytes, clock
         self.max_wait = max_wait
@@ -45,6 +47,15 @@ class ReadCache:
             else:
                 previous = json.loads(cached[1]) if cached and cached[2] is not None else {}
                 value = build(previous)
+            if value is self.UNCHANGED:
+                # Explicit whole-source revalidation by a revisioned builder.
+                # Return a fresh copy, never any mutations to its scratch copy.
+                if revision is None or not cached or cached[2] is None:
+                    raise ValueError('missing_verified_projection')
+                with self._condition:
+                    self._values[key] = (self.clock(), cached[1], revision)
+                    self._values.move_to_end(key)
+                return json.loads(cached[1])
             encoded = bytearray()
             for chunk in json.JSONEncoder(ensure_ascii=True, allow_nan=False, separators=(',', ':')).iterencode(value):
                 if len(encoded) + len(chunk) > self.max_bytes:

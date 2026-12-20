@@ -1,4 +1,5 @@
 """Guarded Android exploration. Shares the selected emulator and queue with androidd."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -487,45 +488,83 @@ class Android:
 
 
 class AndroidQueue:
-    """One consumer alongside the existing panel queue. Operator jobs always take priority."""
+    """Keep one autocommit WAL reader only while this device is enabled."""
     def __init__(self, worker):
         self.worker = worker
         self.device = Android(worker)
-        self.store = None
-        self.pulse = 0
-        self.revision = self.last_change = None
         self.instance = new_view()
+        self.connections = ExitStack()
+        self.store = self.reader = self.binding = None
+        self.revision = self.version = self.inactive = None
+        self.pulse = 0
+
+    def close(self):
+        self.store = self.reader = self.binding = None
+        self.revision = self.version = self.inactive = None
+        self.pulse = 0
+        self.device.invalidate()
+        self.connections.close()
 
     def poll(self):
-        path = self.worker.work.parent / "leisure.sqlite3"
-        if not path.is_file():
-            return
-        now = time.monotonic()
-        # A writer with an open reader may only update the WAL for many polls.
         try:
-            wal = path.with_suffix(path.suffix+"-wal").stat()
-            log = (wal.st_mtime_ns, wal.st_size)
-        except FileNotFoundError:
-            log = None
-        changed = (path.stat().st_mtime_ns, log)
-        if changed == self.last_change and now < self.pulse:
+            self._poll()
+        except BaseException:
+            self.close()
+            raise
+
+    def _poll(self):
+        path = self.worker.work.parent / "leisure.sqlite3"
+        if not ordinary(path, missing=True):
+            self.close()
             return
-        self.last_change = changed
-        if self.store is None or now >= self.pulse:
-            self.pulse = now + 2.5
+        info = path.stat()
+        binding = (info.st_dev, info.st_ino)
+        now = time.monotonic()
+        changed = None
+        if self.reader is None:
+            # A paused device releases all SQLite handles. A new grant may
+            # update just the WAL while another worker has the database open.
+            try:
+                wal = path.with_suffix(path.suffix + "-wal").stat()
+                log = (wal.st_mtime_ns, wal.st_size)
+            except FileNotFoundError:
+                log = None
+            changed = (binding, info.st_mtime_ns, log)
+            if changed == self.inactive and now < self.pulse:
+                return
+        if self.store is None or now >= self.pulse or binding != self.binding:
             current = configured()
-            if not self.store or self.store.actor != current.actor:
-                self.device.invalidate()
+            need(current.path == path, "owner_changed")
+            if self.store is None or binding != self.binding or self.store.actor != current.actor:
+                self.close()
                 self.store = current
-        revision, flags = self.store.settings()
-        if revision!=self.revision:
+                self.reader = self.connections.enter_context(current.connect())
+                need(self.reader is not None, "not_enabled")
+                after = path.stat()
+                need(binding == (after.st_dev, after.st_ino), "owner_changed")
+                self.binding = binding
+
+        # A heartbeat is a short, separate write. Holding no transaction here
+        # allows checkpointing and lets the next SELECT see grants/revocations.
+        self.store.check_sidecars()
+        version = self.reader.execute("PRAGMA data_version").fetchone()[0]
+        if version == self.version and now < self.pulse:
+            return
+        self.version = version
+        revision, flags = self.store._config(self.reader)
+        if not flags["android"] or flags["paused"]:
+            self.close()
+            self.inactive, self.pulse = changed, now + 2.5
+            return
+        if revision != self.revision:
             self.revision = revision
             self.device.invalidate()
-        if not flags["android"] or flags["paused"]:
-            return
-        if now >= getattr(self,"beat_at",0):
+        if now >= self.pulse:
             self.store.beat("android", self.instance, "ready")
-            self.beat_at = now + 2.5
-        if not self.worker.cmd.exists():
-            from life_executor import process_one
-            process_one(self.store,"android",self.device.handle)
+            self.pulse = now + 2.5
+        if self.worker.cmd.exists():
+            self.version = None  # Look again as soon as manual work finishes.
+            return
+        from life_executor import process_one
+        if process_one(self.store, "android", self.device.handle, reader=self.reader):
+            self.version = None

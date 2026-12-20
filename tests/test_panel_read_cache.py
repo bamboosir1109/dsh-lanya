@@ -1,6 +1,7 @@
 """Bounded metadata cache and source access regressions; synthetic files only."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -14,6 +15,19 @@ import test_panel_activity as fixture
 
 
 class ReadCacheTests(unittest.TestCase):
+    def test_revalidation_requires_previous_revision_and_ignores_mutations(self):
+        cache = ReadCache()
+        with self.assertRaises(ValueError):
+            cache.get('a', lambda _: ReadCache.UNCHANGED, revision=1)
+        cache.get('a', lambda _: {'valid': True}, revision=2)
+
+        def verify(previous):
+            previous['valid'] = False
+            return ReadCache.UNCHANGED
+
+        self.assertTrue(cache.get('a', verify, revision=3)['valid'])
+        self.assertTrue(cache.get('a', lambda _: self.fail(), revision=3)['valid'])
+
     def test_single_flight_results_are_isolated_and_expire(self):
         stamp = [1]; cache = ReadCache(clock=lambda:stamp[0]); entered=threading.Event(); release=threading.Event(); calls=[]
         def build():
@@ -147,6 +161,58 @@ class NativeProjectionCacheTests(unittest.TestCase):
         self.assertEqual(self.read()[0]['video']['title'], 'Repacked fixture')
         with b.path.open('ab') as stream:
             stream.write(compress(b'{"seq":4'))
+        with self.assertRaises(activity.ActivityUnavailable):
+            self.read()
+
+    def test_expiry_checks_source_bytes_and_reuses_only_a_verified_copy(self):
+        first = self.read()
+        activity._TOOL_CACHE.ttl = -1
+        with mock.patch.object(activity, '_native_lines', side_effect=AssertionError('duplicate parse')), \
+                mock.patch.object(activity, '_read_native', wraps=activity._read_native) as reads:
+            copy = self.read()
+            self.assertEqual(first, copy)
+            copy[0]['video']['title'] = 'not shared'
+            self.assertEqual(self.read(), first)
+            self.assertEqual(reads.call_count, 2)
+            self.assertTrue(all(not c.kwargs.get('snapshot') for c in reads.call_args_list))
+        path = self.base.path
+        before = path.stat()
+        path.write_bytes(path.read_bytes().replace(b'Public fixture', b'Edited fixture'))
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(path.stat().st_size, before.st_size)
+        self.assertEqual(self.read()[0]['video']['title'], 'Edited fixture')
+
+    def test_unchanged_compressed_source_skips_decompression_and_detects_replacement(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest('requires zstandard')
+        raw = self.base.path.read_bytes()
+        self.base.path = path = self.base.path.with_suffix('.zstd')
+        path.write_bytes(zstandard.ZstdCompressor().compress(raw))
+        first = self.read()
+        activity._TOOL_CACHE.ttl = -1
+        with mock.patch.object(activity, '_native_lines', side_effect=AssertionError('duplicate inflate')):
+            self.assertEqual(self.read(), first)
+        path.write_bytes(b'x' * path.stat().st_size)
+        with self.assertRaises(activity.ActivityUnavailable):
+            self.read()
+
+    def test_source_changes_during_verification_never_refresh_previous_entry(self):
+        self.read()
+        activity._TOOL_CACHE.ttl = -1
+        old = list(activity._TOOL_CACHE._values.values())[0]
+        original = activity._read_native
+
+        def change(*args, **kwargs):
+            original(*args, **kwargs)
+            with self.base.path.open('ab') as stream:
+                stream.write(b'broken\n')
+
+        with mock.patch.object(activity, '_read_native', change):
+            with self.assertRaises(activity.ActivityUnavailable):
+                self.read()
+        self.assertIs(list(activity._TOOL_CACHE._values.values())[0], old)
         with self.assertRaises(activity.ActivityUnavailable):
             self.read()
 

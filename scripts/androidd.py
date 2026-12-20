@@ -4,7 +4,7 @@ JSON jobs retain seq/action and the existing action names. Visual actions must
 name the last successful shot_id; an error never advertises an old screenshot.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
@@ -426,6 +426,11 @@ def consume(worker, args):
     atomic_json(worker.result, {"seq": last_seq, "serial": worker.serial, "ok": False,
         "status": "error", "code": "capture_required", "note": "Capture a new screenshot to begin",
         "shot": "", "shot_id": ""})
+    with ExitStack() as resources:
+        return _serve(worker, args, last_seq, resources)
+
+
+def _serve(worker, args, last_seq, resources):
     leisure = None
     while True:
         if worker.cmd.exists():
@@ -452,11 +457,12 @@ def consume(worker, args):
             atomic_json(worker.result, result)
         if args.once:
             return 0
-        if (worker.work.parent / "leisure.sqlite3").is_file():
+        if leisure is not None or (worker.work.parent / "leisure.sqlite3").is_file():
             try:
                 if leisure is None:
                     from life_android import AndroidQueue
                     leisure = AndroidQueue(worker)
+                    resources.callback(leisure.close)
                 leisure.poll()
             except Exception:
                 # Never let optional app exploration take down manual screenshots.

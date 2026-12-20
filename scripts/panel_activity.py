@@ -398,37 +398,33 @@ def _result_header(data):
     return hashlib.sha256(encoded.encode('ascii')).hexdigest()
 
 
-@contextlib.contextmanager
-def _native_snapshot(path):
-    """Copy one stable bounded source, spilling past 1MiB to a temporary file.
-
-    The live handle closes before JSON parsing, so later appends do not require
-    an otherwise active conversation to stay idle throughout the projection.
-    The temporary snapshot is private to this read and closes on every exit.
-    """
+def _read_native(path, *, snapshot=None, digest=None):
+    """Read a bounded regular file once with identity checks at both ends."""
     path = ordinary(path)
     before = path.stat()
     _require(stat.S_ISREG(before.st_mode) and before.st_size <= MAX_NATIVE_SOURCE, 'source_limit')
     signature = lambda row: (row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns)
-    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode='w+b') as snapshot:
-        with path.open('rb') as raw:
-            _require(signature(os.fstat(raw.fileno())) == signature(before), 'source_changing')
-            remaining = before.st_size
-            while remaining:
-                chunk = raw.read(min(64 * 1024, remaining))
-                _require(chunk, 'source_changing')
+    with path.open('rb') as raw:
+        _require(signature(os.fstat(raw.fileno())) == signature(before), 'source_changing')
+        remaining = before.st_size
+        while remaining:
+            chunk = raw.read(min(256 * 1024, remaining))
+            _require(chunk, 'source_changing')
+            if snapshot is not None:
                 snapshot.write(chunk)
-                remaining -= len(chunk)
-            _require(signature(os.fstat(raw.fileno())) == signature(before)
-                     and signature(ordinary(path).stat()) == signature(before), 'source_changing')
-        snapshot.seek(0)
-        yield snapshot
+            if digest is not None:
+                digest.update(chunk)
+            remaining -= len(chunk)
+        _require(signature(os.fstat(raw.fileno())) == signature(before)
+                 and signature(ordinary(path).stat()) == signature(before), 'source_changing')
 
 
 @contextlib.contextmanager
-def _native_lines(path):
-    """Stream lines of a captured source, including concatenated zstd frames."""
-    with _native_snapshot(path) as snapshot, contextlib.ExitStack() as stack:
+def _native_lines(path, *, digest=None):
+    """Release the live file before parsing. Never retain raw data in a cache."""
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode='w+b') as snapshot, contextlib.ExitStack() as stack:
+        _read_native(path, snapshot=snapshot, digest=digest)
+        snapshot.seek(0)
         stream = snapshot
         if path.suffix == '.zstd':
             try:
@@ -484,10 +480,19 @@ def cached_native(cache, path, binding, project):
     identity, revision = key[:3] + key[5:], key[3:5]  # separate size + mtime
 
     def build(state):
+        # An expired projection still needs a fresh read. Identical compressed
+        # bytes under the same binding prove the entire previous parse remains
+        # valid. An append, rewrite or repack takes the normalized-line path.
+        if state and state.get('source_revision') == list(revision):
+            current = hashlib.sha256()
+            _read_native(path, digest=current)
+            _require(native_source_key(path, *binding) == key, 'source_changing')
+            if current.hexdigest() == state.get('source_digest'):
+                return ReadCache.UNCHANGED
         while True:
-            digest = hashlib.sha256()
+            digest, source = hashlib.sha256(), hashlib.sha256()
             count = 0
-            with _native_lines(path) as stream:
+            with _native_lines(path, digest=source) as stream:
                 def tracked():
                     nonlocal count
                     for line in stream:
@@ -507,7 +512,8 @@ def cached_native(cache, path, binding, project):
                         continue
                 project(lines, state)
                 _require(next(lines, None) is None)
-                state.update(lines=count, digest=digest.hexdigest())
+                state.update(lines=count, digest=digest.hexdigest(),
+                             source_revision=list(revision), source_digest=source.hexdigest())
                 return state
 
     return cache.get(identity, build, revision=revision)

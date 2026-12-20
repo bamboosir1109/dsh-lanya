@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -122,10 +123,110 @@ class AndroidCase(unittest.TestCase):
         with patch.object(self.worker, "shell", return_value="Input Dispatcher State:\n RecentQueue: length=0"):
             self.assertIsNone(la.last_touch(self.worker))
 
-    def test_poll_sees_writes_during_an_open_read_transaction(self):
+    def queued_device(self):
         queue = la.AndroidQueue(self.worker)
+        self.addCleanup(queue.close)
+        return queue
+
+    def test_poll_reuses_reader_without_snapshot_or_held_writer(self):
+        queue = self.queued_device()
+        with patch.object(la, "configured", return_value=self.store), patch("life_executor.process_one", return_value=False) as run:
+            queue.poll()
+            reader = queue.reader
+            self.assertIs(run.call_args.kwargs["reader"], reader)
+            self.assertFalse(reader.in_transaction)
+            for _ in range(4):
+                queue.pulse = 0
+                queue.poll()
+                self.assertIs(queue.reader, reader)
+                self.assertFalse(reader.in_transaction)
+            with self.store.connect() as probe:
+                self.assertEqual(probe.execute("SELECT COUNT(*) FROM worker").fetchone()[0], 1)
+            writer = sqlite3.connect(self.store.path, timeout=.1)
+            try:
+                self.assertEqual(writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
+            finally:
+                writer.close()
+            queue.close()
+            with self.assertRaises(sqlite3.ProgrammingError):
+                reader.execute("SELECT 1")
+
+    def test_ordinary_poll_rechecks_stop_and_discards_prior_view(self):
+        queue = self.queued_device()
+        with patch.object(la, "configured", return_value=self.store), patch("life_executor.process_one", return_value=False) as run:
+            queue.poll()
+            queue.device.view = "do not reuse"
+            before = queue.reader
+            run.reset_mock()
+            state = self.store.manage(dict(action="stop", revision=1))
+            queue.poll()
+            self.assertIsNone(queue.reader)
+            self.assertIsNone(queue.device.view)
+            run.assert_not_called()
+            with self.assertRaises(sqlite3.ProgrammingError):
+                before.execute("SELECT 1")
+            queue.poll()
+            queue.poll()
+            run.assert_not_called()
+            self.store.manage(dict(action="switch", revision=state["revision"], feature="paused", enabled=False))
+            queue.pulse = 0
+            queue.poll()
+            self.assertIsNotNone(queue.reader)
+            self.assertIsNot(queue.reader, before)
+            run.assert_called_once()
+
+    def test_new_actor_cannot_reuse_grant_or_screen(self):
+        queue = self.queued_device()
+        other = Store(self.store.data, key("another"), now=self.store.now)
+        with patch.object(la, "configured", side_effect=[self.store, other]), patch("life_executor.process_one", return_value=False) as run:
+            queue.poll()
+            queue.pulse = 0
+            queue.device.view = "previous"
+            queue.poll()
+            self.assertIsNone(queue.device.view)
+            self.assertIsNone(queue.reader)
+            run.assert_called_once()
+
+    def test_manual_priority_and_changed_mail_without_new_file_timestamp(self):
+        queue = self.queued_device()
+        with patch.object(la, "configured", return_value=self.store), patch("life_executor.process_one", return_value=False) as run:
+            queue.poll()
+            queue.poll()
+            run.reset_mock()
+            self.worker.cmd.parent.mkdir(exist_ok=True)
+            self.worker.cmd.touch()
+            self.store.begin(key("work"), "android", "observe", key("topic"), key("run"))
+            queue.poll()
+            run.assert_not_called()
+            self.worker.cmd.unlink()
+            queue.poll()
+            run.assert_called_once()
+            queue.poll()
+            run.assert_called_once()
+
+    def test_poll_failure_closes_handles_and_reopens_on_recovery(self):
+        queue = self.queued_device()
+        with patch.object(la, "configured", return_value=self.store), patch("life_executor.process_one", return_value=False):
+            queue.poll()
+            reader = queue.reader
+            queue.device.view = "old"
+            with patch.object(self.store, "check_sidecars", side_effect=LifeError("unsafe_storage")):
+                with self.assertRaises(LifeError):
+                    queue.poll()
+            self.assertIsNone(queue.device.view)
+            self.assertIsNone(queue.reader)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                reader.execute("SELECT 1")
+            queue.poll()
+            self.assertIsNotNone(queue.reader)
+            with patch.object(la, "ordinary", return_value=False):
+                queue.poll()
+            self.assertIsNone(queue.reader)
+
+    def test_poll_sees_writes_during_an_open_read_transaction(self):
+        queue = self.queued_device()
         with self.store.connect() as reader, patch.object(la, "configured", return_value=self.store), \
-                patch("life_executor.process_one") as process:
+                patch("life_executor.process_one", return_value=False) as process:
             reader.execute("BEGIN")
             reader.execute("SELECT * FROM controls").fetchall()
             queue.poll()

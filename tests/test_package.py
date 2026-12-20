@@ -34,6 +34,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         paths = {entry["path"] for entry in json.loads(result.stdout)[0]["files"]}
         required = {
+            "scripts/panel_runtime.py", "tests/test_panel_runtime.py",
             "scripts/life_executor.py", "scripts/life_state.py", "scripts/life_guard.py", "scripts/life_reader.py",
             "scripts/life_android.py", "scripts/life_browser.py", "scripts/life_board.py", "scripts/life_desktop.py", "scripts/life_panel.py",
             "scripts/life_brief.py", "tests/test_life_executor.py", "tests/test_life_android.py",

@@ -225,7 +225,39 @@ export function panelProcessPattern(settings) {
   return '^(?:"[^"]+"|[^\\s"]+)(?:\\s+(?<pythonflag>-B))?\\s+(?:"' + escaped + '"|' + escaped + ')(?:\\s+--port\\s+(?<port>[1-9][0-9]*))?\\s*$'
 }
 
-async function readPanelRuntime(settings) {
+// The isolated, standard-library-only reader can use the installed Windows
+// launcher even when PATH selects a Python without WMI. An explicit plugin
+// interpreter always takes precedence. Do not change how jobs are launched.
+export function panelProbeCommand(pythonExecutable, root = process.platform === 'win32' ? process.env.SystemRoot : '') {
+  if (!pythonExecutable && root && path.isAbsolute(root)) {
+    const launcher = path.join(root, 'py.exe')
+    if (fs.lstatSync(launcher, { throwIfNoEntry: false })?.isFile()) return [launcher, '-3']
+  }
+  return [pythonExecutable || 'python']
+}
+
+// Only an exact, positive pair can take this fast path. An unavailable
+// helper, conflicting process, or apparently empty port still gets the full
+// Windows check before the supervisor considers starting anything.
+export async function readPanelRuntime(settings, { pythonExecutable, run = execFileAsync } = {}) {
+  const helper = path.join(path.dirname(settings.script), 'panel_runtime.py')
+  try {
+    if (fs.lstatSync(helper, { throwIfNoEntry: false })?.isFile()) {
+      const [exe, ...prefix] = panelProbeCommand(pythonExecutable)
+      const { stdout } = await run(exe, [...prefix, '-I', '-S', '-B', helper, String(settings.api), String(settings.works)],
+        { windowsHide: true, timeout: 1600, maxBuffer: 4096 })
+      const data = JSON.parse(stdout)
+      const pair = rows => Array.isArray(rows) && rows.length === 2 &&
+        [settings.api, settings.works].every(port => rows.some(row => row?.port === port)) &&
+        rows.every(row => Number.isInteger(row.pid) && row.pid > 0 && row.pid <= 0xffffffff) &&
+        rows[0].pid !== rows[1].pid
+      if (data.version === 1 && pair(data.processes) && pair(data.listeners) &&
+          data.processes.every(row => Number.isSafeInteger(row.ws) && row.ws >= 0 &&
+            data.listeners.some(l => l.port === row.port && l.pid === row.pid))) {
+        return { processes: data.processes, listeners: data.listeners }
+      }
+    }
+  } catch { /* Python versions without local WMI support use PowerShell. */ }
   const quote = value => "'" + value.replaceAll("'", "''") + "'"
   const pattern = panelProcessPattern(settings)
   const ps = [
@@ -235,7 +267,7 @@ async function readPanelRuntime(settings) {
     '$listeners=@(Get-NetTCPConnection -State Listen -ErrorAction Stop|Where-Object{$_.LocalPort-in@(' + settings.api + ',' + settings.works + ')}|ForEach-Object{[pscustomobject]@{port=[int]$_.LocalPort;pid=[int]$_.OwningProcess}}|Sort-Object port,pid -Unique)',
     '[pscustomobject]@{processes=@($out);listeners=@($listeners)}|ConvertTo-Json -Compress -Depth 4'
   ].join(';')
-  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')],
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')],
     { windowsHide: true, timeout: 8000, maxBuffer: 65536 })
   const value = JSON.parse(stdout)
   if (!Array.isArray(value.processes) || !Array.isArray(value.listeners)) throw new Error('Panel process metadata unavailable')
@@ -315,7 +347,9 @@ export function createPanelServiceSupervisor(runtime, options = {}) {
   const states = new Map(), acquire = options.acquire || (() => acquireReminderLock(path.join(runtime.dataDir, 'panel-service-supervisor')))
   let release, snapshotPromise, closed = false
   const snapshot = () => {
-    if (!snapshotPromise) snapshotPromise = Promise.resolve().then(() => (options.readRuntime || readPanelRuntime)(settings)).finally(() => { snapshotPromise = null })
+    if (!snapshotPromise) snapshotPromise = Promise.resolve().then(() => options.readRuntime
+      ? options.readRuntime(settings) : readPanelRuntime(settings, { pythonExecutable: options.pythonExecutable })
+    ).finally(() => { snapshotPromise = null })
     return snapshotPromise
   }
   async function status(role) {
@@ -852,7 +886,7 @@ export function apply(ctx, config = {}) {
 
   // One owner and one per-port in-flight operation serve background checks and
   // both manual controls. A live/unhealthy or unknown listener is never killed.
-  const panelSupervisor = createPanelServiceSupervisor(runtime, { pythonExecutable: config.pythonExecutable || 'python' })
+  const panelSupervisor = createPanelServiceSupervisor(runtime, { pythonExecutable: config.pythonExecutable })
   ctx.effect(() => () => panelSupervisor.close(), 'dsh-lanya: panel service owner')
   const ensurePanelServers = () => Promise.all(['api', 'works'].map(role => panelSupervisor.ensure(role)))
 
