@@ -10,6 +10,7 @@ import json
 import math
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -20,6 +21,18 @@ ROUTES = ('/service-health', '/android/status', '/voice-status', '/state',
           '/memes', '/memes/config', '/works', '/files?dir=diary', '/tools',
           '/schedule', '/persona', '/config', '/qq/backend', '/qq/backend/status',
           '/qq/backend/health', '/qq/profile', '/qq/friends', '/qq/groups')
+
+# The operator page can still render when the browser refuses a script.
+# Read these fixed shipped resources only. Never follow links in user works.
+ASSETS = {
+    '/lanya-panel.html': ('text/html', b'qq-backend.js'),
+    '/phone.html': ('text/html', b'id="shot"'),
+    '/theme-light.css': ('text/css', b'data-theme'),
+    '/qq-backend.js': ('text/javascript', b'function loadQQBackendPage('),
+    '/2048/index.html': ('text/html', b'id="board"'),
+    '/2048/game.js': ('text/javascript', b'root.Game2048'),
+    '/2048/app.js': ('text/javascript', b'globalThis.Game2048'),
+}
 
 
 def _need(value):
@@ -204,7 +217,7 @@ def validate(route, value):
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError('redirect_refused')
+        return None  # urllib raises an HTTPError with the original response.
 
 
 def local_origin(value):
@@ -215,28 +228,44 @@ def local_origin(value):
     return value.rstrip('/')
 
 
-def check(base, routes=ROUTES, timeout=20):
+def _asset_state(route, headers, body):
+    expected, marker = ASSETS[route]
+    mime = headers.get('Content-Type', '').partition(';')[0].strip().lower()
+    if mime != expected and not (expected == 'text/javascript' and mime == 'application/javascript'):
+        return 'unavailable'
+    if expected != 'text/html' and headers.get('X-Content-Type-Options', '').lower() != 'nosniff':
+        return 'unavailable'
+    return 'healthy' if marker in body else 'unavailable'
+
+
+def check(base, routes=None, timeout=20):
+    """Check all APIs and assets by default. Explicit subsets stay scoped."""
     base = local_origin(base)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    results = []
-    for route in routes:
-        _need(route in ROUTES)
+    results, assets = [], []
+    for route in (ROUTES + tuple(ASSETS) if routes is None else routes):
+        static = route in ASSETS
+        _need(static or route in ROUTES)
         start = time.monotonic()
         try:
-            url = base + '/api' + route
+            url = base + route if static else base + '/api' + route
             if route in ('/leisure', '/reply-times'):
                 url = urllib.request.Request(url, headers={'Referer':base + '/lanya-panel.html',
                     'X-Lanya-Panel':'operator','Sec-Fetch-Site':'same-origin','Sec-Fetch-Dest':'empty'})
             with opener.open(url, timeout=timeout) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
                 _need(response.status == 200 and len(raw) <= 8 * 1024 * 1024)
-            state = validate(route, json.loads(raw))
+                state = _asset_state(route, response.headers, raw) if static else validate(route, json.loads(raw))
+        except urllib.error.HTTPError as error:
+            error.close()
+            state = 'unavailable'
         except Exception:
             # No raw exception, URL, account, file path, text or HTTP body escapes.
             state = 'unavailable'
-        results.append(dict(route=route, state=state, seconds=round(time.monotonic() - start, 4)))
+        target = assets if static else results
+        target.append(dict(route=route, state=state, seconds=round(time.monotonic() - start, 4)))
     return dict(schema='panel-health/v1', read_only=True,
-                ok=all(row['state'] != 'unavailable' for row in results), checks=results)
+                ok=all(row['state'] != 'unavailable' for row in results + assets), checks=results, assets=assets)
 
 
 def main():
@@ -246,7 +275,7 @@ def main():
     try:
         report = check(args.base_url)
     except (ValueError, TypeError):
-        report = dict(schema='panel-health/v1', ok=False, error='invalid_local_origin', read_only=True, checks=[])
+        report = dict(schema='panel-health/v1', ok=False, error='invalid_local_origin', read_only=True, checks=[], assets=[])
     print(json.dumps(report, ensure_ascii=True))
     return 0 if report['ok'] else 1
 

@@ -12,7 +12,38 @@ import panel_health as health
 
 
 class PanelHealthTests(unittest.TestCase):
+    def test_control_script_requires_javascript_mime_body_and_nosniff(self):
+        name='/qq-backend.js'
+        good={'Content-Type':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'}
+        marker=health.ASSETS[name][1]
+        for mime in ('text/javascript', 'application/javascript', 'TEXT/JAVASCRIPT; charset=UTF-8'):
+            self.assertEqual(health._asset_state(name,{**good,'Content-Type':mime},marker),'healthy')
+        for headers,content in [({**good,'Content-Type':'text/plain'},marker),
+                                ({'Content-Type':'text/javascript'},marker),
+                                (good,b''),(good,b'<html>not the script</html>')]:
+            self.assertEqual(health._asset_state(name,headers,content),'unavailable')
+
+    def test_static_error_fails_full_report_without_echoing_data(self):
+        opener=mock.MagicMock()
+        response=opener.open.return_value.__enter__.return_value
+        response.status=200
+        response.headers={'Content-Type':'text/plain','X-Content-Type-Options':'nosniff'}
+        response.read.return_value=b'PRIVATE TEXT function loadQQBackendPage('
+        with mock.patch.object(health.urllib.request,'build_opener',return_value=opener), \
+                mock.patch.object(health,'ROUTES',()):
+            report=health.check('http://127.0.0.1:19388')
+            self.assertFalse(report['ok'])
+            self.assertEqual(report['checks'],[])
+            self.assertEqual({r['route'] for r in report['assets']},set(health.ASSETS))
+            self.assertNotIn('PRIVATE',json.dumps(report))
+            self.assertEqual(opener.open.call_count,len(health.ASSETS))
+            for call in opener.open.call_args_list:
+                self.assertIn(call.args[0],['http://127.0.0.1:19388'+r for r in health.ASSETS])
+            with self.assertRaises(ValueError):
+                health.check('http://127.0.0.1:19388',routes=['/unlisted.js'])
+
     def test_feature_routes_do_not_trust_http_success_alone(self):
+        self.assertEqual(len(health.ROUTES),len(set(health.ROUTES)))
         for route in ('/autonomy', '/voice-status', '/android/status', '/memory/owners',
                       '/memory/search?limit=1', '/memory/graph', '/memory/corpus'):
             self.assertIn(route, health.ROUTES)
@@ -123,6 +154,20 @@ class PanelHealthTests(unittest.TestCase):
             result=health.check('http://127.0.0.1:19388',routes=['/bili'])
         self.assertFalse(result['ok']);self.assertEqual(result['checks'][0]['state'],'unavailable')
         self.assertNotIn('PRIVATE',json.dumps(result));self.assertEqual(opener.open.call_count,1)
+
+    def test_missing_asset_closes_error_body_without_following_redirects(self):
+        origin='http://127.0.0.1:19388'
+        route='/qq-backend.js'
+        body=io.BytesIO(b'PRIVATE BODY')
+        error=health.urllib.error.HTTPError(origin+route,302,'PRIVATE NOTE',{},body)
+        opener=mock.Mock()
+        opener.open.side_effect=error
+        with mock.patch.object(health.urllib.request,'build_opener',return_value=opener):
+            result=health.check(origin,routes=[route])
+        self.assertTrue(body.closed)
+        self.assertFalse(result['ok'])
+        self.assertNotIn('PRIVATE',json.dumps(result))
+        self.assertIsNone(health._NoRedirect().redirect_request(None,None,302,'',{},'https://example.invalid/'))
 
 
 if __name__=='__main__':unittest.main()

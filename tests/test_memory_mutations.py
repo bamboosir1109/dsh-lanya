@@ -3,6 +3,7 @@ import ast
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
 import hashlib
+from http.server import SimpleHTTPRequestHandler
 import importlib.util
 import io
 import json
@@ -263,7 +264,7 @@ class MemoryMutationTests(unittest.TestCase):
                  and node.name in ("Handler", "memory_mutation", "memory_owner_choices")]
         conf = types.SimpleNamespace(work_dir=lambda: str(self.root / "configured"),
                                      get=lambda key, default="": "Fixture-Preset" if key == "decisions.agentPreset" else default)
-        namespace = dict(SimpleHTTPRequestHandler=object, urlparse=urlparse, json=json,
+        namespace = dict(SimpleHTTPRequestHandler=SimpleHTTPRequestHandler, urlparse=urlparse, json=json,
                          project_conf=conf, MEMENTO_DB=str(self.db))
         with mock.patch.dict(sys.modules, {"memory_mutations": self.mod, "memory_context": self.context}):
             exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)

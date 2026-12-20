@@ -1,7 +1,9 @@
 """Isolated operator surface. No live config, desktop handoff or real application grant."""
 from http.server import ThreadingHTTPServer
+from contextlib import contextmanager
 import importlib.util
 import json
+import mimetypes
 from pathlib import Path
 import sys
 import tempfile
@@ -46,6 +48,14 @@ def test_host(root):
 test_host.__test__=False
 
 
+@contextmanager
+def wrong_host_types():
+    # Python 3.13+ uses guess_file_type. Older releases call guess_type.
+    with patch.object(mimetypes, 'guess_file_type', return_value=('text/plain', None), create=True), \
+            patch.object(mimetypes, 'guess_type', return_value=('text/plain', None)):
+        yield
+
+
 class OperatorTest(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
@@ -53,6 +63,7 @@ class OperatorTest(unittest.TestCase):
         root=Path(temp.name)
         self.store=Store(root,key("home"),now=instant)
         pages=root/"pages"
+        self.pages=pages
         pages.mkdir()
         (pages/"lanya-panel.html").write_bytes((ROOT/"panel"/"panel.html").read_bytes())
         (pages/"game.html").write_text("<!doctype html><p>Play</p>",encoding="utf8")
@@ -111,6 +122,71 @@ class OperatorTest(unittest.TestCase):
             self.assertEqual(self.post(dict(action="open_pad",revision=1),info["proof"])[0],409)
             launch.assert_not_called()
         self.assertTrue(self.post(dict(action="stop",revision=0),info["proof"])[1]["leisure"]["settings"]["paused"])
+
+    def install_browser_assets(self):
+        for name in ("qq-backend.js","theme-light.css","phone.html"):
+            (self.pages/name).write_bytes((ROOT/"panel"/name).read_bytes())
+        (self.pages/"2048").mkdir()
+        for name in ("index.html","game.js","app.js"):
+            (self.pages/"2048"/name).write_bytes((ROOT/"games"/"2048"/name).read_bytes())
+
+    def test_static_health_detects_missing_script_and_ignores_wrong_host_mime(self):
+        import panel_health
+        report=panel_health.check(self.origin,routes=["/qq-backend.js"])
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["assets"][0]["state"],"unavailable")
+        self.install_browser_assets()
+        with wrong_host_types():
+            report=panel_health.check(self.origin,routes=panel_health.ASSETS)
+            self.assertTrue(report["ok"],report)
+            self.assertEqual(len(report["assets"]),7)
+            self.assertEqual(report["checks"],[])
+            with urlopen(self.origin+"/qq-backend.js?v=fixture",timeout=3) as r:
+                self.assertEqual(r.headers.get_content_type(),"text/javascript")
+                self.assertEqual(r.headers["X-Content-Type-Options"],"nosniff")
+                self.assertIn("no-store",r.headers["Cache-Control"])
+
+    @unittest.skipIf(sync_playwright is None,"requires Playwright with Chromium")
+    def test_browser_uses_qq_selector_and_game_even_with_bad_host_types(self):
+        self.install_browser_assets()
+        with sync_playwright() as p:
+            if not Path(p.chromium.executable_path).exists():
+                self.skipTest("Playwright Chromium is not installed")
+            browser=p.chromium.launch(headless=True)
+            try:
+                page=browser.new_page()
+                page.set_default_timeout(7000)
+                writes=[]
+                def local(route):
+                    req=route.request
+                    if req.method!="GET":
+                        writes.append(req.method)
+                        return route.abort()
+                    if req.url==self.origin+"/api/qq/backend":
+                        row=dict(name="SnowLuma",provider="snowluma",configured=True)
+                        return route.fulfill(json=dict(ok=True,backend=dict(
+                            selected="snowluma",revision="fixture",providers=[row],runtime_guard=dict(ready=True))))
+                    if req.url.startswith(self.origin+"/"):
+                        return route.continue_()
+                    route.abort()
+                page.route("**/*",local)
+                with wrong_host_types():
+                    page.goto(self.origin+"/lanya-panel.html#/system")
+                    page.locator("#qqBackendConfigured").filter(has_text="SnowLuma").wait_for()
+                    self.assertEqual(page.locator("#qqBackendSelect").input_value(),"snowluma")
+                    self.assertTrue(page.locator("#qqBackendApply").is_disabled())
+                    self.assertIn("已就绪",page.locator("#qqBackendChoice").inner_text())
+                    page.goto(self.origin+"/2048/")
+                    page.locator('#status[data-state="playing"]').wait_for()
+                    self.assertEqual(page.locator("#board [data-value]").count(),16)
+                    for direction in ("left","right"):
+                        page.locator('[data-direction="'+direction+'"]').click()
+                        if page.locator("#status").get_attribute("data-moves")=="1":
+                            break
+                    self.assertEqual(page.locator("#status").get_attribute("data-moves"),"1")
+                    self.assertEqual(writes,[])
+            finally:
+                browser.close()
 
     def test_operator_and_game_are_separate(self):
         for url,expected in (("/","frame-ancestors 'none'"),("/game.html","sandbox allow-scripts")):

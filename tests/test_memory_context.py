@@ -2,6 +2,7 @@
 import ast
 import contextlib
 import hashlib
+from http.server import SimpleHTTPRequestHandler
 import importlib.util
 import io
 import json
@@ -94,7 +95,7 @@ class MemoryContextTests(unittest.TestCase):
         names = {"memory_owner_choices", "memory_maintenance", "Handler"}
         nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))
                  and node.name in names]
-        namespace = dict(SimpleHTTPRequestHandler=object, urlparse=urlparse, parse_qs=parse_qs,
+        namespace = dict(SimpleHTTPRequestHandler=SimpleHTTPRequestHandler, urlparse=urlparse, parse_qs=parse_qs,
                          MEMENTO_DB=str(self.db), json=json, project_conf=sys.modules["project_conf"])
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
         handler = object.__new__(namespace["Handler"])

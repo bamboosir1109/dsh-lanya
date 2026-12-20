@@ -1975,6 +1975,14 @@ def task_display(mode):
 
 class Handler(SimpleHTTPRequestHandler):
     server_version = "LanyaPanel/1.0"
+    # File associations on Windows can map .js to text/plain. Keep nosniff
+    # and the sandbox intact; pin the types used by the shipped web pages.
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".html": "text/html",
+        ".css": "text/css",
+        ".js": "text/javascript",
+    }
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=ROOT, **kw)
