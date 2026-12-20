@@ -16,6 +16,7 @@ const VERDICTS = new Set(['reply', 'silence', 'resume', 'defer', 'idle', 'tool_a
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const acknowledgeBatch = Symbol('acknowledgeBatch')
+const groupedState = Symbol('groupedState')
 const inspectState = Symbol('inspectState')
 const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value)
 const CONTACT_INTERVAL_MS = 60 * 60_000
@@ -179,7 +180,14 @@ function safeUnlinkOwned(file, contents) {
   }
 }
 
-function createOwnerCandidate(target, contents) {
+// fsync can stall for seconds on a busy volume. Only the explicit commit
+// immediately before transport must stay synchronous on the event loop.
+const flush = fd => new Promise((resolve, reject) => {
+  fs.fsync(fd, error => error ? reject(error) : resolve())
+})
+const policyTurns = new Map()
+
+async function createOwnerCandidate(target, contents) {
   // Publish a complete owner with linkSync, never an empty wx-created lock.
   // An interruption before publication leaves only this unique inert file;
   // after publication the normal dead-owner recovery can identify the owner.
@@ -189,7 +197,7 @@ function createOwnerCandidate(target, contents) {
     fd = fs.openSync(candidate, 'wx', 0o600)
     created = true
     fs.writeFileSync(fd, contents)
-    fs.fsyncSync(fd)
+    await flush(fd)
     fs.closeSync(fd); fd = undefined
     return candidate
   } catch (error) {
@@ -205,11 +213,54 @@ function removeOwnerCandidate(candidate) {
   try { fs.unlinkSync(candidate) } catch (error) { if (error.code !== 'ENOENT') throw error }
 }
 
+// stateFile also identifies the bot's inbox, intents and diagnostics. Only the
+// hot ledger and its lock can move. An untrusted state file is never a path
+// selector: both paths and the fresh binding ID come from local configuration.
+function policyLocation(stateFile, policyLedger) {
+  if (typeof stateFile !== 'string' || !stateFile.trim()) throw new PolicyStateError('stateFile is required')
+  const anchor = path.resolve(stateFile)
+  if (policyLedger === undefined) return { file: anchor }
+  if (!plain(policyLedger) || typeof policyLedger.id !== 'string' || !/^[a-f0-9]{32}$/.test(policyLedger.id) ||
+      typeof policyLedger.file !== 'string' || !path.isAbsolute(policyLedger.file) || !path.isAbsolute(stateFile)) {
+    throw new PolicyStateError('Expected a pinned per-bot policy ledger')
+  }
+  const file = path.resolve(policyLedger.file)
+  if (!path.relative(anchor, file)) throw new PolicyStateError('Ledger requires a distinct file')
+  const binding = createHash('sha256').update(JSON.stringify([policyLedger.id, anchor, file])).digest('hex')
+  const marker = { version: 'lanya-policy-anchor-v1', ledgerBinding: binding }
+  function verify() {
+    for (const name of [anchor, file]) {
+      const info = fs.lstatSync(name)
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 ||
+          path.relative(fs.realpathSync(name), name)) throw new PolicyStateError('Ledger requires two ordinary private files')
+    }
+    const pinned = JSON.parse(fs.readFileSync(anchor, 'utf8'))
+    if (!plain(pinned) || Object.keys(pinned).length !== 2 ||
+        pinned.version !== marker.version || pinned.ledgerBinding !== binding) {
+      throw new PolicyStateError('Policy ledger anchor mismatch')
+    }
+  }
+  return { file, binding, marker, verify }
+}
+
+// Pure conversion for a stopped-writer migration. It neither reads from disk
+// nor changes a config. Reverse conversion always consumes the latest ledger.
+export function preparePolicyLedger({ stateFile, policyLedger, state, restore = false } = {}) {
+  const { binding, marker } = policyLocation(stateFile, policyLedger)
+  if (!binding || typeof restore !== 'boolean' || validateState(state).ledgerBinding !== (restore ? binding : undefined)) {
+    throw new PolicyStateError('Policy ledger binding mismatch')
+  }
+  const ledger = clone(state)
+  if (restore) delete ledger.ledgerBinding
+  else ledger.ledgerBinding = binding
+  return { marker, ledger }
+}
+
 /** Diagnose a lock and its exact recovery claim without changing policy JSON.
  *
- * const preview = repairPolicyLocks({ stateFile })
+ * const preview = repairPolicyLocks({ stateFile, policyLedger })
  * // STOP every writer of this bot/role, then inspect/repeat the preview.
- * repairPolicyLocks({ stateFile, apply: true, writersStopped: true,
+ * repairPolicyLocks({ stateFile, policyLedger, apply: true, writersStopped: true,
  *   expectedFingerprint: preview.fingerprint })
  *
  * writersStopped is an operator precondition, NOT an automatic proof that no
@@ -219,10 +270,10 @@ function removeOwnerCandidate(candidate) {
  * Only preview-matched ordinary lock/claim files with confirmed dead owners
  * may be unlinked. No glob, recursive deletion, state reset or JSON rewrite.
  */
-export function repairPolicyLocks({ stateFile, apply = false, writersStopped = false,
+export function repairPolicyLocks({ stateFile, policyLedger, apply = false, writersStopped = false,
   expectedFingerprint, isOwnerAlive = ownerAlive } = {}) {
-  if (typeof stateFile !== 'string' || !stateFile.trim()) throw new PolicyStateError('stateFile is required')
-  const file = path.resolve(stateFile)
+  const { file, verify } = policyLocation(stateFile, policyLedger)
+  verify?.()
   const lock = file + '.lock'
   const hash = (value) => createHash('sha256').update(value).digest('hex')
   const identity = (info) => [info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].map(String)
@@ -282,10 +333,10 @@ export function repairPolicyLocks({ stateFile, apply = false, writersStopped = f
  * lock while waiting for a network acknowledgement. Injected stores must obey
  * that same contract; callbacks must never return promises.
  */
-export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retryMs = 10,
+export function createJsonPolicyStorage({ stateFile, policyLedger, lockTimeoutMs = 2500, retryMs = 10,
   isOwnerAlive = ownerAlive } = {}) {
-  if (typeof stateFile !== 'string' || !stateFile.trim()) throw new PolicyStateError('stateFile is required')
-  const file = path.resolve(stateFile)
+  const { file, binding, verify } = policyLocation(stateFile, policyLedger)
+  let baseline
   const lock = file + '.lock'
 
   function ordinary(fileName) {
@@ -295,7 +346,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
     } catch (error) { if (error.code !== 'ENOENT') throw error }
   }
 
-  function reclaimDeadLock() {
+  async function reclaimDeadLock() {
     // A per-owner recovery claim prevents two reclaimers deleting a fresh lock
     // after they both observed the same dead owner. Unknown/corrupt owners stay.
     ordinary(lock)
@@ -304,7 +355,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
     if (!Number.isSafeInteger(owner?.pid) || owner.pid <= 0 || !identifier(owner.nonce) || isOwnerAlive(owner.pid)) return
     const claim = lock + '.reclaim-' + createHash('sha256').update(contents).digest('hex')
     const ours = JSON.stringify({ pid: process.pid, nonce: randomUUID() })
-    const candidate = createOwnerCandidate(claim, ours)
+    const candidate = await createOwnerCandidate(claim, ours)
     let claimed = false
     const errors = []
     try {
@@ -324,11 +375,12 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
     }
   }
 
-  async function acquire() {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    const start = Date.now()
-    const contents = JSON.stringify({ pid: process.pid, nonce: randomUUID() })
-    const candidate = createOwnerCandidate(lock, contents)
+  function assertOwner(contents) {
+    ordinary(lock)
+    if (fs.readFileSync(lock, 'utf8') !== contents) throw new PolicyStateError('Lost policy lock ownership')
+  }
+
+  async function acquire(candidate, contents, start) {
     let published = false, acquireError
     try {
       for (;;) {
@@ -339,7 +391,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
           // Windows can report access denied while another process is closing a
           // deleted file. Wait within the same bound; permission failures never
           // establish a dead owner and must not trigger lock reclamation.
-          if (!windowsPendingDelete) reclaimDeadLock()
+          if (!windowsPendingDelete) await reclaimDeadLock()
           if (Date.now() - start >= lockTimeoutMs) {
             const unavailable = new PolicyStateError('Decision state lock unavailable; inspect repairPolicyLocks before stopped-writer repair')
             unavailable.code = 'POLICY_LOCK_UNAVAILABLE'
@@ -367,70 +419,178 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
     }
   }
 
+  // One FIFO per path in this module. A small window of unpublished owners may
+  // flush concurrently. Linking a lock and reading the latest committed bytes
+  // still wait for the prior release, including when preparation failed.
+  async function locked(action, batch) {
+    const start = Date.now()
+    const contents = JSON.stringify({ pid: process.pid, nonce: randomUUID() })
+    if (!verify) fs.mkdirSync(path.dirname(file), { recursive: true })
+    const queue = policyTurns.get(file) ?? []
+    const previous = queue.at(-1), backlog = queue.at(-4)
+    let finish
+    queue.push({ done: new Promise(resolve => { finish = resolve }), batch })
+    policyTurns.set(file, queue)
+    try {
+      if (backlog) await backlog.done
+      if (batch?.times) batch.times.push(Date.now())
+      let candidate
+      try { candidate = await createOwnerCandidate(lock, contents) }
+      finally {
+        if (batch?.times) batch.times.push(Date.now())
+        if (previous) await previous.done
+      }
+      if (batch?.times) batch.times.push(Date.now())
+      const release = await acquire(candidate, contents, start)
+      try {
+        assertOwner(contents)
+        if (batch) batch.sealed = true
+        if (batch?.times) batch.times.push(Date.now())
+        return await action(contents)
+      } finally {
+        baseline = undefined
+        release()
+      }
+    } finally {
+      queue.shift()
+      if (!queue.length) policyTurns.delete(file)
+      finish()
+    }
+  }
+
+  function validated(state) {
+    if (validateState(state).ledgerBinding !== binding) throw new PolicyStateError('Policy ledger binding mismatch')
+    return state
+  }
+
   function read() {
     ordinary(file)
-    try { return validateState(JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))) } catch (error) {
-      if (error.code === 'ENOENT') return { version: VERSION, scopes: {} }
+    try {
+      verify?.()
+      const bytes = fs.readFileSync(file, 'utf8')
+      if (binding) baseline = bytes
+      return validated(JSON.parse(bytes.replace(/^\uFEFF/, '')))
+    } catch (error) {
+      if (!binding && error.code === 'ENOENT') return { version: VERSION, scopes: {} }
       if (error instanceof PolicyStateError) throw error
       throw new PolicyStateError('Decision state unreadable/corrupt; refusing to assume open')
     }
   }
 
-  function persist(serialized) {
+  function persist(serialized, contents, immediate = false) {
     ordinary(file)
     const temp = file + '.tmp-' + process.pid + '-' + randomUUID()
-    let fd
-    let created = false
-    try {
-      fd = fs.openSync(temp, 'wx', 0o600)
-      created = true
-      fs.writeFileSync(fd, serialized + '\n', 'utf8')
-      fs.fsyncSync(fd)
+    let fd = fs.openSync(temp, 'wx', 0o600)
+    function publish() {
       fs.closeSync(fd); fd = undefined
+      assertOwner(contents)
+      ordinary(file)
+      if (binding) {
+        verify()
+        if (fs.readFileSync(file, 'utf8') !== baseline) throw new PolicyStateError('Policy ledger changed during commit')
+      }
       fs.renameSync(temp, file)
-    } finally {
-      if (fd !== undefined) fs.closeSync(fd)
-      if (created) {
-        try { fs.unlinkSync(temp) } catch (error) { if (error.code !== 'ENOENT') throw error }
+      if (binding) baseline = serialized + '\n'
+    }
+    function failed(error) {
+      try { if (fd !== undefined) fs.closeSync(fd) } finally {
+        try { fs.unlinkSync(temp) } catch (cleanup) { if (cleanup.code !== 'ENOENT') throw cleanup }
+      }
+      throw error
+    }
+    try {
+      fs.writeFileSync(fd, serialized + '\n', 'utf8')
+      if (!immediate) return flush(fd).then(publish).catch(failed)
+      fs.fsyncSync(fd)
+      publish()
+    } catch (error) { failed(error) }
+  }
+
+  // Only internal synchronous work on distinct scopes may share an atomic
+  // publication. Never collect more work after entry or wait to fill a group.
+  // A different store, method, repeated scope or independent transaction is a
+  // barrier. A failed shared flush is never reported as a successful admission.
+  async function grouped(phase, scope, fn, report) {
+    const started = Date.now()
+    let batch = policyTurns.get(file)?.at(-1)?.batch
+    if (batch?.store !== grouped || batch.sealed || batch.phase !== phase ||
+        batch.jobs.size >= 4 || batch.jobs.has(scope)) {
+      batch = { store: grouped, phase, jobs: new Map(), times: phase === 'receive' ? [] : null }
+      batch.result = locked(async contents => {
+        const view = phase === 'read'
+        let state = read()
+        const original = view ? null : JSON.stringify(state)
+        let saved = original
+        for (const job of batch.jobs.values()) {
+          try {
+            job.value = job.fn(state)
+            if (job.value && typeof job.value.then === 'function') throw new PolicyStateError('Storage callbacks must be synchronous')
+            if (!view) saved = JSON.stringify(validated(state))
+          } catch (error) {
+            // A validation failure (e.g. exhausted scope) must not consume
+            // another caller's revision or leave a partly mutated scope.
+            job.error = error
+            if (!view) state = JSON.parse(saved)
+          }
+        }
+        if (batch.times) batch.times.push(Date.now())
+        if (saved !== original) await persist(saved, contents)
+        if (batch.times) batch.times.push(Date.now())
+      }, batch)
+    }
+    const job = { fn }
+    batch.jobs.set(scope, job)
+    await batch.result
+    if ('error' in job) throw job.error
+    if (batch.times && typeof report === 'function') {
+      // Late joiners pay only the part of a shared wait they actually saw.
+      const ticks = batch.times
+      if (ticks.length === 6 && ticks.every((t, i) => !i || t >= ticks[i-1]) && ticks[3] >= started) {
+        const [begin, ready, head, acquired, prepared, stored] = ticks.map(t => Math.max(t, started))
+        try {
+          report({ policy_queue_ms: begin - started + head - ready, policy_owner_ms: ready - begin,
+            policy_lock_ms: acquired - head, policy_prepare_ms: prepared - acquired, policy_save_ms: stored - prepared })
+        } catch { /* A timing observer cannot change the transaction. */ }
       }
     }
+    return job.value
   }
 
   return {
+    [groupedState]: grouped,
     // Read-only projections are internal. Each one still takes the cross-
     // process lock and validates all scopes on fresh bytes. No cached permit
     // or caller-supplied callback can skip the mutation/commit contract.
-    async [inspectState](fn) {
-      const release = await acquire()
-      try { return fn(read()) } finally { release() }
+    [inspectState](fn) {
+      return locked(() => fn(read()))
     },
-    async [acknowledgeBatch](fn) {
-      const release = await acquire()
-      try {
+    [acknowledgeBatch](fn) {
+      return locked(async contents => {
         const state = read()
         // This callback only removes matched observations. An empty match
         // leaves the already validated state untouched.
         const results = fn(state)
-        if (results.some(result => result.acknowledged === true)) persist(JSON.stringify(validateState(state)))
+        if (results.some(result => result.acknowledged === true)) await persist(JSON.stringify(validated(state)), contents)
         return results
-      } finally { release() }
+      })
     },
-    async transact(fn) {
-      const release = await acquire()
-      try {
+    transact(fn) {
+      return locked(async contents => {
         const state = read()
-        let committed = JSON.stringify(state)
+        let committed = JSON.stringify(state), active = true
         const commit = () => {
-          const next = JSON.stringify(validateState(state))
-          persist(next)
+          if (!active) throw new PolicyStateError('Commit requires an active storage callback')
+          const next = JSON.stringify(validated(state))
+          persist(next, contents, true)
           committed = next
         }
-        const result = fn(state, commit)
+        let result
+        try { result = fn(state, commit) } finally { active = false }
         if (result && typeof result.then === 'function') throw new PolicyStateError('Storage callbacks must be synchronous')
-        const next = JSON.stringify(validateState(state))
-        if (next !== committed) persist(next)
+        const next = JSON.stringify(validated(state))
+        if (next !== committed) await persist(next, contents)
         return result
-      } finally { release() }
+      })
     },
   }
 }
@@ -440,7 +600,7 @@ export function createJsonPolicyStorage({ stateFile, lockTimeoutMs = 2500, retry
  * tool_action means an internal/non-communication action. QQ media/forward/raw
  * sends MUST be classified media/forward/api, even when invoked by a tool.
  */
-export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxInbound = 512,
+export function createDecisionPolicy({ stateFile, policyLedger, storage, now = Date.now, maxInbound = 512,
   maxDeliveries = 512, maxScopes = 256, maxObservations = 256, ticketTtlMs = 300_000,
   autonomousPrivateScope } = {}) {
   if (typeof stateFile !== 'string' || !stateFile.trim()) throw new PolicyStateError('stateFile is required')
@@ -449,7 +609,8 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
   for (const value of [maxInbound, maxDeliveries, maxScopes, maxObservations, ticketTtlMs]) {
     if (!Number.isSafeInteger(value) || value < 1) throw new PolicyStateError('Policy limits must be positive integers')
   }
-  const store = storage || createJsonPolicyStorage({ stateFile })
+  if (storage && policyLedger !== undefined) throw new PolicyStateError('A pinned ledger requires built-in storage')
+  const store = storage || createJsonPolicyStorage({ stateFile, policyLedger })
   if (typeof store.transact !== 'function') throw new PolicyStateError('storage.transact is required')
   // The built-in store validates on read. Supplied stores still use the
   // original checked transaction, including for read-only requests.
@@ -457,6 +618,9 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
     ? fn => store.transact((state, commit) => { validateState(state); return fn(state, commit) })
     : fn => store.transact(fn)
   const inspect = storage ? transaction : fn => store[inspectState](fn)
+
+  const scoped = (phase, scope, fn, report) => storage || !phase
+    ? transaction(fn) : store[groupedState](phase, scope, fn, report)
 
   function scopeState(state, scope, create = false) {
     canonicalScope(scope)
@@ -520,29 +684,31 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
         ...(scope.startsWith('private:') ? privateContactState(scopeState(state, scope), now(), undefined, scope === autonomousPrivateScope)
           : { allowed: true, reason: 'group_not_private_contact_limited' }) }))
     },
-    async recordInbound(event) {
+    async recordInbound(event, report) {
       if (!plain(event)) throw new PolicyStateError('Trusted inbound metadata is required')
       const scope = canonicalScope(event.scope)
-      if (!identifier(event.messageId) || typeof event.sender !== 'string' || !/^[1-9][0-9]*$/.test(event.sender) ||
-          typeof event.controlAllowed !== 'boolean' || (event.quoted !== undefined && typeof event.quoted !== 'boolean')) {
+      // The bridge may reuse its event object while a disk flush is pending.
+      const { messageId, sender, controlAllowed, quoted, origin } = event
+      if (!identifier(messageId) || typeof sender !== 'string' || !/^[1-9][0-9]*$/.test(sender) ||
+          typeof controlAllowed !== 'boolean' || (quoted !== undefined && typeof quoted !== 'boolean')) {
         throw new PolicyStateError('Invalid inbound identity/ACL metadata')
       }
-      if (scope.startsWith('private:') && scope.slice(8) !== event.sender) throw new PolicyStateError('Private sender/scope mismatch')
-      if (event.origin !== 'live') return { accepted: false, reason: 'not_live', scope }
-      return transaction((state) => {
+      if (scope.startsWith('private:') && scope.slice(8) !== sender) throw new PolicyStateError('Private sender/scope mismatch')
+      if (origin !== 'live') return { accepted: false, reason: 'not_live', scope }
+      return scoped('receive', scope, (state) => {
         const current = scopeState(state, scope, true)
-        const seen = current.seen.find((entry) => entry.messageId === event.messageId && (entry.origin || 'live') === 'live')
+        const seen = current.seen.find((entry) => entry.messageId === messageId && (entry.origin || 'live') === 'live')
         if (seen) return { accepted: false, reason: 'duplicate', scope, revision: seen.revision }
         if (!Number.isSafeInteger(current.revision + 1)) throw new PolicyStateError('Revision exhausted')
         current.revision += 1
         current.lastLiveRevision = current.revision
         current.updatedAt = now()
-        current.current = { messageId: event.messageId, sender: event.sender, controlAllowed: event.controlAllowed,
-          origin: 'live', quoted: event.quoted === true, decided: false, ticket: null }
-        current.seen.push({ messageId: event.messageId, origin: 'live', revision: current.revision, at: now() })
+        current.current = { messageId, sender, controlAllowed,
+          origin: 'live', quoted: quoted === true, decided: false, ticket: null }
+        current.seen.push({ messageId, origin: 'live', revision: current.revision, at: now() })
         current.seen = current.seen.slice(-maxInbound)
-        return { accepted: true, scope, revision: current.revision, messageId: event.messageId, mode: current.mode }
-      })
+        return { accepted: true, scope, revision: current.revision, messageId, mode: current.mode }
+      }, report)
     },
 
     /** Persist only the verified current live input, not the diagnostic log or
@@ -557,7 +723,7 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
       }
       const evidence = clone({ owner, text, at: now(), attempted: false,
         ...(nativePending && { nativePending }) })
-      return transaction(state => {
+      return scoped('review', scope, state => {
         const current = scopeState(state, scope)
         if (!current || current.revision !== expectedRevision || current.current?.messageId !== messageId ||
             current.current.origin !== 'live') return false
@@ -822,7 +988,7 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
       if (nextReviewAt !== null && (!Number.isSafeInteger(nextReviewAt) || nextReviewAt < now() + 60_000 || nextReviewAt > now() + 7 * 86400_000)) {
         throw new PolicyStateError('next_review_at must be an integer between one minute and seven days ahead')
       }
-      return transaction((state) => {
+      return scoped(verdict === 'reply' ? 'reply' : null, scope, (state) => {
         const current = scopeState(state, scope)
         if (!current || current.revision !== expectedRevision || current.current?.messageId !== messageId) {
           return { accepted: false, reason: 'stale_revision' }
@@ -859,11 +1025,13 @@ export function createDecisionPolicy({ stateFile, storage, now = Date.now, maxIn
       })
     },
 
-    async check(ticket, options = {}) { return inspect((state) => inspectTicket(state, ticket, options)) },
+    async check(ticket, options = {}) {
+      return scoped('read', ticket?.scope, state => inspectTicket(state, ticket, options))
+    },
 
     async snapshot(scope) {
       canonicalScope(scope)
-      return inspect((state) => clone(scopeState(state, scope) || null))
+      return scoped('read', scope, state => clone(scopeState(state, scope) || null))
     },
 
     /** Local plan/proposal publication only. Hold the existing revision lock

@@ -269,7 +269,8 @@ class OperatorTest(unittest.TestCase):
                 now=int(time.time()*1000)
                 events=[dict(phase='received',at=now-3900,reason='group',device='android'),
                         dict(phase='admitted',at=now-2900,direct_at=True,backend_wait_ms=10,inbound_prepare_ms=990,
-                             bridge_prepare_ms=50,admission_wait_ms=300,context_prepare_ms=100,policy_record_ms=540),
+                             bridge_prepare_ms=50,admission_wait_ms=300,context_prepare_ms=100,policy_record_ms=540,
+                             policy_queue_ms=90,policy_owner_ms=110,policy_lock_ms=13,policy_prepare_ms=16,policy_save_ms=310),
                         dict(phase='claimed',at=now-2600),dict(phase='step_ready',at=now-2400),
                         dict(phase='decision',at=now-1040, verdict='reply'),
                         dict(phase='delivery',at=now-500,status='sent')]
@@ -280,6 +281,9 @@ class OperatorTest(unittest.TestCase):
                 panel=page.locator("#replyTimes")
                 panel.get_by_text("3.40 秒",exact=True).wait_for()
                 self.assertIn("写入状态 540 毫秒",panel.inner_text())
+                self.assertIn("本机排队 90 毫秒",panel.inner_text())
+                self.assertIn("保存状态 310 毫秒",panel.inner_text())
+                self.assertIn("其余耗时 1 毫秒",panel.inner_text())
                 self.assertEqual(panel.locator('.reply-legend span').count(),5)
                 page.add_style_tag(content='#replyTimes * {font-size:125% !important}')
                 for width in (1366,900,600,390,320):
@@ -292,6 +296,7 @@ class OperatorTest(unittest.TestCase):
                 panel.locator('[data-lane="friend"]').click()
                 self.assertIn("没有可统计",panel.inner_text())
                 self.assertNotIn("写入状态",panel.inner_text())
+                self.assertNotIn("写入明细",panel.inner_text())
                 failed=self.origin+"/api/reply-times"
                 page.route(failed,lambda r:r.fulfill(status=503,json={"ok":False}))
                 page.evaluate("loadReplyTimes()")

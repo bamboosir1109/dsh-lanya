@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import previousNative from './fixtures/native_idle_wake/native-methods.mjs'
 import currentNative from './fixtures/native_idle_wake/native-v03.mjs'
 import { createSdkInbox } from './sdk_inbox.mjs'
-import { createDecisionPolicy } from '../plugin/lib/decision-policy.js'
+import { createDecisionPolicy, preparePolicyLedger } from '../plugin/lib/decision-policy.js'
 
 if (!vm.SourceTextModule) {
   test('native inbox cases in isolated VM', () => {
@@ -43,7 +43,7 @@ fs.writeFileSync(hostPath, hostSource.replace("{ execFile: deny, spawn: deny }",
 const { nativeHost } = await import(pathToFileURL(hostPath).href)
 let serial = 0
 const defer = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
-async function fixture(t, { admission = true, mislabeledImage = false, contextualGroupScope, burst = true } = {}) {
+async function fixture(t, { admission = true, mislabeledImage = false, contextualGroupScope, burst = true, pinned = false } = {}) {
   const root = path.join(temporary, 'case-' + ++serial), plugin = path.join(root, 'plugin')
   fs.mkdirSync(root)
   const prepare = String.raw`
@@ -91,7 +91,15 @@ for name,raw in p.module_outputs({'stateFile':str(out.parent/'state.json')}).ite
 `
   const built = spawnSync('python', ['-B', '-c', prepare, repo, plugin, admission ? '1' : '0', burst && admission ? '1' : '0'], { encoding: 'utf8', windowsHide: true })
   assert.equal(built.status, 0, built.stderr)
-  fs.writeFileSync(path.join(plugin, 'lib/lanya-policy.config.json'), JSON.stringify({ stateFile: path.join(root, 'state.json'), budgetRuntimeScript: path.join(root, 'inert.py'), contextualGroupScope }))
+  const config = { stateFile: path.join(root, 'state.json'), budgetRuntimeScript: path.join(root, 'inert.py'), contextualGroupScope }
+  if (pinned) {
+    config.policyLedger = { file: path.join(root, 'fast', 'ledger.json'), id: 'a'.repeat(32) }
+    fs.mkdirSync(path.dirname(config.policyLedger.file))
+    const { marker, ledger } = preparePolicyLedger({ ...config, state: { version: 1, scopes: {} } })
+    fs.writeFileSync(config.stateFile, JSON.stringify(marker))
+    fs.writeFileSync(config.policyLedger.file, JSON.stringify(ledger))
+  }
+  fs.writeFileSync(path.join(plugin, 'lib/lanya-policy.config.json'), JSON.stringify(config))
   let nativeMedia
   if (mislabeledImage) {
     fs.mkdirSync(path.join(root,'media'))
@@ -102,8 +110,10 @@ for name,raw in p.module_outputs({'stateFile':str(out.parent/'state.json')}).ite
   const h = await nativeHost(plugin, root, {nativeMedia})
   const { createDecisionPolicy } = await import(pathToFileURL(path.join(plugin, 'lib/lanya-decision-policy.js')).href)
   let clock = Date.parse('2026-11-03T01:00:00Z')
-  h.bridge.lanyaPolicy.now = () => clock
-  h.bridge.lanyaPolicy.policy = createDecisionPolicy({ stateFile: path.join(root, 'state.json'), now: () => clock })
+  if (!pinned) {
+    h.bridge.lanyaPolicy.now = () => clock
+    h.bridge.lanyaPolicy.policy = createDecisionPolicy({ stateFile: config.stateFile, now: () => clock })
+  }
   t.after(() => h.close())
   const pending = [], history = [], events = [], requests = []
   h.agent.status = 'running'
@@ -150,6 +160,22 @@ for name,raw in p.module_outputs({'stateFile':str(out.parent/'state.json')}).ite
   }
   return { ...h, pending, history, requests, start, preStep, end, emitClaim, plugin, advance: ms => { clock += ms } }
 }
+
+test('assembled bridge persists private admission on the pinned volume and times it in the original directory', async t => {
+  const h = await fixture(t, { pinned: true })
+  await h.receive('synthetic private inbound')
+  await Promise.all([...h.bridge.lanyaPolicy.replyReviewWrites])
+  assert.equal(h.pending.length, 1)
+  const read = file => fs.readFileSync(path.join(h.directory, file), 'utf8')
+  assert.equal(JSON.parse(read('state.json')).version, 'lanya-policy-anchor-v1')
+  assert.equal(JSON.parse(read('fast/ledger.json')).scopes[h.chat.chatId].revision, 1)
+  const raw = read('interaction-health.jsonl')
+  assert.doesNotMatch(raw, /synthetic private inbound|ledgerBinding/)
+  const row = raw.trim().split('\n').map(JSON.parse).find(r => r.phase === 'admitted')
+  const ms = ['queue','owner','lock','prepare','save'].map(key => row['policy_' + key + '_ms'])
+  assert.ok(ms.every(v => Number.isSafeInteger(v) && v >= 0))
+  assert.ok(ms.reduce((a, b) => a + b) <= row.policy_record_ms)
+})
 
 async function prepareMissedReply(t) {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy
@@ -754,7 +780,12 @@ test('admission diagnostics separate bridge work, turn order, context and durabl
   const adapter = h.bridge.lanyaPolicy, policy = adapter.policy
   const owner = adapter.trustedOwner.bind(adapter), record = policy.recordInbound
   adapter.trustedOwner = async key => { h.advance(17); return owner(key) }
-  policy.recordInbound = value => { h.advance(41); return record(value) }
+  policy.recordInbound = (value, report) => {
+    h.advance(41)
+    report({ policy_queue_ms: 3, policy_owner_ms: 6, policy_lock_ms: 10, policy_prepare_ms: 1,
+      policy_save_ms: 20, note: 'private-staging-value' })
+    return record(value)
+  }
   const gate = defer()
   adapter.inboundAdmissions.set(scope, gate.promise)
   const inbound = { kind:'group', chatId:scope, messageId:'admission-test', userId:'101', text:'cannot leak this',
@@ -768,10 +799,20 @@ test('admission diagnostics separate bridge work, turn order, context and durabl
   })
   assert.equal((await done).accepted, true)
   const raw = fs.readFileSync(path.join(h.directory, 'interaction-health.jsonl'), 'utf8')
-  assert.doesNotMatch(raw, /cannot leak this|admission-test/)
+  assert.doesNotMatch(raw, /cannot leak this|admission-test|private-staging-value/)
   const row = raw.trim().split('\n').map(JSON.parse).find(r => r.phase === 'admitted')
   assert.deepEqual([row.inbound_prepare_ms, row.bridge_prepare_ms, row.admission_wait_ms, row.context_prepare_ms,
     row.policy_record_ms], [103, 32, 13, 17, 41])
+  assert.deepEqual([row.policy_queue_ms, row.policy_owner_ms, row.policy_lock_ms, row.policy_prepare_ms,
+    row.policy_save_ms], [3, 6, 10, 1, 20])
+  for (const timing of [{ policy_lock_ms: 1 }, { policy_queue_ms: 11, policy_owner_ms: 1, policy_lock_ms: 1,
+    policy_prepare_ms: 0, policy_save_ms: 8 }, { policy_queue_ms: 1, policy_owner_ms: 1,
+    policy_lock_ms: false, policy_prepare_ms: 1, policy_save_ms: 1 }]) {
+    adapter.diagnose(scope, 'invalid-measurement', 'admitted', { policy_record_ms: 20, policyTiming: timing })
+    const line = fs.readFileSync(path.join(h.directory, 'interaction-health.jsonl'), 'utf8').trim().split('\n').at(-1)
+    assert.equal(JSON.parse(line).policy_record_ms, 20)
+    assert.doesNotMatch(line, /policy_(queue|owner|lock|prepare|save)_ms/)
+  }
 })
 
 test('admission commits serialize per scope and a rejected storage call releases its tail', async t => {

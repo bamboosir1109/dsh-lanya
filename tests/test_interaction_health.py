@@ -248,6 +248,28 @@ class InteractionHealthTests(unittest.TestCase):
         self.assertEqual(result['scopes'][0]['counts'], {'superseded_turn': 1, 'delivery_uncertain': 1,
                                                        'ended_without_confirmed_transport': 1})
 
+    def test_policy_timings_require_a_complete_valid_parent_and_numeric_components(self):
+        def latest(components, record=720):
+            fields = dict(schema='qq-interaction/v1', scope='a'*16, input='e'*24)
+            events = [dict(fields, at=100, phase='received', device='idle', reason='private_direct', operator=False),
+                      dict(fields, at=900, phase='admitted', backend_wait_ms=30, inbound_prepare_ms=770,
+                           bridge_prepare_ms=30, admission_wait_ms=10, context_prepare_ms=10,
+                           policy_record_ms=record, **components),
+                      dict(fields, at=1300, phase='delivery', status='sent')]
+            raw = '\n'.join(json.dumps(row) for row in events).encode()
+            return module.summarize(raw, 1400)['channels']['friend']['latest']
+        values = dict(policy_queue_ms=5, policy_owner_ms=200, policy_lock_ms=10, policy_prepare_ms=4, policy_save_ms=500)
+        sample = latest(dict(values, policy_note='private'))
+        self.assertEqual(sample['policy_ms'], dict(queue=5, owner=200, lock=10, prepare=4, save=500, other=1))
+        self.assertNotIn('private', json.dumps(sample))
+        for bad in ({}, dict(values, policy_queue_ms=False), dict(values, policy_owner_ms=202),
+                    dict(values, policy_lock_ms=None), dict(values, policy_save_ms=-1),
+                    dict(values, policy_prepare_ms='4')):
+            entry = latest(bad)
+            self.assertNotIn('policy_ms', entry)
+            self.assertEqual(entry['intake_ms']['policy_record'], 720)
+        self.assertNotIn('policy_ms', latest(values, 721))
+
     def test_reply_timeline_counts_confirmed_inputs_once_and_excludes_unconfirmed_slices(self):
         def row(i, phase, at, **fields):
             return dict(schema='qq-interaction/v1',scope='d'*16,input=f'{i:024x}',phase=phase,at=at,**fields)

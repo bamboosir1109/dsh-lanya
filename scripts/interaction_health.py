@@ -22,6 +22,7 @@ PHASES = {'received', 'not_admitted', 'preparation_failed', 'admitted', 'admissi
           'budget_reserve_retry', 'reply_review_deferred', 'activity_start', 'activity_cancel', 'activity_end'}
 TRANSPORT_FAILURES = ('backend_rejected', 'connection_unavailable', 'ack_timeout', 'unclassified')
 INTAKE_PARTS = ('bridge_prepare', 'admission_wait', 'context_prepare', 'policy_record')
+POLICY_PARTS = ('queue', 'owner', 'lock', 'prepare', 'save')
 INTAKE_STAGES = ('backend_wait', 'inbound_prepare', *INTAKE_PARTS, 'compaction')
 
 
@@ -87,6 +88,13 @@ def _reply_sample(events, received, admitted, sent, device, intake):
     sample = dict(received_at=start, elapsed_ms=sent-start, device=device, parts_ms=None)
     if intake is not None:
         sample['intake_ms'] = intake
+        # Only expose a full breakdown within this admission. Prior versions
+        # and interrupted clocks have no reliable storage-level measurements.
+        policy = {key: admitted.get('policy_' + key + '_ms') for key in POLICY_PARTS}
+        total = intake['policy_record']
+        if (all(type(v) is int and 0 <= v <= 300_000 for v in policy.values())
+                and sum(policy.values()) <= total):
+            sample['policy_ms'] = dict(policy, other=total-sum(policy.values()))
     times = [start, admitted['at']]
     for phase in ('claimed','step_ready','decision'):
         stamp = next((event['at'] for event in events if event['phase'] == phase

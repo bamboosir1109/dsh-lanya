@@ -2301,6 +2301,10 @@ function renderReplyTimes(report){
   if(last.intake_ms && last.parts_ms?.admission>=500){
     const names={backend_wait:'连接核对',bridge_prepare:'消息预处理',admission_wait:'等待同会话',context_prepare:'核对上下文',policy_record:'写入状态'};
     make(detail,'p','收件明细　'+Object.entries(names).map(([key,name])=>name+' '+duration(last.intake_ms[key])).join(' · '),'reply-help');
+    if(last.policy_ms && last.intake_ms.policy_record>=500){
+      const steps={queue:'本机排队',owner:'准备锁文件',lock:'取得文件锁',prepare:'读取与校验',save:'保存状态',other:'其余耗时'};
+      make(detail,'p','写入明细　'+Object.entries(steps).map(([key,label])=>label+' '+duration(last.policy_ms[key])).join(' · '),'reply-help');
+    }
   }
 }
 function loadReplyTimes(){

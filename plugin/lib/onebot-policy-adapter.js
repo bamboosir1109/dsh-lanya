@@ -807,7 +807,8 @@ export class OneBotDecisionAdapter {
     this.bridge = bridge
     this.deps = deps
     this.stateFile = stateFile
-    this.policy = policy || createDecisionPolicy({ stateFile, now, autonomousPrivateScope: config.autonomousPrivateScope })
+    this.policy = policy || createDecisionPolicy({ stateFile, policyLedger: config.policyLedger, now,
+      autonomousPrivateScope: config.autonomousPrivateScope })
     this.config = config
     this.backendGuard = backendGuard || createBackendGuard({ workspace: process.env.LANYA_WORKDIR || config.backendWorkspace ||
       (typeof deps.config?.workspacePath === 'string' && path.isAbsolute(deps.config.workspacePath)
@@ -925,6 +926,14 @@ export class OneBotDecisionAdapter {
           'backend_wait_ms', 'inbound_prepare_ms', 'bridge_prepare_ms', 'admission_wait_ms',
           'context_prepare_ms', 'policy_record_ms', 'compaction_ms', 'direct_at', 'operator', 'device', 'tool_wait_ms'].includes(key) &&
         (typeof value === 'boolean' || Number.isSafeInteger(value) || typeof value === 'string' && /^[a-z_]{1,64}$/.test(value))))
+      if (phase === 'admitted' && detail.policyTiming) {
+        const keys = ['policy_queue_ms', 'policy_owner_ms', 'policy_lock_ms', 'policy_prepare_ms', 'policy_save_ms']
+        const values = keys.map(key => detail.policyTiming[key])
+        if (values.every(v => Number.isSafeInteger(v) && v >= 0 && v <= 300000) &&
+            values.reduce((a, b) => a + b, 0) <= fields.policy_record_ms) {
+          for (const [i, key] of keys.entries()) fields[key] = values[i]
+        }
+      }
       if (phase === 'delivery' && fields.status === 'sent' && typeof detail.output === 'string' && /^[a-f0-9]{24}$/.test(detail.output)) {
         fields.output = detail.output
       }
@@ -1800,9 +1809,11 @@ export class OneBotDecisionAdapter {
       : typeof inbound.raw === 'string' ? inbound.raw.replace(/\[CQ:[^\]]*\]/g, '') : inbound.text
     const hasDirectEvidence = Boolean(directText?.trim()) || inbound.media?.some((item) => item.kind === 'voice') === true
     const contextReadyAt = this.now()
+    let policyTiming
     const observed = await this.policy.recordInbound({ scope: canonicalScope(inbound.chatId), messageId: inbound.messageId,
       sender: inbound.userId, origin: 'live', quoted: !hasDirectEvidence,
-      controlAllowed: !inbound.lanyaTemporaryPrivate && this.deps.policy.adminUsers.includes(inbound.userId) })
+      controlAllowed: !inbound.lanyaTemporaryPrivate && this.deps.policy.adminUsers.includes(inbound.userId) },
+    value => { policyTiming = value })
     if (observed.accepted) this.latestInbound.set(scope, context.arrival)
     if (observed.accepted) {
       const checkout = androidCheckoutIntent(directText)
@@ -1835,7 +1846,7 @@ export class OneBotDecisionAdapter {
       bridge_prepare_ms: Math.max(0, bridgeReadyAt - context.backendReadyAt),
       admission_wait_ms: Math.max(0, admissionReadyAt - bridgeReadyAt),
       context_prepare_ms: Math.max(0, contextReadyAt - admissionReadyAt),
-      policy_record_ms: Math.max(0, admittedAt - contextReadyAt),
+      policy_record_ms: Math.max(0, admittedAt - contextReadyAt), policyTiming,
     })
     return observed
     } finally {

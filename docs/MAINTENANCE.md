@@ -186,6 +186,16 @@ python -B scripts/patch_onebot_live_inbox.py --bridge ABSOLUTE_INSTALLED_BRIDGE 
 
 若入站报 `POLICY_LOCK_UNAVAILABLE`，先检查决策锁及恢复 claim 的真实文件身份和内容。当前实现先完整写入同目录唯一 owner 候选，fsync、关闭后再以硬链接独占发布；需要支持硬链接的文件系统，失败时直接拒绝，不回退覆盖改名。已有空文件、损坏 owner 或未知 claim 不能当作死亡进程并按超时删除。常规 `repairPolicyLocks` 仍需预览、完整停写证明及原件校验；本次 Windows 零字节锁的独占句柄归档仅适用于已独立核实的特定事故，不是通用抢锁入口。崩溃候选留在本地供核查，不自动全目录清理。
 
+## 单独放置 QQ 决策账本
+
+默认继续使用原来的 `stateFile`。仅在确认磁盘影响收件时考虑以下离线迁移。请选同一用户可访问、支持原子替换和硬链接的本地私有目录。不要放到共享、同步、临时或仓库目录。原位置负责绑定工作区和角色，目标文件负责全部策略状态，两个目录都要保留。
+
+1. 先备份插件、私有配置和原账本。停下所有写入进程，确认没有活跃锁或待处理发送，核对备份和当前文件一致。每个角色创建独立的空目标位置。拒绝覆盖已有目标或通过链接跳转。
+2. 在本机配置的副本中保留原绝对路径 `stateFile`，增加 `policyLedger` 对象，其中 `file` 是新的绝对文件路径，`id` 是新生成的 16 个随机字节转成的 32 位小写十六进制字符串。不要提交配置、路径、状态或备份。
+3. 从 `plugin/lib/decision-policy.js` 导入 `preparePolicyLedger`，以 `{ stateFile, policyLedger, state }` 调用，`state` 是当前原账本解析出的对象。函数只转换数据。把输出的 `ledger` 独占写入新位置，再把 `marker` 写回原位置，最后替换配置。每步都要先完整写入同目录临时文件、同步落盘、原子发布并读回核对。更新插件与适配器后才能启用。用 `restore: true` 转换新文件，确认所得状态与迁移前完全相同。
+4. 检查每个会话的修订号、静默模式、待确认发送和去重记录，再重启。原位置的标记不提供可执行路径。任一文件缺失、路径不匹配或身份不同都会停止处理。维修文件锁时给 `repairPolicyLocks` 同时传入原 `stateFile` 和 `policyLedger`。
+5. 如需切回，重新停写并备份两处最新文件。用 `{ stateFile, policyLedger, state: 最新目标账本, restore: true }` 调用同一函数。确认输出的 `marker` 与原位置相符，将输出的 `ledger` 原子写回原位置，移除配置中的 `policyLedger` 并核对后重启。保留停写时的备份。运行过以后，直接覆盖成迁移前的备份会丢失新修订与发送预留。
+
 ## 群聊指向、引用与单表情升级
 
 `scripts/patch_onebot_inbound_context.py` 为已经有 policy 的 OneBot 0.8.1 构建独立增量，分别处理 bridge、inbound 和此前部署的 prompt；不会安装、启动宿主或查询 QQ。先核实当前各文件及既有层的真实 before，在受保护的新目录预览和生成：
