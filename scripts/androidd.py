@@ -100,22 +100,23 @@ def verify_png(raw):
     return width, height
 
 
-def atomic_bytes(path, raw):
+def atomic_bytes(path, raw, *, durable=True):
     path = Path(path)
     temporary = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)
     try:
         with temporary.open("xb") as stream:
             stream.write(raw)
             stream.flush()
-            os.fsync(stream.fileno())
+            if durable:
+                os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         if temporary.exists():
             temporary.unlink()
 
 
-def atomic_json(path, value):
-    atomic_bytes(path, (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8"))
+def atomic_json(path, value, *, durable=True):
+    atomic_bytes(path, (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8"), durable=durable)
 
 
 @contextmanager
@@ -252,7 +253,7 @@ class AndroidWorker:
         if not packages:
             raise AndroidError("android_foreground_required", "Cannot verify the Android foreground")
 
-    def capture(self, *, reconnect=False):
+    def capture(self, *, reconnect=False, ephemeral=False):
         self.current_shot = None
         try:
             self.online()
@@ -280,8 +281,10 @@ class AndroidWorker:
             raise AndroidError("bad_dimensions", "Screenshot dimensions differ from the configured display")
         shot = {"serial": self.serial, "shot_id": uuid.uuid4().hex, "width": width, "height": height,
                 "captured_at": self.now(), "sha256": hashlib.sha256(raw).hexdigest()}
-        atomic_bytes(self.shot, raw)
-        atomic_json(self.meta, shot)
+        # A manual preview is replaceable. A restart invalidates its ID, and
+        # both the panel and require_view verify the complete pair before use.
+        atomic_bytes(self.shot, raw, durable=not ephemeral)
+        atomic_json(self.meta, shot, durable=not ephemeral)
         self.current_shot = shot
         return shot
 
@@ -389,7 +392,9 @@ class AndroidWorker:
                 self.current_shot = None
             else:
                 detail = ""
-            shot = self.capture(reconnect=observation)
+            seq = job.get("seq")
+            preview = observation and type(seq) is int and seq > 0 and self.agent_deadline is None
+            shot = self.capture(reconnect=observation, ephemeral=preview)
             result.update(ok=True, status="ok", note=detail[:400], shot=str(self.shot), **shot)
         except (AndroidError, KeyError, TypeError, ValueError, OSError) as error:
             self.current_shot = None

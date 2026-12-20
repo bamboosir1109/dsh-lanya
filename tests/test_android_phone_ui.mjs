@@ -28,12 +28,13 @@ async function fixture(initial={ok:false, status:'error', serial, code:'capture_
   elements.get('gesture').value = 'tap'
   const keys = ['BACK','HOME','APP_SWITCH'].map(key => { const button = new Element(); button.dataset.key = key; return button })
   const buttons = [...keys, new Element(), new Element()]
-  const requests = [], intervals = []
+  const requests = [], intervals = [], timers = new Map()
   let status = initial, post = {ok:false, status:'pending', serial, seq:2}, clock = 1000000
   class FixtureDate extends Date { static now() { return clock } }
   const sandbox = {
     Date:FixtureDate, URLSearchParams, encodeURIComponent, console, AbortController,
-    setTimeout:() => 1, clearTimeout:() => {},
+    setTimeout(fn, ms) { const key = Symbol(); timers.set(key, {fn, ms}); return key },
+    clearTimeout:key => timers.delete(key),
     window:{},
     document:{getElementById:id => elements.get(id), querySelectorAll:selector => selector === '[data-key]' ? keys : buttons},
     setInterval:(fn, ms) => { intervals.push({fn, ms}); return intervals.length },
@@ -41,13 +42,16 @@ async function fixture(initial={ok:false, status:'error', serial, code:'capture_
       requests.push({url, options, body:options.body ? JSON.parse(options.body) : null})
       const value = await (url.includes('/job') ? post : status)
       if (value instanceof Error) throw value
-      return {ok:!value.httpError, status:value.httpError || 200, json:async () => value}
+      return {ok:!value.httpError, status:value.httpError || 200, json:async () => {
+        if (value.bodyError) throw value.bodyError
+        return value
+      }}
     }
   }
   vm.runInNewContext(script, sandbox)
   const flush = () => new Promise(resolve => setImmediate(resolve))
   await flush()
-  return {elements, image, buttons, keys, requests, functions:sandbox.window.__androidPhone, intervals,
+  return {elements, image, buttons, keys, requests, functions:sandbox.window.__androidPhone, intervals, timers,
     status(value) { status = value }, post(value) { post = value }, advance(ms) { clock += ms },
     load() { assert.equal(typeof image.onload, 'function'); image.onload() }, flush,
     async capture() {
@@ -63,6 +67,52 @@ function deferred() {
   const promise = new Promise(done => { resolve = done })
   return { promise, resolve }
 }
+
+test('job acknowledgement has a longer deadline, status stays short and neither is reissued on timeout', async () => {
+  const f = await fixture()
+  const ack = deferred(), status = deferred()
+  f.post(ack.promise); f.status(status.promise)
+  const job = f.functions.submit('shot')
+  await f.flush()
+  assert.deepEqual([...f.timers.values()].map(t => t.ms), [30000])
+  f.advance(15000)
+  await f.functions.refreshStatus()
+  assert.equal(f.elements.get('capture').disabled, true)
+  ack.resolve({ok:false, status:'pending', serial, seq:2})
+  await f.flush()
+  assert.deepEqual([...f.timers.values()].map(t => t.ms), [10000])
+  const reading = f.requests.at(-1)
+  assert.match(reading.url, /\/status/)
+  const [deadline] = f.timers.values()
+  deadline.fn()
+  assert.equal(reading.options.signal.aborted, true)
+  status.resolve(Object.assign(new Error('timeout'), {name:'AbortError'}))
+  await job
+  assert.equal(f.timers.size, 0)
+  assert.equal(f.requests.filter(r => r.body).length, 1)
+  assert.equal(f.image.hidden, true)
+  assert.equal(f.elements.get('capture').disabled, true)
+  f.status({...frame}); await f.functions.refreshStatus(); f.load()
+  assert.equal(f.image.hidden, false)
+  assert.equal(f.timers.size, 0)
+})
+
+test('body interrupted after response headers keeps status and submission failures distinct', async () => {
+  for (const bodyError of [new TypeError('stream lost'), Object.assign(new Error('aborted'), {name:'AbortError'})]) {
+    const f = await fixture()
+    f.status({bodyError})
+    await f.functions.submit('shot')
+    assert.match(f.elements.get('status').textContent, /继续等/)
+    f.status({...frame}); await f.functions.refreshStatus(); f.load()
+    assert.equal(f.image.hidden, false)
+    f.post({bodyError})
+    await f.functions.submit('key', {key:'BACK'})
+    assert.match(f.elements.get('error').textContent, /结果未确认/)
+    assert.equal(f.image.hidden, true)
+    assert.equal(f.requests.filter(r => r.body?.action === 'key').length, 1)
+    assert.equal(f.timers.size, 0)
+  }
+})
 
 test('polls cannot discard a slow job acknowledgement or bind another queue item', async () => {
   for (const outcome of ['pending', 'observed', 'capture_required']) {

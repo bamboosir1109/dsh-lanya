@@ -268,13 +268,14 @@ class AndroidPanel:
                     # The worker and producer share the host monotonic clock.
                     # A queued action must not start after the agent gave up.
                     job["agent_deadline"] = time.monotonic() + AGENT_JOB_SECONDS
-                # Record invalidation before publishing the request. Even a crash must not
-                # leave an old image available for a second action.
+                # Only a read-only manual preview can be lost on power failure.
+                # Persist invalidation and command before publishing any input.
+                durable = agent or job["action"] != "shot"
                 request = {"seq": seq, "serial": self.serial, "submitted_at": self.now()}
-                atomic_json(self.directory / "panel-request.json", request)
+                atomic_json(self.directory / "panel-request.json", request, durable=durable)
                 temporary = self.directory / ("panel-cmd-" + uuid.uuid4().hex + ".tmp")
                 try:
-                    atomic_json(temporary, job)
+                    atomic_json(temporary, job, durable=durable)
                     # A hard-link publish is atomic and refuses an occupied single slot
                     # on Windows and Unix; unlike replace(), it cannot discard another job.
                     os.link(temporary, self.directory / "cmd.json")

@@ -105,11 +105,15 @@ function showClaimWait(info){
 }
 async function request(path, options){
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  // A write may wait for storage. Allow one acknowledgement, never replay a POST.
+  const timeout = setTimeout(() => controller.abort(), options?.method === 'POST' ? 30000 : 10000);
   try {
     const response = await fetch('/api/android/' + path, {cache:'no-store', ...options, signal:controller.signal});
     let data;
-    try { data = await response.json(); } catch (_) { throw new Error('Android 接口没有返回 JSON，请从控制台服务打开此页'); }
+    try { data = await response.json(); } catch (error) {
+      if (error.name === 'AbortError' || error.name === 'TypeError') throw error;
+      throw new Error('Android 接口没有返回 JSON，请从控制台服务打开此页');
+    }
     if (!response.ok) {
       const error = new Error(androidError(data, 'HTTP ' + response.status)); error.code = data.code;
       throw error;
@@ -247,7 +251,7 @@ async function submit(action, fields={}){
   state.availabilityError = false;
   state.busy = true; state.seq = null; state.missedPolls = 0;
   el('error').textContent = ''; el('error').hidden = true;
-  clearFrame('等待设备处理请求'); el('status').textContent = '正在提交请求';
+  clearFrame('等待设备处理请求'); el('status').textContent = '正在提交请求，请等设备确认';
   try {
     const data = await request('job', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(job)});
     if (ticket !== state.epoch) return;

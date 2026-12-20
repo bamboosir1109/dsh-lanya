@@ -81,6 +81,50 @@ class AndroidProtocolTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         return result
 
+    def test_only_manual_queued_observations_can_skip_frame_syncs(self):
+        for job in ({"action": "shot"}, {"seq": 0, "action": "shot"},
+                    {"seq": 5, "action": "shot", "agent_deadline": self.module.time.monotonic() + self.module.AGENT_JOB_SECONDS},
+                    {"seq": 6, "action": "shot"}):
+            with self.subTest(seq=job.get("seq")):
+                with mock.patch("os.fsync", wraps=os.fsync) as sync:
+                    result = self.worker.handle(job)
+                    self.assertTrue(result["ok"], result)
+                    expected = 0 if job.get("seq") == 6 else 2
+                    self.assertEqual(sync.call_count, expected)
+                    self.module.atomic_json(self.worker.result, result)
+                    self.assertEqual(sync.call_count, expected + 1)
+                    self.assertEqual(self.worker.require_view(result)["shot_id"], result["shot_id"])
+        with mock.patch("os.fsync", wraps=os.fsync) as sync:
+            action = self.worker.handle({"seq": 7, "action": "tap", "x": 0, "y": 1,
+                                         "expected_shot_id": result["shot_id"], "durable": False})
+            self.assertTrue(action["ok"], action)
+            self.assertEqual(sync.call_count, 2)
+
+    def test_failed_manual_frame_replace_invalidates_both_views_and_cleans_temp(self):
+        prior = self.shot()
+        replace = os.replace
+
+        def break_meta(source, target):
+            if Path(target) == self.worker.meta:
+                raise OSError("metadata unavailable")
+            replace(source, target)
+
+        self.image = png(raster=(b"\0" + b"\xff" * 8) * 2)
+        with mock.patch("os.replace", side_effect=break_meta):
+            failed = self.worker.handle({"seq": 2, "action": "shot"})
+        self.assertFalse(failed["ok"])
+        self.assertFalse(failed["shot_id"])
+        self.assertIsNone(self.worker.current_shot)
+        self.assertFalse(list(self.worker.meta.parent.glob("*.tmp-*")))
+        self.assertEqual(self.worker.shot.read_bytes(), self.image)
+        count = len(self.calls)
+        expired = self.worker.handle({"seq": 3, "action": "key", "key": "HOME", "expected_shot_id": prior["shot_id"]})
+        self.assertEqual(expired["code"], "stale_view")
+        self.assertEqual(len(self.calls), count)
+        again = self.worker.handle({"seq": 4, "action": "shot"})
+        self.assertTrue(again["ok"])
+        self.assertNotEqual(again["shot_id"], prior["shot_id"])
+
     def test_desktop_app_capture_waits_for_the_requested_package(self):
         target = "127.0.0.1:16384"
         pkg = "com.tencent.mobileqq"
