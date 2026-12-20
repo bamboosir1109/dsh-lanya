@@ -65,7 +65,8 @@ button:disabled{opacity:.4;cursor:not-allowed}.row{display:flex;flex-wrap:wrap;g
 'use strict';
 const el = id => document.getElementById(id);
 const image = el('shot');
-const state = {serial:'', seq:null, frame:null, candidate:null, busy:false, epoch:0, expiresAt:0, reading:false, captureReady:false, availabilityError:false};
+const state = {serial:'', seq:null, frame:null, candidate:null, busy:false, epoch:0, expiresAt:0,
+  reading:null, missedPolls:0, captureReady:false, availabilityError:false};
 let pointer = null;
 
 function controls(){
@@ -82,11 +83,16 @@ function clearFrame(message){
   el('frameInfo').textContent = '没有可操作的截图';
   controls();
 }
-function fail(message){
+function fail(message, placeholder='当前没有可用画面'){
   state.epoch++; state.busy = false; state.seq = null; state.captureReady = false;
-  clearFrame('离线、失败或截图已失效');
+  clearFrame(placeholder);
   el('status').textContent = '不可操作';
-  el('error').textContent = message; el('error').hidden = false;
+  if (el('error').textContent !== message) el('error').textContent = message;
+  el('error').hidden = false;
+}
+function expireFrame(){
+  fail('截图已过期，请重新截取屏幕。', '截图已过期');
+  state.captureReady = true; controls();
 }
 function showClaimWait(info){
   const target = el('claimWait');
@@ -110,16 +116,31 @@ async function request(path, options){
     }
     return data;
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('Android 接口超时，请重新截图');
+    if (error.name === 'AbortError' || error.name === 'TypeError') {
+      const problem = new Error('安卓连接中断，结果未确认。请先检查设备状态。');
+      problem.statusUnavailable = !options?.method;
+      throw problem;
+    }
     throw error;
   } finally { clearTimeout(timeout); }
 }
+const unavailable = {worker_offline:'设备服务未在线', offline:'安卓设备未连接',
+  device_offline:'安卓设备未连接', busy:'设备忙'};
+// Recovery grants only a user-initiated screenshot. The server still checks the queue.
+const recapture = {
+  capture_required:'设备服务已启动，需要新截图', stale_view:'截图已过期或已更新',
+  invalid_frame:'截图无法验证', bad_png:'截图文件不完整', bad_dimensions:'截图尺寸不匹配',
+  capture_failed:'没有收到有效截图', view_changed:'另一个请求更新了画面',
+  request_timeout:'等待超时，操作结果未确认', request_expired:'请求已过期',
+  queue_failed:'请求未能排队', action_failed:'操作未完成', bad_job:'未取得有效操作结果'
+};
 function androidError(data, fallback='Android 接口暂不可用'){
+  if (data.code === 'busy') return '设备忙，请等当前请求结束后重新截屏。';
   if (data.code === 'worker_offline') return '设备服务未在线。启动 Android worker 后刷新状态。';
   if (['offline','device_offline'].includes(data.code)) return 'Android 设备未连接。模拟器启动后，请重新截取屏幕。';
   return data.error || data.code || fallback;
 }
-function display(data){
+function display(data, readAt){
   if (data.serial !== state.serial || data.seq !== state.seq ||
       typeof data.shot_id !== 'string' || !/^[0-9a-f]{32}$/.test(data.shot_id) ||
       !Number.isInteger(data.width) || data.width <= 0 || !Number.isInteger(data.height) || data.height <= 0 ||
@@ -127,17 +148,25 @@ function display(data){
       data.age_seconds < 0 || data.age_seconds >= data.max_age) {
     fail('截图与当前设备或请求不匹配，请重新截图'); return;
   }
-  if (state.frame && state.frame.shot_id === data.shot_id) { controls(); return; }
-  if (state.candidate && state.candidate.shot_id === data.shot_id) return;
+  // Subtract the time spent waiting for status. Polls must not extend a frame's life.
+  const expiresAt = readAt + (data.max_age - data.age_seconds) * 1000;
+  if (Date.now() >= expiresAt) { expireFrame(); return; }
+  if ((state.frame || state.candidate)?.shot_id === data.shot_id) {
+    state.expiresAt = Math.min(state.expiresAt, expiresAt);
+    if (Date.now() >= state.expiresAt) expireFrame();
+    else controls();
+    return;
+  }
   clearFrame('正在验证截图文件');
   state.busy = false;
   state.candidate = data;
-  state.expiresAt = Date.now() + (data.max_age - data.age_seconds) * 1000;
+  state.expiresAt = expiresAt;
   const ticket = state.epoch;
   image.onload = () => {
     if (ticket !== state.epoch || !state.candidate || state.candidate.shot_id !== data.shot_id) return;
-    if (Date.now() >= state.expiresAt || image.naturalWidth !== data.width || image.naturalHeight !== data.height) {
-      fail('截图已过期或图像尺寸不匹配'); return;
+    if (Date.now() >= state.expiresAt) { expireFrame(); return; }
+    if (image.naturalWidth !== data.width || image.naturalHeight !== data.height) {
+      fail('截图尺寸不匹配，请重新截取屏幕。'); return;
     }
     state.frame = data; state.candidate = null;
     image.hidden = false; el('placeholder').hidden = true;
@@ -152,11 +181,14 @@ function display(data){
   controls();
 }
 async function refreshStatus(){
-  if (state.reading) return;
-  state.reading = true;
   const ticket = state.epoch;
+  // A poll must not consume the pending job before its POST returns a sequence.
+  // An older poll can finish in parallel but cannot block or clear this one.
+  if (state.reading === ticket || (state.busy && state.seq === null)) return;
+  state.reading = ticket;
   let mayCapture = false;
   try {
+    const readAt = Date.now();
     const data = await request('status' + (state.serial ? '?serial=' + encodeURIComponent(state.serial) : ''));
     if (ticket !== state.epoch) return;
     if (!state.serial) {
@@ -164,34 +196,46 @@ async function refreshStatus(){
       state.serial = data.serial; el('serial').value = data.serial;
     }
     if (data.serial !== state.serial) throw new Error('设备 serial 已改变，请重新打开页面');
+    state.missedPolls = 0;
     showClaimWait(data.claim_wait);
-    mayCapture = !data.claim_wait && ['capture_required','stale_view','invalid_frame','offline','device_offline'].includes(data.code)
+    if (data.status === 'pending' || (data.claim_wait && data.ok === true)) {
+      state.captureReady = false;
+      if (state.seq !== null && (state.seq !== data.seq || !state.busy)) {
+        fail('设备正在处理其他请求，当前画面已失效。'); return;
+      }
+      clearFrame('设备正在处理请求');
+      el('status').textContent = state.seq === null ? '设备忙，请稍后重新截屏' : '等待设备返回新截图';
+      return;
+    }
+    const reason = Object.hasOwn(recapture, data.code) ? recapture[data.code] : '';
+    mayCapture = !data.claim_wait && (reason || ['offline','device_offline'].includes(data.code))
       && (!state.busy || (state.seq !== null && data.seq === state.seq));
-    state.captureReady = !data.claim_wait && data.ok === true || mayCapture;
+    state.captureReady = data.ok === true || mayCapture;
     if (state.captureReady && state.availabilityError) {
       state.availabilityError = false; el('error').textContent = ''; el('error').hidden = true;
     }
     if (state.seq === null && data.ok === true) {
       el('status').textContent = '点击「截取屏幕」获取新的设备画面'; controls(); return;
     }
-    if (data.ok === true && data.status === 'observed') { display(data); return; }
-    if (data.status === 'pending' && state.seq !== null && data.seq === state.seq) {
-      state.busy = true; clearFrame('设备正在处理请求');
-      el('status').textContent = '等待 Android worker 的真实结果'; return;
-    }
+    if (data.ok === true && data.status === 'observed') { display(data, readAt); return; }
     if (data.code === 'capture_required' && state.seq === null) {
       clearFrame('尚未采集设备画面'); el('status').textContent = '点击「截取屏幕」开始'; return;
     }
-    const error = new Error(['stale_view','invalid_frame'].includes(data.code)
-      ? '截图已失效或无法验证，请重新截取屏幕。' : androidError(data));
+    const error = new Error(reason ? reason + (mayCapture ? '。请重新截取屏幕。' : '。请先核对设备状态。') : androidError(data));
     error.code = data.code; throw error;
   } catch (error) {
     if (ticket === state.epoch) {
-      state.availabilityError = ['worker_offline','device_offline'].includes(error.code);
-      fail(String(error.message || error));
+      if (error.statusUnavailable && state.busy && state.seq !== null && ++state.missedPolls <= 2) {
+        el('status').textContent = '暂时没收到状态，继续等这次截图';
+        return;
+      }
+      state.availabilityError = Object.hasOwn(unavailable, error.code);
+      const placeholder = state.availabilityError ? unavailable[error.code]
+        : Object.hasOwn(recapture, error.code) ? recapture[error.code] : undefined;
+      fail(String(error.message || error), placeholder);
       if (mayCapture) { state.captureReady = true; controls(); }
     }
-  } finally { state.reading = false; }
+  } finally { if (state.reading === ticket) state.reading = null; }
 }
 async function submit(action, fields={}){
   if (state.busy || !state.serial) return;
@@ -201,7 +245,8 @@ async function submit(action, fields={}){
   if (action !== 'shot') job.expected_shot_id = state.frame.shot_id;
   state.epoch++; const ticket = state.epoch;
   state.availabilityError = false;
-  state.busy = true; state.seq = null;
+  state.busy = true; state.seq = null; state.missedPolls = 0;
+  el('error').textContent = ''; el('error').hidden = true;
   clearFrame('等待设备处理请求'); el('status').textContent = '正在提交请求';
   try {
     const data = await request('job', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(job)});
@@ -210,7 +255,11 @@ async function submit(action, fields={}){
       throw new Error('请求没有获得有效排队回执');
     }
     state.seq = data.seq; el('status').textContent = '已排队，等待真实截图';
-  } catch (error) { if (ticket === state.epoch) fail(String(error.message || error)); }
+  } catch (error) {
+    if (ticket !== state.epoch) return;
+    state.availabilityError = Object.hasOwn(unavailable, error.code);
+    fail(String(error.message || error), state.availabilityError ? unavailable[error.code] : undefined);
+  }
   if (ticket === state.epoch) await refreshStatus();
 }
 function coordinate(event){
@@ -241,7 +290,7 @@ document.querySelectorAll('[data-key]').forEach(button => button.addEventListene
 el('textForm').addEventListener('submit', event => { event.preventDefault(); submit('text', {text:el('text').value}); });
 el('startForm').addEventListener('submit', event => { event.preventDefault(); submit('start', {pkg:el('package').value}); });
 setInterval(refreshStatus, 1500);
-setInterval(() => { if ((state.frame || state.candidate) && Date.now() >= state.expiresAt) fail('截图已过期，请重新截图'); }, 250);
+setInterval(() => { if ((state.frame || state.candidate) && Date.now() >= state.expiresAt) expireFrame(); }, 250);
 window.__androidPhone = {refreshStatus, submit, controls};
 refreshStatus();
 </script>
