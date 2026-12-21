@@ -1,4 +1,4 @@
-"""A separate, ephemeral Chromium window for a verified game and inert public reading."""
+"""Isolated browser for agent-driven interaction, a verified game or public reading."""
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ from life_guard import frame, new_view, require_view
 from life_board import choices, valid_board, verify_move
 from life_state import HEX, LifeError, key, need, ordinary, site, skip_browser_receipt
 from life_reader import Article, fetch
+from life_surface import WebSurface
 
 
 ROOT = "https://play.invalid/2048/"
@@ -18,9 +19,6 @@ ASSETS = {
     "game.js": "4e1191e5765253c5c03a8abec6379f2e6db91633b1c0dda24b312488ba5640fb",
     "app.js": "65b72a466e03f78637c29f27dfa48da8ab0e6bc19ac5007ddce223f6423afbdc",
 }
-# The model chooses the preferred corner and stopping tile. Only the real page accepts moves.
-CORNERS = {"bottom_left": ("left","down","right","up"), "bottom_right": ("right","down","left","up"),
-           "top_left": ("left","up","right","down"), "top_right": ("right","up","left","down")}
 BOARD = r"""() => {
     const cells = Array.from(document.querySelectorAll('#board > .cell'), x => Number(x.dataset.value))
     const score = Number(document.querySelector('#score').textContent)
@@ -72,6 +70,7 @@ def saved_checkpoint(lease, *, active=False):
 class Browser:
     def __init__(self, data, *, source=None, read=fetch):
         self.data = data
+        self.web = WebSurface(data)
         self.source = source or data / "made" / "2048"
         self.read = read
         self.driver = self.browser = self.context = self.page = None
@@ -81,6 +80,7 @@ class Browser:
 
     def close(self):
         try:
+            self.web.close()
             if self.browser:
                 self.browser.close()
         finally:
@@ -190,6 +190,7 @@ class Browser:
             target = site(self.article.url)
             lease.bind(target=target, title=self.article.title, position=self.state["position"], article_id=self.round)
             result.update(kind="article", title=self.article.title, site=target, **self.state,
+                          untrusted=True, available=["observe","scroll","finish"] + (["follow_link"] if self.article.links else []),
                           links=[dict(index=index, label=x["label"], site=x["site"])
                                  for index, x in enumerate(self.article.links)])
         else:
@@ -198,6 +199,7 @@ class Browser:
                        save=key(lease.store.actor, lease.uid, self.round, board, self.state["moves"], self.state["score"]),
                        highest=max(self.state["board"]), new_game=new)
             result.update(kind="2048", game=self.round, new_game=new, legal=list(self.state["options"]),
+                          available=["observe","finish"] + (["play"] if self.state["options"] else []),
                           **{k:self.state[k] for k in ("board", "score", "moves", "state")})
         return result
 
@@ -207,36 +209,55 @@ class Browser:
         need(self.observe() == self.state, "view_changed")
 
     def play(self, lease):
-        job = lease.job
-        order = CORNERS.get(job.get("corner", "bottom_left"))
-        steps, stop = job.get("steps", 1), job.get("stop_tile", 2048)
-        need(order and type(steps) is int and 1 <= steps <= 3 and type(stop) is int and
-             stop in [2**i for i in range(2, 17)] and not self.article, "bad_strategy")
-        requested = job.get("direction")
-        need(requested is None or (steps == 1 and requested in order), "choose_one_move")
+        """The agent provides exactly one direction. Validation never plays the game."""
+        direction = lease.job.get("direction")
+        need(not self.article and not any(k in lease.job for k in ("steps","stop_tile","corner")), "bad_strategy")
+        need(direction in ("up","down","right","left"), "choose_one_move")
+        old = self.state
         lease.bind(target="2048", game=self.round)
-        for _ in range(steps):
-            lease.check()
-            old = self.state
-            need(self.observe() == old, "view_changed")
-            if old["state"] != "playing" or max(old["board"]) >= stop:
-                break
-            direction = requested or next((d for d in order if d in old["options"]), None)
-            if not direction or direction not in old["options"]:
-                return dict(self.present(lease), code="invalid_move", status="blocked")
-            lease.before()
-            self.view = None
-            self.page.keyboard.press("Arrow" + direction.capitalize())
-            new = self.observe()
-            progress = verify_move(old, direction, new)
-            self.state = new
-            lease.bind(moves=new["moves"], score=new["score"], highest=max(new["board"]))
-            lease.verified(progress)
+        if old["state"] != "playing" or direction not in old["options"]:
+            return dict(self.present(lease), code="invalid_move", status="blocked")
+        lease.before()
+        self.view = None
+        self.page.keyboard.press("Arrow" + direction.capitalize())
+        new = self.observe()
+        progress = verify_move(old, direction, new)
+        self.state = new
+        lease.bind(moves=new["moves"], score=new["score"], highest=max(new["board"]))
+        lease.verified(progress)
         return self.present(lease)
+
+    def expire(self, revision):
+        if self.web.browser and (self.web.revision != revision or time.monotonic() - self.web.issued > 90):
+            self.web.close()
+
+    def surface(self, lease):
+        from playwright.sync_api import sync_playwright, Error, TimeoutError
+        try:
+            if lease.job["action"] == "browse":
+                self.close()
+                self.driver = sync_playwright().start()
+                return self.web.start(self.driver,lease)
+            if getattr(lease,"resume",None):
+                saved = saved_checkpoint(lease,active=True)
+                need(self.web.token==saved.get("article_id"), "resume_not_current")
+            return self.web.handle(lease)
+        except LifeError as exc:
+            if exc.code in ("private_page","window_changed","control_changed","interrupted","paused",
+                            "operation_cancelled","resting","caller_left","expired") or lease.started:
+                self.web.close()
+            raise
+        except Error as exc:
+            self.web.close()
+            raise LifeError("navigation_timeout" if isinstance(exc, TimeoutError) else "page_unavailable") from exc
 
     def handle(self, lease):
         job = lease.job
         action = job["action"]
+        if action=="browse" or self.web.browser and action not in ("start_game","read"):
+            return self.surface(lease)
+        if self.web.browser:
+            self.web.close()
         if action == "observe":
             if getattr(lease, "resume", None):
                 active = bool(self.page and not self.page.is_closed())
@@ -254,21 +275,27 @@ class Browser:
             url = job["url"]
         else:
             self.verify(job.get("expected"))
+            if action == "finish":
+                lease.before()
+                self.close()
+                lease.verified()
+                return {"closed":True}
             if action == "play":
                 return self.play(lease)
             need(self.article, "article_required")
             if action == "scroll":
                 before = self.state["position"]
-                if before + 860 >= self.state["height"]:
+                step = -1 if job.get("direction")=="up" else 1
+                if (step>0 and before + 860 >= self.state["height"]) or (step<0 and not before):
                     return dict(self.present(lease), status="blocked", code="end_of_page")
                 lease.before()
                 self.view = None
-                self.page.evaluate("() => window.scrollBy(0, Math.floor(innerHeight * 0.80))")
-                self.page.wait_for_function("start => window.scrollY > start", arg=before, timeout=1000)
+                self.page.evaluate("k => window.scrollBy(0, k*Math.floor(innerHeight * 0.80))",step)
+                self.page.wait_for_function("([start,k]) => (window.scrollY-start)*k>0", arg=[before,step], timeout=1000)
                 after = self.observe()
-                need(after["position"] > before, "scroll_unconfirmed")
+                need((after["position"]-before)*step > 0, "scroll_unconfirmed")
                 self.state = after
-                lease.verified(dict(position=after["position"]))
+                lease.verified(dict(position=after["position"],direction="down" if step>0 else "up"))
                 return self.present(lease)
             if action == "request":
                 lease.bind(article_id=self.round)

@@ -79,9 +79,14 @@ class ExecutorTest(unittest.TestCase):
                 runner.validate(job)
         self.assertEqual(self.store.snapshot()["permissions"],[])
 
+    def test_browser_command_requires_an_explicit_decision_for_each_step(self):
+        for option in ({},{"steps":1},{"steps":3,"corner":"bottom_left"},{"direction":"all"}):
+            with self.assertRaises(LifeError):
+                runner.validate(dict(action="play",device="browser",expected=key("test"),**option))
+
     def test_interest_to_verified_progress_and_next_day(self):
         first=self.call("start_game",plan=self.plan)
-        move=self.call("play",plan=self.plan,expected=first["view"])
+        move=self.call("play",direction="left",plan=self.plan,expected=first["view"])
         self.assertIn("第 1 步",move["fact"])
         # A live chat interrupts the next action. An old view cannot be used to resume.
         uid=key("interrupted")
@@ -90,14 +95,14 @@ class ExecutorTest(unittest.TestCase):
         self.now=instant(day=2)
         self.turn=key("day two")
         with self.assertRaisesRegex(LifeError,"observe_before_resume"):
-            self.call("play",resume=move["receipt"],expected=move["view"],plan=self.plan)
+            self.call("play",direction="left",resume=move["receipt"],expected=move["view"],plan=self.plan)
         with self.assertRaisesRegex(LifeError,"observe_before_resume"):
             self.call("start_game",resume=move["receipt"],plan=self.plan)
         for plan in (None,key("unrelated")):
             with self.assertRaisesRegex(LifeError,"activity_plan_changed"):
                 self.call(plan=plan,resume=move["receipt"])
         fresh=self.call(plan=self.plan,resume=move["receipt"])
-        result=self.call("play",plan=self.plan,expected=fresh["view"])
+        result=self.call("play",direction="left",plan=self.plan,expected=fresh["view"])
         self.assertEqual(result["episode"],first["episode"])
         self.assertIn("第 2 步",result["fact"])
         self.now=instant(day=9)
@@ -106,7 +111,7 @@ class ExecutorTest(unittest.TestCase):
 
     def test_only_unclaimed_commands_allow_last_checkpoint_after_pause_or_expiry(self):
         start = self.call("start_game",plan=self.plan)
-        move = self.call("play",plan=self.plan,expected=start["view"])
+        move = self.call("play",direction="left",plan=self.plan,expected=start["view"])
         def references():
             return [r["resume"] for r in guide(self.store,full=True)["recent"] if "resume" in r]
         self.assertEqual(references(),[move["receipt"]])
@@ -126,10 +131,10 @@ class ExecutorTest(unittest.TestCase):
         old=self.call("start_game")
         self.turn=key("tomorrow")
         fresh=self.call(resume=old["receipt"])
-        move=self.call("play",expected=fresh["view"])
+        move=self.call("play",direction="left",expected=fresh["view"])
         self.assertEqual(move["episode"],old["episode"])
         with self.assertRaisesRegex(LifeError,"already_submitted"):
-            self.call("play",expected=fresh["view"],call=move["receipt"])
+            self.call("play",direction="left",expected=fresh["view"],call=move["receipt"])
         self.assertEqual(self.moves,1)
 
     def test_read_lock_after_commit_does_not_lose_the_receipt_or_repeat_a_move(self):
@@ -143,7 +148,7 @@ class ExecutorTest(unittest.TestCase):
             return read(*args, **kwargs)
 
         with patch.object(self.store, "read", side_effect=busy_once):
-            move = self.call("play", expected=start["view"])
+            move = self.call("play",direction="left", expected=start["view"])
         self.assertEqual(failures, [move["receipt"]])
         self.assertEqual((move["status"], self.moves), ("observed", 1))
         self.assertEqual(len(self.store.snapshot()["activity"]), 2)
@@ -226,6 +231,10 @@ class ExecutorTest(unittest.TestCase):
             self.assertEqual(old["receipt"] in text,primary and full)
             self.assertEqual("看看收藏夹" in text,primary and full)
             self.assertEqual("life_activity" in tools,primary)
+            if primary:
+                self.assertEqual(tools["life_activity"]["driver"],"main-agent")
+                self.assertIn("browse",tools["life_activity"]["rule"])
+                self.assertNotIn("bili_recommend",text)
             self.assertNotIn("activity_notes",text)
             self.assertNotIn("local_games",text)
         self.assertEqual(self.store.path.read_bytes(),before)
@@ -269,7 +278,7 @@ class ExecutorTest(unittest.TestCase):
             self.store.interrupt(self.turn)
             lease.verified({"moves":1})
         self.handle=abort
-        outcome=self.call("play",expected=first["view"])
+        outcome=self.call("play",direction="left",expected=first["view"])
         self.assertEqual(outcome["status"],"unknown")
         self.assertEqual(self.store.snapshot()["activity"][0]["status"],"unknown")
 

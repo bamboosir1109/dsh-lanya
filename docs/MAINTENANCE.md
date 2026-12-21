@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.322 模型选择与界面操作
+
+先在电脑工具页收回窗口，确认当前没有任务在执行，再备份程序与面板。成组同步 `computer_sky.py`、`computer_tasks.py`、`life_surface.py`、`life_browser.py`、`life_executor.py`、`life_android.py`、`life_brief.py`、`runtime_capabilities.py`、`mind.py`、`panel_activity.py` 和控制台 HTML。保留本机配置、会话、授权、账本与任务结果。浏览器使用支持 `route_web_socket` 的 Playwright 和兼容 Chromium，公开 B 站可使用 Edge 或 Chrome。
+
+在空闲窗口用同版 `computer-tool.js`、`onebot-policy-adapter.js` 更新策略适配器，重载 DSH、面板、安卓和仍运行的浏览器执行进程。核对实际进程、源码摘要及主私聊能力说明中的 `life_activity.driver=main-agent`。一键安装负责本机组件，不能替代宿主加载插件。日常探索的独立浏览器需要另行开启。回退时恢复整组程序和适配器，核对是否真正加载，不能回滚已经发生的操作或重放结果未知的消息。
+
 ## v1.4.0-dev.321 截图编码
 
 已运行 dev.320 的机器只需在电脑任务空闲时备份并替换 `computer_screen.py`。电脑任务按请求启动 Python，新请求会加载更新，无需重装组件或重启 QQ、DSH。升级不会更改本机的主屏开关。回退时按相同步骤恢复该文件的备份。

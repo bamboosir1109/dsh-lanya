@@ -236,9 +236,35 @@ class PanelActivityTests(unittest.TestCase):
         frame = next(row for row in main['records'] if row['kind'] == 'frames')
         self.assertIs(frame['image_attached'], False)
         rendered = json.dumps(result)
-        for forbidden in (SECRET, self.header['id'], 'private:101', str(self.home), 'watched', 'playback'):
+        self.assertEqual(main['counts']['playback'], 0)
+        self.assertNotIn('playback',json.dumps(main['records']))
+        for forbidden in (SECRET, self.header['id'], 'private:101', str(self.home), 'watched', 'last_played'):
             self.assertNotIn(forbidden, rendered)
         self.assertEqual(result['recentActivity']['records'][0]['status'], 'returned')
+
+    def test_measured_browser_playback_is_distinct_from_a_page_or_seek(self):
+        played = dict(start_sec=1.1, end_sec=4.1, frames=90)
+        value = dict(receipt='a'*32,episode='b'*32,view='c'*32,kind='web',page=2,bvid=BV,title='Fixture',
+                     status='observed',site='web:www.bilibili.com',fact='独立浏览器 · B站播放片段',
+                     played=played, progress=[played],excerpt=SECRET,items=[dict(text=SECRET)],file=SECRET)
+        for n,(action, change) in enumerate([
+            ('watch',{}),('seek',{}),('watch',dict(progress=[])),
+            ('watch',dict(played=dict(played,frames=0),progress=[dict(played,frames=0)])),
+            ('watch',dict(site='web:private')),('watch',dict(receipt=None)),('click',dict(view='bad')),
+            ('watch',dict(status='blocked')),('watch',dict(bvid=None)),('watch',dict(page=True)),
+            ('watch',dict(played=dict(played,end_sec=400),progress=[dict(played,end_sec=400)]))
+        ],1):
+            self.call('life_activity',dict(value,**change),args={'device':'browser','action':action,'query':SECRET},turn=n)
+        result = self.snapshot()
+        main = result['mainAgent']
+        self.assertEqual(main['counts']['playback'],1)
+        self.assertEqual(main['counts']['web_view'],4)
+        self.assertEqual(len(main['recent_videos']), 1)
+        self.assertEqual(main['recent_videos'][0]['last_played'],dict(played,page=2))
+        self.assertEqual([r['playback'] for r in main['records'] if 'playback' in r],[played])
+        self.assertIn('B站播放 · Fixture',json.dumps(result['recentActivity'],ensure_ascii=False))
+        self.assertNotIn(SECRET,json.dumps(result))
+        self.assertNotIn('_browser_action',json.dumps(result))
 
     def test_timestamped_video_content_keeps_selected_part_and_only_public_excerpt(self):
         fixture = Path(__file__).parent / 'fixtures/bili_video_content/observed.json'

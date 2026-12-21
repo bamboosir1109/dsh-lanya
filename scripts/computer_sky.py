@@ -195,21 +195,28 @@ def handoff(store, revision, *, current=foreground):
     return {"status": "ended"}
 
 
-def operate(store, revision, action, button, check):
+def operate(store, revision, action, button, check, *, app=None):
     grant = handoff(store, revision)
     need(grant["status"] == "lent", "handoff_required", 403)
+    need(app is None or grant["app"] == app, "wrong_window", 403)
     def guard():
         check()
         need(handoff(store, revision) == grant, "handoff_ended")
     directory = mkdir(folder(store) / "views")
     file = directory / (grant["nonce"] + ".json")
-    if action == "observe":
+    def observe():
+        guard()
         view = sky(runtime(store), "observe", guard)["view"]
-        controls = {key(grant["nonce"], view["window"], c): c for c in view["controls"]
+        # The same window can expose the same button after a click. An earlier
+        # reference must not authorize it again, even for an identical snapshot.
+        generation = os.urandom(16).hex()
+        controls = {key(grant["nonce"], generation, view["window"], c): c for c in view["controls"]
                     if c["role"] == "button" and re.fullmatch(BUTTONS[grant["app"]], c["name"], re.I)}
         guard()
         save(file, dict(window=view["window"], controls=controls))
         return dict(application=grant["app"], buttons=[dict(id=i, name=c["name"]) for i,c in controls.items()])
+    if action == "observe":
+        return observe()
     need(action == "press" and isinstance(button, str) and file.is_file(), "observation_required")
     view = load(file)
     need(button in view.get("controls",{}), "observe_again")
@@ -220,4 +227,11 @@ def operate(store, revision, action, button, check):
     except Exception as exc:
         raise LifeError("press_unconfirmed_no_retry") from exc
     need(result.get("pressed") is True, "press_unconfirmed_no_retry")
-    return dict(application=grant["app"], invoked=target["control"]["name"], observe_again=True)
+    # An Invoke receipt never proves a document changed. Give the model the
+    # new UI, never repeat Invoke if looking at the result fails.
+    completed = dict(application=grant["app"], invoked=target["control"]["name"])
+    try:
+        refreshed = observe()
+    except Exception:
+        return dict(completed, observe_again=True)
+    return dict(completed, buttons=refreshed["buttons"], observed_after=True)

@@ -1,6 +1,6 @@
 # 安装与升级
 
-开发预览 v1.4.0-dev.321 在[电脑工具](COMPUTER.md)页提供主屏截图开关。首次接入请更新控制台、配套脚本和 OneBot 策略适配器，然后点击「一键安装」。从 dev.320 升级只需按[维护说明](MAINTENANCE.md)同步 `computer_screen.py`。从 dev.319 升级需同步面板 HTML、电脑任务脚本和适配器，在空闲时重载面板服务与 DSH。已安装组件和任务结果可保留。截图默认关闭，使用前确认 Python 包含 Tk 并按[说明](COMPUTER.md#主屏截图)在本机开启。
+开发预览 v1.4.0-dev.322 将主模型的选择接入窗口、公开网页和设备操作。从 dev.321 或更早版本升级，请按[维护说明](MAINTENANCE.md)配套更新控制台、脚本和 OneBot 适配器。已安装的本机组件和任务结果可以保留。首次使用请在[电脑工具](COMPUTER.md)页点击「一键安装」。主屏截图默认关闭，需 Python 含 Tk 并在本机[单独开启](COMPUTER.md#主屏截图)。
 
 本文面向独立安装。所有示例均使用示例目录和占位符；现有安装先确认自己的运行工作区，再操作。
 
@@ -17,7 +17,7 @@
 | dsh-memento | 长期记忆 SQLite 接口 | 否 |
 | dsh-bili-scroll / B 站环境 | B 站工具 | 可选，另装 |
 | GPT-SoVITS | 本地语音合成 | 可选，另装 |
-| Playwright 及其浏览器 | 独立浏览器 | 可选，另装 |
+| Python Playwright 及 Chromium | 独立浏览器、B 站公开页面 | 可选，需支持 `route_web_socket`。公开页面也可用本机 Edge、Chrome。网页游戏和阅读器需要配套 Chromium |
 
 面板服务主要使用 Python 标准库。视频抽帧、B 站访问和浏览器分别使用额外依赖，例如 `ffmpeg`、`bilibili_api`、`aiohttp`、Pillow、Playwright；按对应服务环境安装。安装器不下载依赖、不登录账号、不注册任务，也不启动进程。
 

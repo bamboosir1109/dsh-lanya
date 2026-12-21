@@ -2,13 +2,21 @@
 
 在已接好 QQ 的 Windows 电脑上，从控制台侧栏进入 **电脑工具**，点击 **一键安装**。首次下载约 62 MiB，完成后会显示「按需启用」。也可以从「她在干嘛」打开同一页，或给当前控制台网址末尾的 `#/computer` 页面加书签。电脑工具和「日常探索」的开关独立。
 
+## 主模型怎么做决定
+
+在主 QQ 里说目标，可以接着上一句说，不需要念口令。比如交出文档窗口后说「这一页字太小了，帮忙调大一档」。主模型要弄清正在谈哪个窗口、是问用法还是希望现在操作。对象没说清时，应询问缺少的信息。
+
+这里参考 [openSkydive 的 Drive 设计](https://github.com/ThinkFlowLab/openSkydive/blob/8a2406e09663e8819bc32d9c91d1251d2772886b/docs/mcp.md)。同一个主模型接收当前界面，选一步，再检查新结果。Windows 控件由已校验的 OpenSky 组件提供。主模型可用 `qq_opensky` 查看交接窗口或选择操作。只看时返回按钮名，操作时返回一次有效的编号。点击前校验前台窗口与控件，点击后重新观察。按钮调用只能证明按键已调用，文档或计算最终结果需要另行核实。
+
+文件、表格、实验和报告走 `qq_computer`。公开查找用 `qq_public_web`。[独立浏览器、安卓和画板](LEISURE.md)使用 `life_activity`。聊天、任务、兴趣活动由主模型结合对话和实际权限选择，工具只核对身份与能力、执行选定的动作并返回结果。控制台保留暂停、收回和单独授权。
+
 ## 主屏截图
 
 在「电脑工具」点击 **允许主屏截图**。这一步只改变权限。主屏上如果有私密内容或通知，请先收起。然后从主 QQ 本人账号单独发一条文字私聊。
 
 > 请截张主屏图给我
 
-开启一次后，日常使用只需发私聊。也可以说「帮我截一张电脑主屏图发给我」。请把这句话单独发送，不附图、不引用。
+上面是一个例子。请在一条私聊中说明你现在想收到这台电脑的主屏画面，不附图、不引用。工具核对本条里实际提出的委托和当前授权。只问功能时应查询状态，讨论一句话的写法时应正常聊天。
 
 电脑出现 3 秒提示，可点「取消本次截图」或按 Esc。完成后只给发起的私聊发一张主屏静态图。无需交出窗口，也不能在消息里指定收件人、文件或其他显示器。开关保持到手动关闭、停止、停用或重新安装。改变权限会使正在进行的电脑任务及窗口授权失效。
 
@@ -55,7 +63,7 @@ x,y
 | [OpenSky](https://github.com/saadkamal/opensky/tree/9b9880e063f5bd6541c39b23abf5ec272687da98) | 按需使用 Windows 应用定位和 UI Automation 控件。只取 `windows-apps.js`、`controls/windows.js`、`controls/map.js` 与 MIT 许可。 |
 | [Pyodide](https://pyodide.org/) 和 [Playwright](https://playwright.dev/docs/browsers) | 新建临时、断网的浏览器环境运行 Python。优先使用已有的配套 Chromium，随后尝试 Edge、Chrome。缺少受支持的浏览器时，实验自检单独提示。 |
 | [pypdf](https://pypi.org/project/pypdf/) 和 [comtypes](https://pypi.org/project/comtypes/) | 提取可复制的 PDF 正文，在独立的本机 Office 实例里核对新生成的文件。Office 及其许可需用户自行准备。 |
-| [Freefall](https://github.com/walidboulanouar/freefall) 和 [openSkydive](https://github.com/ThinkFlowLab/openSkydive) | 提供商标识预留，当前不下载、不启动。 |
+| [Freefall](https://github.com/walidboulanouar/freefall) 和 [openSkydive](https://github.com/ThinkFlowLab/openSkydive) | 参考交互设计，提供商标识预留。安装器不会下载或启动这两款应用。 |
 
 固定版本和指纹在 [computer_runtime.py](../scripts/computer_runtime.py)。依赖沿用各自的许可，运行文件保存在当前角色数据目录下的 `computer` 子目录。停用只撤销执行能力，保留组件和任务结果。可在停用后重新校验。
 

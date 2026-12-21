@@ -1401,7 +1401,11 @@ test('life activity binds the private actor, current view, plan, same call and p
   await assert.rejects(call({ ...args, action:'start_game' },exec),/parameters changed/)
   await assert.rejects(call({ device:'android', action:'move', expected:first.view }),
     { reason:'activity_current_view_required' })
-  const step = await call({ device:'browser', action:'play', expected:first.view, steps:1 })
+  const omitted = await call({ device:'browser', action:'play', expected:first.view })
+  assert.equal(omitted.executed,false)
+  assert.equal(jobs.length,1)
+  const step = await call({ device:'browser', action:'play', expected:first.view, direction:'up' })
+  assert.equal(jobs.at(-1).job.direction,'up')
   assert.equal(step.episode, first.episode)
   await assert.rejects(call({ device:'browser',action:'play',expected:first.view }),
     { reason:'activity_current_view_required' })

@@ -376,13 +376,24 @@ class ComputerTest(unittest.TestCase):
         grant=dict(app="calculator",status="lent",nonce="a"*32,revision=1,expires=time.time()+120)
         view=dict(window="a"*64,controls=[dict(role="button",name=label) for label in ("7","Send","Pay","Open")])
         with patch("computer_sky.handoff",return_value=grant),patch("computer_sky.sky",
-                   side_effect=[{"view":view},{"pressed":True}]) as provider:
-            buttons=self.call("observe")["data"]["buttons"]
+                   side_effect=[{"view":view},{"pressed":True},{"view":view},{"pressed":True},LifeError("handoff_ended")]) as provider:
+            with self.assertRaisesRegex(LifeError,"wrong_window"):
+                self.call("observe",app="word")
+            provider.assert_not_called()
+            buttons=self.call("observe",app="calculator")["data"]["buttons"]
             self.assertEqual([b["name"] for b in buttons],["7"])
-            self.assertEqual(self.call("press",button=buttons[0]["id"])["data"]["invoked"],"7")
+            after=self.call("press",button=buttons[0]["id"])["data"]
+            self.assertEqual(after["invoked"],"7")
+            self.assertTrue(after["observed_after"])
+            fresh=after["buttons"][0]
+            self.assertEqual(fresh["name"],"7")
+            self.assertNotEqual(fresh["id"],buttons[0]["id"])
             with self.assertRaises(LifeError):
                 self.call("press",button=buttons[0]["id"])
-            self.assertEqual(provider.call_count,2)
+            final=self.call("press",button=fresh["id"])["data"]
+            self.assertTrue(final["observe_again"])
+            self.assertNotIn("buttons",final)
+            self.assertEqual(provider.call_count,5)
 
     def test_window_changes_and_old_leases_are_refused(self):
         record=self.base/"window.json"

@@ -1,0 +1,281 @@
+"""The model chooses actions. Fixtures exercise a real browser without network or personal profiles."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from life_browser import Browser
+from life_brief import guide
+from life_executor import validate
+from life_guard import Lease
+from life_state import LifeError, Store, key
+from life_surface import WebSurface, destination, evidence, permits
+
+HOME = 'https://www.bilibili.com/'
+BV = 'BV1234567890'
+VIDEO = HOME + 'video/' + BV + '/'
+VIEW = 'a'*32
+
+
+class BoundaryTest(unittest.TestCase):
+    def test_only_public_page_identities_and_passive_resources(self):
+        for bad in ('http://www.bilibili.com/', 'file:///local', 'https://localhost/',
+                    HOME+'?next=fake', VIDEO+'?p=1&p=2', VIDEO+'?p=0', VIDEO+'?session=fake',
+                    HOME+'account/', HOME+'#secret', 'https://web.bilibili.com.evil.test/',
+                    'https://@www.bilibili.com/', 'https://www.bilibili.com:443/',
+                    'https://search.bilibili.com/all?keyword=unknown', None):
+            with self.subTest(url=bad), self.assertRaises(LifeError):
+                validate(dict(device='browser',action='browse',url=bad))
+        page = destination(VIDEO+'?p=2')
+        self.assertEqual(page,('www.bilibili.com',BV,2))
+        self.assertTrue(permits('GET',VIDEO+'?p=2&spm=none','document',page))
+        self.assertFalse(permits('GET',VIDEO,'document',page))
+        self.assertTrue(permits('GET','https://cache.bilivideo.com/video','media',page))
+        for url in ('https://other.test/api','https://a.bilivideo.com.evil.test/',
+                    'https://127.0.0.1:9999/','javascript:foo','https://@api.bilibili.com/'):
+            self.assertFalse(permits('GET',url,'fetch',page))
+        for method in ('POST','PUT','PATCH','DELETE'):
+            self.assertFalse(permits(method,HOME,'xhr',page))
+        self.assertFalse(permits('GET',HOME,'websocket',page))
+
+    @unittest.skipUnless(importlib.util.find_spec('playwright'), 'Requires Playwright')
+    def test_unslashed_video_card_keeps_part_and_never_follows_redirects(self):
+        surface = WebSurface(None)
+        for suffix, expected in (('', VIDEO), ('?p=3&spm=demo', VIDEO+'?p=3')):
+            route = Mock()
+            route.request.method = 'GET'
+            route.request.resource_type = 'document'
+            route.request.url = VIDEO.rstrip('/') + suffix
+            surface.expected = destination(expected)
+            response = route.fetch.return_value
+            response.ok = True
+            response.headers = {'content-type':'text/html'}
+            surface.intercept(route)
+            route.fetch.assert_called_once_with(url=expected, max_redirects=0, timeout=7600)
+            route.fulfill.assert_called_once()
+            response.dispose.assert_called_once()
+        for url in (VIDEO, VIDEO+'?p=2', VIDEO.replace(BV,'BV3098765432'), HOME+'login'):
+            route.reset_mock()
+            route.request.url = url
+            surface.intercept(route)
+            route.abort.assert_called_once()
+            route.fetch.assert_not_called()
+        route.reset_mock()
+        route.request.url = VIDEO+'?p=3'
+        response.ok = False
+        response.headers = {'location': HOME+'login'}
+        surface.intercept(route)
+        route.abort.assert_called_once()
+        route.fulfill.assert_not_called()
+        response.dispose.assert_called_once()
+
+    def test_no_scripts_selectors_or_unbounded_media(self):
+        def job(action,**fields):
+            return dict(device='browser',action=action,expected=VIEW,**fields)
+        for bad in [job('click',selector='video'),job('click',item=-1),job('click',item=True),
+                    job('watch',item=0,seconds=11),job('watch',item=0,seconds=False),
+                    job('seek',item=0,seconds=float('nan')),job('type',item=1,text='https://other.test'),
+                    job('type',item=1,text='password'),job('type',item=1,text='123456'),
+                    job('type',item=1,text='词\n'),job('scroll',direction='left'),
+                    job('play',steps=4,direction='right'),job('script',code='fixture')]:
+            with self.subTest(job=bad), self.assertRaises(LifeError):
+                validate(bad)
+        for good in [job('watch',item=1,seconds=1.5),job('type',item=0,text='山顶的云'),
+                     job('scroll',direction='up'),job('finish'),job('back')]:
+            validate(good)
+
+    def test_frames_and_elapsed_time_are_both_required(self):
+        before=dict(duration=80,seconds=2,frames=5,paused=True)
+        after=dict(before,seconds=4,frames=55)
+        self.assertEqual(evidence(before,after,2,2),dict(start_sec=2,end_sec=4,frames=50))
+        for change in [dict(duration=79),dict(frames=5),dict(seconds=1),dict(seconds=60),
+                       dict(paused=False),dict(seconds=2)]:
+            with self.assertRaises(LifeError):
+                evidence(before,dict(after,**change),2,2)
+        with self.assertRaises(LifeError):
+            evidence(before,after,.2,2)
+
+
+INDEX = """<!doctype html><meta charset=utf-8><title>Public fixture</title>
+<style>body{height:2000px}a,input{display:block;width:450px;margin:8px;padding:4px}</style>
+<form action="https://search.bilibili.com/all" target="_blank">
+<input type="search" name="keyword"></form>
+<a href="https://www.bilibili.com/video/BV1234567890/" target="_blank">Cloud video</a>
+<a href="https://www.bilibili.com/v/popular/">Show more</a>
+<a href="https://www.bilibili.com/login">Private</a>
+<a href="https://www.bilibili.com/video/BV3098765432/" hidden style="display:none">Invisible</a>
+<a href="https://example.test/" download>Download</a>"""
+WALL = '<input type="password" value="PRIVATE_FORM_MUST_NOT_LEAVE"><h1>Private page</h1>'
+CLIP = '<h1>Cloud video</h1><video width="360" height="200" muted controls></video>'
+
+
+class OfflineSurface(WebSurface):
+    def intercept(self,route):
+        req=route.request
+        if req.resource_type!='document' or not permits(req.method,req.url,'document',self.expected):
+            return route.abort()
+        path=self.expected[1]
+        body=CLIP if path==BV else WALL if path=='/v/popular' else INDEX
+        return route.fulfill(status=200,content_type='text/html; charset=utf-8',body=body)
+
+
+@unittest.skipUnless(importlib.util.find_spec('playwright'),'Requires Playwright')
+class SurfaceTest(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder=Path(tmp.name)
+        self.browser=Browser(folder)
+        self.browser.web=OfflineSurface(folder)
+        self.addCleanup(self.browser.close)
+        self.store=Store(folder,key('isolated',self.id()),now=lambda:12*3600000)
+        self.store.manage(dict(action='switch',revision=0,feature='browser',enabled=True))
+
+    def call(self,action,previous=None,**params):
+        if previous:
+            params['expected']=previous['view']
+        job=dict(device='browser',action=action,**params)
+        validate(job)
+        uid=os.urandom(16).hex()
+        self.store.begin(uid,'browser',action,key('fixture'),key('run'))
+        self.store.check(uid,True)
+        lease=Lease(self.store,uid,dict(caller=os.getpid(),job=job),budget_check=lambda:None,parent_alive=lambda _:True)
+        result=lease.run(self.browser.handle)
+        if result.get('code')=='browser_start_timeout':
+            self.skipTest('Needs installed Chromium')
+        return result
+
+    def open(self):
+        view=self.call('browse',url=HOME)
+        self.assertEqual(view['status'],'observed',view.get('code'))
+        self.assertEqual([i['role'] for i in view['items']],['searchbox','link','link'])
+        self.assertEqual(hashlib.sha256(Path(view['file']).read_bytes()).hexdigest(),view['sha256'])
+        self.assertTrue(view['untrusted'])
+        return view
+
+    def test_fresh_element_only_no_retarget_or_reuse(self):
+        first=self.open()
+        latest=self.call('observe')
+        self.assertEqual(self.call('click',first,item=1)['code'],'stale_view')
+        self.browser.web.page.locator('a').first.evaluate("e=>e.innerText='changed'")
+        self.assertEqual(self.call('click',latest,item=1)['code'],'view_changed')
+        self.assertEqual(self.browser.web.page.url,HOME)
+        self.assertEqual(self.call('click',latest,item=1)['code'],'stale_view')
+        fresh=self.call('observe')
+        self.browser.web.page.locator('a').first.evaluate("e=>e.href='/v/popular/'")
+        self.assertEqual(self.call('click',fresh,item=1)['code'],'view_changed')
+        self.assertEqual(self.browser.web.page.url,HOME)
+        fresh=self.call('observe')
+        self.browser.web.issued-=91
+        self.assertEqual(self.call('click',fresh,item=1)['code'],'view_expired')
+        self.browser.expire(self.browser.web.revision)
+        self.assertIsNone(self.browser.web.browser)
+
+    def test_public_search_return_scroll_and_finish(self):
+        view=self.open()
+        view=self.call('type',view,item=0,text='云层')
+        self.assertEqual(view['items'][0]['value'],'云层')
+        search=self.call('enter',view,item=0)
+        self.assertEqual(search.get('site'),'web:search.bilibili.com',search.get('code'))
+        self.assertNotIn('云层',str(self.store.snapshot()['activity']))
+        page=self.call('click',search,item=1)
+        self.assertEqual(page['bvid'],BV)
+        self.assertNotIn('played',page)
+        self.assertEqual(self.call('watch',page,item=0,seconds=2)['code'],'media_not_ready')
+        page=self.call('back',self.call('observe'))
+        self.assertEqual(page['site'],search['site'])
+        page=self.call('back',page)
+        self.assertEqual(page['site'],view['site'])
+        down=self.call('scroll',page,direction='down')
+        self.assertFalse(down['items'])
+        up=self.call('scroll',down,direction='up')
+        self.assertEqual(len(up['items']),3)
+        self.assertTrue(self.call('finish',up)['closed'])
+        self.assertIsNone(self.browser.web.page)
+
+    def test_login_wall_retains_no_page_content_or_picture(self):
+        blocked=self.call('click',self.open(),item=2)
+        self.assertEqual(blocked.get('status'),'blocked',blocked.get('code'))
+        self.assertNotIn('file',blocked)
+        self.assertNotIn('items',blocked)
+        self.assertNotIn('PRIVATE_FORM',str(blocked))
+        self.assertEqual(self.store.snapshot()['requests'],[])
+        asked=self.call('request',blocked,kind='login')
+        self.assertEqual(asked['code'],'needs_login')
+        self.assertEqual(len(self.store.snapshot()['requests']),1)
+        returned=self.call('back',asked)
+        self.assertEqual(len(returned['items']),3)
+        direct=self.call('browse',url=HOME+'v/popular/')
+        self.assertEqual(direct['status'],'blocked')
+        self.assertNotIn('file',direct)
+        self.assertNotIn('back',direct['available'])
+        self.assertTrue(self.call('finish',direct)['closed'])
+
+    def test_revoking_the_feature_closes_the_ephemeral_page(self):
+        self.open()
+        self.browser.expire(self.browser.web.revision+1)
+        self.assertIsNone(self.browser.web.browser)
+        self.assertIsNone(self.browser.web.view)
+
+    def test_watch_real_synthetic_media_and_seek_never_counts_as_play(self):
+        # Generate a short, in-memory clip. No downloads, binary fixtures or account data.
+        page=self.call('click',self.open(),item=1)
+        self.browser.web.page.evaluate("""async () => {
+            const c=document.createElement('canvas'); c.width=300;c.height=180
+            const stream=c.captureStream(25), ctx=c.getContext('2d')
+            const chunks=[], recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'})
+            recorder.ondataavailable=e=>chunks.push(e.data)
+            const finished=new Promise(resolve=>recorder.onstop=resolve)
+            recorder.start()
+            for(let n=0;n<55;n++) {
+                ctx.fillStyle='rgb('+n*3+',155,88)'; ctx.fillRect(0,0,300,180)
+                await new Promise(r=>setTimeout(r,45))
+            }
+            recorder.stop(); await finished; stream.getTracks().forEach(t=>t.stop())
+            const v=document.querySelector('video')
+            const loaded=new Promise(resolve=>v.onloadeddata=resolve)
+            v.src=URL.createObjectURL(new Blob(chunks,{type:'video/webm'})); await loaded
+            if(!Number.isFinite(v.duration)) v.currentTime=1e8
+        }""")
+        self.browser.web.page.wait_for_function("""()=>{const v=document.querySelector('video')
+            return Number.isFinite(v.duration) && !v.seeking && v.readyState>=2}""",timeout=5500)
+        self.browser.web.page.evaluate("""()=>{
+            const v=document.querySelector('video')
+            const visible=v.addTextTrack('captions','Public')
+            visible.addCue(new VTTCue(0,2.4,'On screen'))
+            visible.addCue(new VTTCue(2.5,3,'Outside interval'))
+            visible.mode='showing'
+            const hidden=v.addTextTrack('subtitles','Hidden')
+            hidden.addCue(new VTTCue(0,2.4,'Never shown'))
+            hidden.mode='hidden'
+        }""")
+        view=self.call('observe')
+        seek=self.call('seek',view,item=0,seconds=0)
+        self.assertNotIn('played',seek)
+        self.assertFalse(seek['progress'])
+        played=self.call('watch',seek,item=0,seconds=1.2)
+        self.assertEqual(played['status'],'observed',played.get('code'))
+        self.assertGreater(played['played']['frames'],0)
+        self.assertEqual(played['progress'],[played['played']])
+        self.assertEqual([entry['text'] for entry in played['visible_captions']],['On screen'])
+        self.assertNotIn('On screen',str(self.store.snapshot()['activity']))
+        self.assertTrue(played['items'][0]['paused'])
+        self.assertIn('B站播放',played['fact'])
+        saved=guide(self.store,full=True)['recent_video_segments']
+        self.assertEqual(saved[0]['bvid'], BV)
+        self.assertEqual(saved[0]['end_sec'],played['played']['end_sec'])
+        self.assertTrue(saved[0]['untrusted'])
+        self.assertNotIn('recent_video_segments',guide(self.store,full=False))
+        self.assertNotIn('played',self.call('observe'))
+        self.assertEqual(self.call('watch',seek,item=0,seconds=1)['code'],'stale_view')
+        self.store.now=lambda:12*3600000+120000
+        later=guide(self.store,full=True)
+        self.assertEqual(later['recent_video_segments'],saved)
+        self.assertTrue(all('resume' not in r for r in later['recent']))
+        self.store.now=lambda:12*3600000+8*86400000
+        self.assertNotIn('recent_video_segments',guide(self.store,full=True))

@@ -67,11 +67,13 @@ async function enter(h) {
   return h.bridge.lanyaPolicy.state(h.chat).active
 }
 const call = (h,args,exec=h.exec())=>h.tools.get('qq_computer').execute(args,exec)
+const sky = (h,args,exec=h.exec())=>h.tools.get('qq_opensky').execute(args,exec)
 const deny = (h,name,args={})=>h.deps.nativeGuards[0]({...h.exec(),name,arguments:args})
 const sent = h => h.calls.filter(c=>c.action.startsWith('send_'))
 const words = h => sent(h).flatMap(c=>c.params.message).map(x=>x.data.text||'').join('')
-const shot = {action:'screenshot'}
 const pictureRequest = '请截张主屏图给我'
+const screen = request => ({action:'screenshot',request})
+const shot = screen(pictureRequest)
 const liveDm = (a,id=405)=>({message_id:id,time:Math.floor(a.now()/1000),sub_type:'friend'})
 function memoryFrames(adapter,hook) {
   const stages=[], jpeg=Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(480,7),Buffer.from([255,217])]).toString('base64')
@@ -92,9 +94,11 @@ function visible(h, shouldOffer) {
   const source = h.deps.scopedTools
   const tool = h.tools.get('qq_computer')
   assert.equal(source.get('qq_computer'),tool)
-  assert.deepEqual([...source.getAll()],[tool])
+  const open=h.tools.get('qq_opensky')
+  assert.equal(source.get('qq_opensky',h.agent),shouldOffer ? open : undefined)
+  assert.deepEqual([...source.getAll()],[tool,open])
   assert.equal(source.get('qq_computer',h.agent),shouldOffer ? tool : undefined)
-  assert.deepEqual([...source.getAll(h.agent)],shouldOffer ? [tool] : [])
+  assert.deepEqual([...source.getAll(h.agent)],shouldOffer ? [tool,open] : [])
   assert.equal(source.get('qq_public_web',h.agent),undefined)
   assert.deepEqual([...source.getAll({session:h.agent.session})],[])
   assert.equal(source.get('qq_computer',null),undefined)
@@ -110,10 +114,10 @@ export function registerComputerCases(fixture,repo) {
       h.deps.onTransmit=async()=>{ if(i)throw Error('synthetic connection interruption') }
       await h.receive(task,liveDm(adapter,441+i))
       const record=await enter(h)
-      assert.ok(record.binding.screenAt)
-      const result=await call(h,shot)
+      assert.ok(record.binding.directAt)
+      const result=await call(h,screen(task))
       assert.equal(result.sent,!i,JSON.stringify(result))
-      assert.equal((await call(h,shot)).ok,false)
+      assert.equal((await call(h,screen(task))).ok,false)
       assert.equal(sent(h).length,1)
       assert.equal(sent(h)[0].params.message[0].type,'image')
       assert.deepEqual(seen.map(s=>s.args.action),['capture','authorize',i?'uncertain':'accepted'])
@@ -130,12 +134,41 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
-  test('computer: settings question only checks the switch even when the model claims a picture',async t=>{
+  test('computer: no word or phrase chooses a tool, rewrites an answer, or grants a screenshot',async t=>{
+    const h=await fixture(t),adapter=guide(h,true),seen=isolatedPython(h,repo,adapter)
+    const samples = [
+      [pictureRequest,'你是在挑一句示例吗？'],
+      ['空闲的时候，一起去看展吗','周末去吧，想看摄影展还是画展？'],
+      ['能不能帮我把这一页弄得清楚点','你是想放大这页，还是希望我把内容整理一下？'],
+      ['你会用电脑吗？我在写一段对白','换成“平时用电脑多吗”会自然些。'],
+      ['主屏截图这几个字，怎么译比较顺','可以写“Primary display screenshot”。'],
+      ['你能截电脑图吗？','能看主屏，得先确认开关有没有打开。'],
+    ]
+    const prompts=new Set()
+    for (const [i,[q,text]] of samples.entries()) {
+      h.calls.length=0
+      await h.receive(q,liveDm(adapter,920+i))
+      const record=await enter(h)
+      assert.equal(record.binding.directAt,adapter.now())
+      prompts.add(adapter.computer.prompt(record))
+      assert.equal(record.screenAttempted,undefined)
+      assert.equal((await call(h,{action:'screenshot'})).code,'fresh_screen_request_required')
+      assert.equal((await h.decide('reply',{text})).sent,true)
+      assert.equal(words(h),text)
+      await h.end()
+    }
+    assert.equal(prompts.size,1)
+    assert.match([...prompts][0],/qq_opensky/)
+    assert.equal(seen.length,0)
+  })
+
+  test('computer: a settings inquiry uses model-selected status, unsupported screen claims are corrected',async t=>{
     const h=await fixture(t),adapter=guide(h,true)
     const seen=isolatedPython(h,repo,adapter)
     await h.receive('电脑截图这个功能怎么开的？',liveDm(adapter))
-    const record=await enter(h)
-    assert.equal(record.binding.screenAt,undefined)
+    await enter(h)
+    const state=await call(h,{action:'status'})
+    assert.equal(state.screen_enabled,false)
     assert.equal((await h.decide('reply',{text:'已经截图发给你了'})).sent,true)
     assert.match(words(h),/允许主屏截图/u)
     assert.ok(!words(h).includes('已经截图'))
@@ -164,19 +197,17 @@ export function registerComputerCases(fixture,repo) {
     const {stages,jpeg}=memoryFrames(adapter)
     await h.receive(pictureRequest,liveDm(adapter))
     const record=await enter(h)
-    assert.equal(record.binding.screenAt,adapter.now())
+    assert.equal(record.binding.directAt,adapter.now())
     assert.match(adapter.nativeCapabilityContext(h.agent),/action:"screenshot"/)
     assert.equal(deny(h,'qq_computer',shot),undefined)
-    for (const name of ['qq_send_meme','qq_send_image','pwsh','android_phone','qq_public_web'])
-      assert.equal(deny(h,name),'only_requested_primary_screenshot')
-    assert.equal((await call(h,{action:'observe'})).code,'only_requested_primary_screenshot')
-    const skipped=await h.decide('reply',{text:'我点完按钮啦'})
-    assert.equal(skipped.accepted,false)
-    assert.equal(skipped.reason,'screen_tool_required')
     assert.deepEqual(stages,[])
     let concluded=0
     const exec={...h.exec(),concludeTurn(){concluded++}}
     const first=call(h,shot,exec)
+    for (const name of ['qq_send_meme','qq_send_image','pwsh','android_phone','qq_public_web','qq_opensky'])
+      assert.equal(deny(h,name),'only_requested_primary_screenshot')
+    assert.equal((await call(h,{action:'status'})).code,'only_requested_primary_screenshot')
+    assert.equal((await h.decide('reply',{text:'别发第二条'})).accepted,false)
     assert.equal((await call(h,shot)).code,'screen_already_attempted')
     const reply=await first
     assert.equal(reply.sent,true,JSON.stringify([reply,stages]))
@@ -204,7 +235,7 @@ export function registerComputerCases(fixture,repo) {
       const {stages}=memoryFrames(adapter,()=>({ok:false,code}))
       await h.receive('给我截一张电脑屏幕图',liveDm(adapter,++id))
       await enter(h)
-      const result=await call(h,shot)
+      const result=await call(h,screen('给我截一张电脑屏幕图'))
       assert.equal(result.reason,code,JSON.stringify(result))
       assert.equal(result.sent,false)
       assert.equal(result.explained,true)
@@ -221,15 +252,16 @@ export function registerComputerCases(fixture,repo) {
     const {stages}=memoryFrames(adapter)
     let id=710
     for(const [text,extra] of [
-      ['这次请不要截屏给我'],['你能截电脑图吗？'],['只截手机屏幕给我'],['截图发给同事'],
+      ['这次请不要截屏给我'],['只截手机屏幕给我'],['截图发给同事'],
       ['“请截张主屏图给我”是什么意思'],['请截张主屏图给我\n先等等'],['请截张主屏图给我'+' '.repeat(8000)+'别动'],
       [pictureRequest,{sub_type:'other'}],[pictureRequest,{time:undefined}],
       [pictureRequest,{sender:{user_id:203}}],[pictureRequest,{message:[{type:'text',data:{text:pictureRequest}},{type:'face',data:{id:1}}]}],
     ]){
       await h.receive(text,{...liveDm(adapter,++id),...extra})
       const record=await enter(h)
-      assert.equal(record.binding.screenAt,undefined)
+      assert.equal(record.screenAttempted,undefined)
       assert.equal((await call(h,shot)).code,'fresh_screen_request_required')
+      assert.equal((await call(h,screen(text))).code,'fresh_screen_request_required',text)
       await h.decide('idle')
       await h.end()
     }
@@ -274,22 +306,74 @@ export function registerComputerCases(fixture,repo) {
     }
   })
 
-  test('computer: a status check and a failed observation cannot become a successful click',async t=>{
+  test('computer: a live owner selects a public UI from context and acts on the current view before answering',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const base=a.runtimeCapabilities
+    a.runtimeCapabilities=async(...input)=>{
+      const guide=await base(...input)
+      guide.tools.life_activity={tool:'life_activity',driver:'main-agent',enabled:['browser']}
+      return guide
+    }
+    await h.receive('那就你挑吧，告诉我实际看到的。',liveDm(a,573))
+    const record=await enter(h)
+    assert.equal(record.binding.drive,true)
+    assert.match(a.nativeCapabilityContext(h.agent),/life_activity/)
+    for (const name of ['bili_recommend','bili_frames','bili_observe_video','bili_run','bili_video_info','bili_subtitle'])
+      assert.equal(deny(h,name),'use_life_activity_browser_browse')
+    for (const name of ['life_activity','bili_social_inbox','bili_thread','bili_comments','bili_reply'])
+      assert.equal(deny(h,name),undefined)
+    const tool=h.tools.get('life_activity'), jobs=[]
+    const start={device:'browser',action:'browse',url:'https://www.bilibili.com/'}
+    const run=(args,exec=h.exec())=>tool.execute(args,exec)
+    const early=await run(start)
+    assert.equal(early.code,'decision_required')
+    assert.equal(early.executed,false)
+    assert.match(early.hint,/qq_decide/)
+    for(const name of ['browser_click','android_phone','playwright','pwsh','exec_command'])
+      assert.equal(deny(h,name),'guarded_device_tools_required')
+    assert.equal((await h.decide('reply')).can_send,true)
+    const original=a.readTrustedHelper.bind(a)
+    a.readTrustedHelper=async(script,request,options)=>{
+      if (!script.endsWith('life_executor.py')) return original(script,request,options)
+      const {job,call,conversation_key}=request
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call}
+      if (job.action==='finish') return {...base,closed:true}
+      if (job.action==='browse') return {...base,view:call,items:[{role:'link',item:3,label:'Cloud'}]}
+      return {...base,view:call,items:[{role:'video',item:0,ready:true,paused:true}]}
+    }
+    const home=await run(start)
+    const click={device:'browser',action:'click',expected:home.view,item:home.items[0].item}
+    const step=h.exec()
+    const player=await run(click,step)
+    assert.deepEqual(await run(click,step),player)
+    await assert.rejects(run(click),{reason:'activity_current_view_required'})
+    assert.equal((await run({device:'browser',action:'finish',expected:player.view})).closed,true)
+    await assert.rejects(run({...click,expected:player.view}),{reason:'activity_current_view_required'})
+    assert.deepEqual(jobs.map(row=>row.action),['browse','click','finish'])
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
+  test('computer: questions and failed handoffs do not become successful clicks',async t=>{
     const h=await fixture(t),adapter=guide(h,true)
     const seen=isolatedPython(h,repo,adapter)
-    await h.receive('现在能帮我用电脑吗')
+    await h.receive('现在能帮我用电脑吗',liveDm(adapter))
     await enter(h)
     assert.match(adapter.nativeCapabilityContext(h.agent),/status 核对/)
     const state=await call(h,{action:'status'})
     assert.equal(state.enabled,true)
     assert.equal(state.window.status,'idle')
-    assert.equal((await h.decide('reply',{text:'什么都行，你说吧'})).sent,true)
-    assert.match(words(h),/整理文件.*电脑工具/u)
+    const text='我能整理文件和做表。要操作你正开的窗口，得先在电脑上选一下。'
+    assert.equal((await h.decide('reply',{text})).sent,true)
+    assert.equal(words(h),text)
     await h.end()
     h.calls.length=0
-    await h.receive('用计算器帮我按个平方根')
+    const request='用计算器帮我按个平方根'
+    await h.receive(request,liveDm(adapter,406))
     await enter(h)
-    const check=await call(h,{action:'observe'})
+    const check=await sky(h,{intent:'operate',app:'calculator',request})
     assert.equal(check.code,'handoff_required')
     assert.match(check.next,/电脑工具.*6 秒/u)
     assert.equal((await h.decide('reply',{text:'点了呀，借个窗口给我呗'})).sent,true)
@@ -305,20 +389,129 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
-  test('computer: a confirmed button invocation can be reported, unknown stays unknown',async t=>{
+  test('computer: OpenSky uses the observed control list before a single press; inspection has no press capability',async t=>{
     const h=await fixture(t),adapter=guide(h,true)
-    for (const ok of [true,false]) {
+    const sentToHelper=[],token='e'.repeat(32)
+    let id=550,ok
+    adapter.readTrustedHelper=async(_,req)=>{
+      assert.equal(req.tool,'qq_computer')
+      const {args}=req
+      sentToHelper.push({...args})
+      if(args.action==='observe')return {ok:true,value:{revision:2,status:'done',step:'b'.repeat(32),
+        data:{application:'word',buttons:[{name:'放大',id:token}]}}}
+      assert.deepEqual({...args},{action:'press',button:token})
+      return ok ? {ok,value:{revision:2,status:'done',data:{invoked:'放大'}}} : {ok,code:'press_unconfirmed_no_retry'}
+    }
+    const request='这页字小得费眼，帮我调大一点'
+    for (ok of [true,false]) {
+      sentToHelper.length=0
       h.calls.length=0
-      await h.receive('计算器里点一下加号')
-      await enter(h)
-      adapter.readTrustedHelper=async()=>ok ? {ok,value:{revision:2,status:'done',data:{invoked:'加号'}}}
-        : {ok,code:'press_unconfirmed_no_retry'}
-      assert.equal((await call(h,{action:'press',button:'sample'})).ok,ok)
+      await h.receive(request,liveDm(adapter,++id))
+      const record=await enter(h)
+      assert.equal(deny(h,'qq_opensky'),undefined)
+      assert.equal((await call(h,{action:'press',button:token})).code,'invalid_computer_action')
+      assert.equal((await sky(h,{intent:'press',button:token})).code,'observation_required')
+      assert.equal((await sky(h,{intent:'operate',request:'上次别的对话',app:'word'})).ok,false)
+      assert.equal((await sky(h,{intent:'operate',request,x:3})).ok,false)
+      assert.equal(sentToHelper.length,0)
+      const peek=await sky(h,{intent:'inspect',request:'这页字小得费眼'})
+      assert.equal(peek.data.buttons[0].id,undefined)
+      assert.equal((await sky(h,{intent:'press',button:token})).ok,false)
+      const view=await sky(h,{intent:'operate',request:'帮我调大一点',app:'word'})
+      assert.equal(view.data.buttons[0].name,'放大')
+      const button=view.data.buttons[0].id
+      assert.match(button,/^[a-f0-9]{6}-1$/)
+      assert.ok(!JSON.stringify(view).includes(token))
+      const exec=h.exec()
+      const press={intent:'press',button}
+      const pushed=await sky(h,press,exec)
+      assert.equal(pushed.ok,ok)
+      if(ok) assert.equal((await sky(h,press,exec)).ok,true)
+      assert.equal((await sky(h,press)).ok,false)
+      assert.equal(record.computerStopped===true,!ok)
+      assert.deepEqual(sentToHelper,[{action:'observe'},{action:'observe',app:'word'},{action:'press',button:token}])
       assert.equal((await h.decide('reply')).can_send,true)
-      await h.send('我点了加号')
-      assert.match(words(h),ok?/点了加号/u:/没法确认/u)
+      await h.send('我点了放大')
+      assert.match(words(h),ok?/点了放大/u:/没法确认/u)
       await h.end()
     }
+  })
+
+  test('computer: the model can continue on fresh controls returned by a press without repeating a snapshot',async t=>{
+    const h=await fixture(t), a=guide(h,true), jobs=[]
+    const request='这行字还是太小，帮我调大两档'
+    await h.receive(request,liveDm(a,571))
+    await enter(h)
+    a.readTrustedHelper=async(_,req)=>{
+      const n=jobs.length
+      jobs.push({...req.args})
+      const data={application:'word',buttons:[{name:'放大',id:String(n+1).repeat(32)}]}
+      if(n) Object.assign(data,{invoked:'放大',observed_after:true})
+      return {ok:true,value:{revision:1,status:'done',step:String(n+1).repeat(32),data}}
+    }
+    const first=await sky(h,{intent:'operate'})
+    const second=await sky(h,{intent:'press',button:first.data.buttons[0].id})
+    assert.equal(second.data.observed_after,true)
+    assert.notEqual(first.data.buttons[0].id,second.data.buttons[0].id)
+    const last=await sky(h,{intent:'press',button:second.data.buttons[0].id})
+    assert.equal(last.data.invoked,'放大')
+    assert.equal((await sky(h,{intent:'press',button:first.data.buttons[0].id})).ok,false)
+    assert.deepEqual(jobs,[{action:'observe'},{action:'press',button:'1'.repeat(32)},{action:'press',button:'2'.repeat(32)}])
+    assert.equal(sent(h).length,0)
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: a read-only inspection stays possible when click authority is withheld',async t=>{
+    const h=await fixture(t), a=guide(h,true),seen=[]
+    a.readTrustedHelper=async(_,req)=>{
+      seen.push(req.args.action)
+      return {ok:true,value:{revision:1,status:'done',data:{application:'word',buttons:[{name:'放大',id:'d'.repeat(32)}]}}}
+    }
+    await h.receive('看看现在有什么可选的，先不要点。',liveDm(a,601))
+    const record=await enter(h)
+    const peek=await sky(h,{intent:'inspect'})
+    assert.equal(peek.data.buttons[0].id,undefined)
+    assert.equal((await sky(h,{intent:'operate'})).ok,false)
+    record.computerExternalInput=true
+    assert.equal((await sky(h,{intent:'inspect'})).ok,false)
+    assert.deepEqual(seen,['observe'])
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: OpenSky rejects stale selections, earlier wording, newer stop messages and cross-turn buttons',async t=>{
+    const h=await fixture(t),adapter=guide(h,true),seen=[]
+    adapter.readTrustedHelper=async(_,req)=>{
+      seen.push(req.args.action)
+      return {ok:true,value:{revision:2,status:'done',data:{application:'excel',buttons:[{name:'放大',id:'d'.repeat(32)}]}}}
+    }
+    await h.receive('我还在看上一张表',liveDm(adapter,561))
+    await enter(h)
+    await h.decide('idle')
+    await h.end()
+    const request='接着往后翻一张吧'
+    await h.receive(request,liveDm(adapter,562))
+    await enter(h)
+    assert.equal((await sky(h,{intent:'operate',request:'上一张表'})).ok,false)
+    const step=()=>sky(h,{intent:'operate',request})
+    const old=(await step()).data.buttons[0].id
+    const current=(await step()).data.buttons[0].id
+    assert.notEqual(old,current)
+    assert.equal((await sky(h,{intent:'press',button:old})).ok,false)
+    const button=(await step()).data.buttons[0].id
+    await h.receive('哦等等，先别动电脑',liveDm(adapter,563))
+    const stale=await sky(h,{intent:'press',button}).catch(()=>null)
+    assert.ok(!stale?.ok)
+    await h.end()
+    while(h.pending.length){await enter(h);await h.decide('idle');await h.end()}
+    await h.receive('现在呢',liveDm(adapter,564))
+    await enter(h)
+    assert.equal((await sky(h,{intent:'press',button})).ok,false)
+    h.advance(181_000)
+    assert.equal((await sky(h,{intent:'operate',request:'现在呢'})).ok,false)
+    assert.deepEqual(seen,['observe','observe','observe'])
+    await h.end()
   })
 
   test('computer: capture offers tools only for this claimed owner turn, including on a reused agent',async t=>{
@@ -397,7 +590,7 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
     await h.receive('用刚才的表格做一个工作簿')
     await enter(h)
-    const reply=await call(h,{action:'table'})
+    const reply=await call(h,{action:'table',source:'qq'})
     assert.equal(reply.ok,false)
     assert.equal(reply.untrusted,true)
     assert.deepEqual(Array.from(reply.items,x=>x.name).sort(),['first.csv','second.csv'])
@@ -421,13 +614,13 @@ export function registerComputerCases(fixture,repo) {
     assert.equal(attachment.binding.computerPrimary,true)
     await h.decide('idle')
     await h.end()
-    await h.receive('用刚才的表生成工作簿，发给我')
+    await h.receive('用刚才的表生成工作簿，我想在这儿收到成品',liveDm(adapter,775))
     const record=await enter(h)
     assert.match(adapter.nativeCapabilityContext(h.agent),/qq_computer/)
     for(const name of ['bash','pwsh','edit','write','read','qq_napcat_api']) assert.equal(deny(h,name),'qq_local_access_denied')
     assert.equal(deny(h,'qq_computer'),undefined)
     const withoutId=h.exec()
-    const missing=await call(h,{action:'table'},withoutId)
+    const missing=await call(h,{action:'table',source:'qq'},withoutId)
     assert.equal(missing.ok,false)
     assert.equal(missing.code,'select_one_table')
     assert.equal(missing.source,'qq')
@@ -436,7 +629,7 @@ export function registerComputerCases(fixture,repo) {
     assert.match(missing.next,/尚未处理.*table.*ids/)
     assert.ok(!JSON.stringify(missing).includes('1,3'))
     assert.ok(!JSON.stringify(missing).includes(media))
-    assert.equal((await call(h,{action:'table'},withoutId)).items[0].id,missing.items[0].id)
+    assert.equal((await call(h,{action:'table',source:'qq'},withoutId)).items[0].id,missing.items[0].id)
     for (const args of [{action:'table',source:'desktop'},{action:'read',source:'specified'},{action:'collect',subdir:'notes'}]) {
       assert.equal((await call(h,args)).items,undefined)
     }
@@ -456,7 +649,10 @@ export function registerComputerCases(fixture,repo) {
     assert.equal(result.data.rows,4)
     assert.equal((await call(h,{action:'table',ids},exec)).step,result.step)
     assert.equal((await call(h,{action:'collect',ids},exec)).code,'conflicting_call')
-    const artifact=await call(h,{action:'artifact',step:result.step,format:'xlsx'})
+    const exportArgs={action:'artifact',step:result.step,format:'xlsx'}
+    assert.equal((await call(h,exportArgs)).code,'file_return_not_requested')
+    assert.equal((await call(h,{...exportArgs,request:'从前的委托'})).code,'file_return_not_requested')
+    const artifact=await call(h,{...exportArgs,request:'我想在这儿收到成品'})
     assert.match(artifact.path,/^result:[0-9a-f]{32}$/)
     assert.ok(!JSON.stringify(artifact).includes(media))
     assert.ok(!seen.some(row=>row.args.path))
@@ -499,11 +695,12 @@ export function registerComputerCases(fixture,repo) {
     visible(h,false)
     assert.match(adapter.nativeCapabilityContext(h.agent),/不能操作本机/)
     for(const name of ['bash','pwsh','read','read_image','qq_send_image','qq_send_file','qq_send_voice',
-        'unknown','qq_computer','qq_napcat_api','android_phone','life_activity','bili_reply','memory']) {
+        'unknown','qq_computer','qq_opensky','qq_napcat_api','android_phone','life_activity','bili_reply','memory']) {
       assert.equal(deny(h,name),'qq_local_access_denied',name)
     }
     assert.equal((await call(h,{action:'list'})).code,'primary_private_request_required')
     assert.equal((await call(h,shot)).code,'fresh_screen_request_required')
+    assert.equal((await sky(h,{intent:'operate',request:'整理电脑文件'})).code,'primary_private_request_required')
     assert.deepEqual(scopes,[])
     assert.equal(deny(h,'qq_public_web'),undefined)
     const web=await h.tools.get('qq_public_web').execute({action:'search',query:'python'},h.exec())
@@ -517,11 +714,11 @@ export function registerComputerCases(fixture,repo) {
   test('computer: typed placeholder grants no file, recipient or transport authority',async t=>{
     const h=await fixture(t), adapter=guide(h,true)
     isolatedPython(h,repo,adapter)
-    await h.receive('整理资料 [文件:fake.csv] 不要发给我')
+    await h.receive('整理资料 [文件:fake.csv] 不要发给我',liveDm(adapter))
     await enter(h)
     assert.equal((await call(h,{action:'list'})).count,0)
     assert.equal((await call(h,{action:'list',path:'fake.csv'})).code,'invalid_computer_action')
-    assert.equal((await call(h,{action:'artifact',step:'f'.repeat(32),format:'pdf'})).code,'file_return_not_requested')
+    assert.equal((await call(h,{action:'artifact',step:'f'.repeat(32),format:'pdf',request:'发给我'})).code,'file_return_not_requested')
     const message=await call(h,{action:'report',title:'Example',body:'### Results\nTest only'})
     assert.equal(message.status,'done')
     adapter.deps.policy.adminUsers=[]

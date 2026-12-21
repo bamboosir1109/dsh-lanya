@@ -9,23 +9,24 @@ import sys
 import time
 
 from life_guard import Lease, budget
+from life_surface import ACTIONS as WEB_ACTIONS, check_action
 from life_state import HEX, LifeError, configured, key, need, ordinary
 from runtime_capabilities import owner_of
 
 SCHEMA = "dsh-leisure-result/v1"
 # Each operation has a closed argument set. No arbitrary executable, profile, package path or security flag.
 ACTIONS = {
-    "browser": {"observe": (), "start_game": (), "play": ("expected","steps","corner","stop_tile","direction"),
-                "read": ("url",), "follow_link": ("expected","link"), "scroll": ("expected",),
+    "browser": {**WEB_ACTIONS, "observe": (), "start_game": (), "play": ("expected","direction"),
+                "read": ("url",), "follow_link": ("expected","link"),
                 "request": ("expected","kind")},
     "android": {"observe": (), "apps": (), "open": ("app",), "focus_search": ("expected",),
                 "search_text": ("expected","text"), "search": ("expected",),
-                "back": ("expected",), "home": ("expected",), "scroll": ("expected",),
+                "back": ("expected",), "home": ("expected",), "scroll": ("expected","direction"),
                 "select": ("expected","item"), "move": ("expected","direction"),
                 "request": ("expected","kind"), "react": ("expected","item","interaction")},
     "desktop": {"observe": (), "stroke": ("expected","x","y","to_x","to_y","color")}
 }
-FIRST = ("observe","start_game","read","apps","open")
+FIRST = ("observe","start_game","read","apps","open","browse")
 
 
 def validate(job):
@@ -35,6 +36,12 @@ def validate(job):
     need(allowed is not None and set(job) <= set(allowed) | {"device","action"}, "invalid_action")
     if action not in FIRST:
         need(isinstance(job.get("expected"), str) and HEX.fullmatch(job["expected"]), "fresh_view_required")
+    if device=="browser" and action in WEB_ACTIONS:
+        check_action(job)
+    if device=="browser" and action=="play":
+        need(job.get("direction") in ("up","down","right","left"), "choose_one_move")
+    if device=="android" and action=="scroll":
+        need(job.get("direction","down") in ("up","down"), "invalid_direction")
     if action == "read":
         from life_reader import public_url
         public_url(job.get("url"))
@@ -192,7 +199,7 @@ def serve_browser(actor, *, idle=900):
                 now = time.monotonic()
                 try:
                     if now >= pulse:
-                        store._check(reader, "browser")
+                        browser.expire(store._check(reader, "browser"))
                         store.beat("browser", instance, "ready")
                         pulse = now + 2
                     if process_one(store, "browser", browser.handle, reader=reader):

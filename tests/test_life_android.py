@@ -77,6 +77,29 @@ class AndroidCase(unittest.TestCase):
         lease=Lease(self.store,uid,dict(caller=os.getpid(),job=dict(action=action,**opts)),budget_check=lambda:None)
         return lease.run(self.device.handle)
 
+    def test_agent_decides_to_scroll_up_or_down_on_current_surface(self):
+        self.nodes[0]["scrollable"]="true"
+        original=self.worker.shell
+        def change(*args,**kwargs):
+            if args[:2]==("input","swipe"):
+                self.nodes[0]["selected"]="false" if self.nodes[0]["selected"]=="true" else "true"
+            return original(*args,**kwargs)
+        self.worker.shell=change
+        view=self.call()
+        self.assertIn("scroll",view["available"])
+        self.assertIn("select",view["available"])
+        self.assertNotIn("search",view["available"])
+        self.assertNotIn("react",view["available"])
+        for direction in ("up","down"):
+            view=self.call("scroll",expected=view["view"],direction=direction)
+            self.assertEqual(view["status"],"observed",view.get("code"))
+            self.assertEqual(view["progress"][0]["direction"],direction)
+            swipe=self.worker.inputs[-1]
+            self.assertEqual(swipe[3]<swipe[5],direction=="up")
+        refused=self.call("scroll",expected=view["view"],direction="left")
+        self.assertEqual(refused["code"],"invalid_direction")
+        self.assertEqual(len(self.worker.inputs),2)
+
     def test_discovery(self):
         self.assertEqual(set(self.call("apps")["apps"]),{APP,la.GAME,la.READER})
         self.assertEqual(la.home_package(self.worker),"app.lawnchair")

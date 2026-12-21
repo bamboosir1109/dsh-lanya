@@ -1185,7 +1185,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 </div>
 
 <div class="page" id="page-bili">
-  <div class="phead"><div class="page-kicker">浏览与互动</div><h1>B 站记录</h1><p>她最近读过哪些视频、写了什么回复。页面每十五秒更新。</p></div>
+  <div class="phead"><div class="page-kicker">浏览与互动</div><h1>B 站记录</h1><p>她点开了什么、实际播放了哪几秒、写过哪些回复。页面每十五秒更新。</p></div>
   <div class="stats">
     <div class="stat"><div class="k">记录来源</div><div class="v" id="bMainState" style="font-size:17px">—</div><div class="s" id="bMainCoverage">正在读取</div></div>
     <div class="stat"><div class="k">近期视频记录</div><div class="v" id="bMainCount">—</div><div class="s">含读取尝试，不含推荐候选</div></div>
@@ -1194,7 +1194,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
   <div class="bili-grid">
   <div class="card">
     <h3>最近浏览</h3>
-    <p class="note" id="bMainNote">按视频归并字幕、资料和画面读取；这些记录不等于完整播放。</p>
+    <p class="note" id="bMainNote">正在核对视频页面和播放器进度…</p>
     <div class="record-list" id="bMainVideos"><div class="empty">正在读取…</div></div>
   </div>
   <div class="card">
@@ -1207,7 +1207,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
     <div class="record-list" id="bMainRecords"><div class="empty">正在读取…</div></div>
   </details>
   <details class="card"><summary>账号登录</summary>
-    <p class="note">需要登录时展开操作，不会自动请求观看或发评论。</p>
+    <p class="note">这里的账号用于互动。独立浏览器只访问公开页面，不读取账号登录状态。</p>
     <div class="btnrow">
       <button onclick="startBiliLogin()">扫码登录</button>
       <span class="dsc" id="biliLoginState" style="align-self:center"></span>
@@ -1299,7 +1299,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
             <h2 id="kitSnapshotTitle">主屏截图</h2>
             <span class="kit-badge" id="kitSnapshotState" role="status"></span>
           </div>
-          <p id="kitSnapshotHint">开启后，用主 QQ 单独私聊「请截张主屏图给我」。每次只回一张，电脑上有 3 秒可以取消。主屏上的通知也可能入镜。</p>
+          <p id="kitSnapshotHint">开启后，用主 QQ 私聊说清想看这台电脑现在的画面就行，不用固定说法。每次只回一张，电脑上有 3 秒可以取消。主屏通知也可能入镜。</p>
         </div>
         <div id="kitSnapshotControls" class="kit-controls"></div>
       </section>
@@ -1332,6 +1332,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
       </section>
       <section class="card kit-examples" aria-labelledby="kitExamplesTitle">
         <h2 id="kitExamplesTitle">试着这样说</h2>
+        <p class="kit-hint">这些只是例子。直接说想要的结果，她会结合对话选工具。需要点窗口时，先在这里把窗口交给她。</p>
         <div id="kitExamples" role="group" aria-label="选择委托示例">
           <button type="button" aria-pressed="true" data-example="fit">做实验</button>
           <button type="button" aria-pressed="false" data-example="collect">整理资料</button>
@@ -1912,7 +1913,7 @@ const PLUGIN = {
   'dsh-cost-meter':'统计花了多少 token，零花钱靠它',
   'dsh-automation':'DSH 自带的定时执行框架',
   'dsh-dafeiyu':'桌面宠物，跟大肥鱼无关，想清静可以关',
-  'dsh-bili-scroll':'自动刷视频、看字幕、写评论，能把推荐发到你 B 站私信',
+  'dsh-bili-scroll':'B 站互动工具，支持查看回复、按授权评论和提及',
   'dsh-bili-whale':'B 站社区互动：点赞、评论、跟人聊',
   'dsh-plugin':'浏览和安装别的插件用的',
   'dsh-base':'基础能力，不能关',
@@ -2101,7 +2102,7 @@ async function togglePlugin(el, name){
 }
 
 const RECOMMENDED = [
-  { name: 'dsh-bili-scroll', desc: '刷 B 站：看视频、读字幕、写评论，能私信推给你',
+  { name: 'dsh-bili-scroll', desc: '在 B 站查看回复、参与评论和提及。选片和播放由她在独立浏览器里操作。',
     repo: 'https://github.com/c1overzz/dsh-bili-scroll' },
   { name: 'dsh-bili-whale', desc: 'B 站社区互动：点赞、评论、跟人聊',
     repo: 'https://github.com/Alterssss/dsh-bili-whale' },
@@ -2990,7 +2991,7 @@ function renderAutonomyPlans(value){
 // Operator requests must return to this exact origin. Do not use the generic fallback port.
 const loadLeisure = (() => {
   const titles = {browser:'独立浏览器',android:'安卓应用',desktop:'桌面画板'};
-  const notes = {browser:'阅读公开网页，玩独立的 2048。',android:'使用专用模拟器。遇到登录或权限页会停下。',desktop:'仅限画板。还需在窗口内亲自交出控制权。'};
+  const notes = {browser:'她自己选视频、控制播放，也能翻阅公开文章、逐步玩 2048。',android:'在专用模拟器里根据当前画面选择操作。遇到登录或权限页会停下。',desktop:'仅限画板。还需在窗口内亲自交出控制权。'};
   const states = {observed:'已核对', running:'进行中', queued:'排队中', unknown:'待核对', cancelled:'已中断', unavailable:'未执行', blocked:'已暂停', error:'未完成'};
   const kinds = {interact:'互动授权',permission:'系统权限',login:'登录协助'};
   const notices = {pending:'尚未私聊',attempting:'提醒结果待查',sent:'私聊已受理',unknown:'提醒结果待查，不会重发'};
@@ -3158,7 +3159,7 @@ const loadLeisure = (() => {
     }else if(on){
       setText('kitIntro',lent?windowText+'。切换窗口、移动鼠标或按键即可收回。':
         caps.lab!==true?'实验环境未通过自检。请检查 Edge 或 Chrome，停用后重新校验。':
-        '用主 QQ 私聊她，整理资料、做实验、写报告都无需交出桌面。');
+        '用主 QQ 私聊交代目标，整理资料、做实验、写报告都无需交出桌面。要操作已交出的窗口，她会用 OpenSky 看清控件再动手。');
       const signal=(id,label,tone)=>{setText(id,label);$(id).dataset.tone=tone;};
       signal('kitSky',caps.opensky===true?'OpenSky · Windows':'OpenSky 待核对',caps.opensky===true?'good':'warn');
       signal('kitLab',caps.lab===true?'Python 离线实验':'实验待校验',caps.lab===true?'good':'warn');
@@ -3486,7 +3487,7 @@ function biliVideoLink(video){
 function renderMainBili(history){
   const data = history || {}, records = Array.isArray(data.records) ? data.records : [];
   const available = data.status === 'ok' || data.status === 'partial';
-  const readKinds = ['details','subtitle','frames','cover','observation'];
+  const readKinds = ['details','subtitle','frames','cover','observation','web_view','playback'];
   const videos = (Array.isArray(data.recent_videos) ? data.recent_videos : []).filter(video =>
     Array.isArray(video.kinds) && video.kinds.some(kind => readKinds.includes(kind)));
   const replies = Array.isArray(data.replies) ? data.replies : [];
@@ -3497,8 +3498,12 @@ function renderMainBili(history){
   const coverage = data.coverage || {};
   setText('bMainCoverage', available ? '已核验 ' + (coverage.owner_verified_scopes || 0) + ' 个绑定范围' : '无法确认当前记录');
   setText('bMainNote', data.status === 'partial' ? (coverage.reasons?.includes('native_turn_interrupted') ? '有宿主中断的轮次，缺少结束回执；后续有效记录继续显示，读取不等于完整播放。' : '部分来源缺失或达到读取上限。下方只显示已核验记录，读取方式不代表完整播放。')
-    : available ? '按视频归并近期读取，区分分P、时间轴片段、字幕和画面；推荐候选不计入，读取不等于完整播放。' : '记录源暂不可用，不能据此判断她没有浏览。');
-  const kinds = {recommendation:'获取推荐',details:'视频资料',subtitle:'字幕',frames:'视频帧',cover:'封面',action:'平台操作',observation:'视频片段内容',social_inbox:'回复与提及',comment_thread:'评论线程'};
+    : available ? '只有播放器进度和画面都前进时才记为实际播放。打开页面、拖动进度条和读取不等于完整播放。' : '记录源暂不可用，不能据此判断她没有浏览。');
+  const kinds = {recommendation:'获取推荐',details:'视频资料',subtitle:'字幕',frames:'视频帧',cover:'封面',action:'平台操作',observation:'视频片段内容',social_inbox:'回复与提及',comment_thread:'评论线程',web_view:'浏览视频页',playback:'实际播放'};
+  const playbackText = (piece, page) => piece && Number.isInteger(page) && page > 0 &&
+    Number.isFinite(piece.start_sec) && piece.start_sec >= 0 && Number.isFinite(piece.end_sec) &&
+    piece.end_sec > piece.start_sec && Number.isInteger(piece.frames) && piece.frames > 0
+    ? '第 ' + page + ' 段 · ' + piece.start_sec + '–' + piece.end_sec + ' 秒 · ' + piece.frames + ' 帧' : '';
   const statuses = {succeeded:'成功',failed:'失败',unknown:'结果未知',pending:'待完成'};
   const empty = (box, text) => { const node = document.createElement('div'); node.className = 'empty'; node.textContent = text; box.appendChild(node); };
   const meta = (entry, text) => { const node = document.createElement('span'); node.className = 'dsc'; node.textContent = text; entry.appendChild(node); };
@@ -3516,6 +3521,8 @@ function renderMainBili(history){
       const methods = [...new Set(reads.map(row => (kinds[row.kind] || '读取') + ' · ' + (statuses[row.status] || '结果未知')))];
       meta(entry, biliRecordTime(video.at));
       if(video.author) meta(entry, '作者：' + video.author);
+      const latest = playbackText(video.last_played, video.last_played?.page);
+      if(latest) meta(entry, '最近播放 · ' + latest);
       meta(entry, methods.length ? methods.join('；') : (video.kinds || []).filter(kind => readKinds.includes(kind)).map(kind => kinds[kind]).join('、'));
       const subtitle = reads.find(row => ['subtitle','observation'].includes(row.kind) && row.status === 'succeeded' && typeof row.content_excerpt === 'string');
       const excerpt = typeof video.content_excerpt === 'string' ? video.content_excerpt : subtitle?.content_excerpt;
@@ -3526,6 +3533,8 @@ function renderMainBili(history){
       else recordText(details, '当前记录没有可核验的字幕内容摘录。', 'dsc');
       reads.forEach(row => {
         recordText(details, biliRecordTime(row.at) + ' · ' + (kinds[row.kind] || '读取') + ' · ' + (statuses[row.status] || '结果未知'), 'dsc');
+        const played = row.kind === 'playback' && row.status === 'succeeded' && playbackText(row.playback, row.page);
+        if(played) recordText(details, '播放器实测 · ' + played, 'dsc');
         if(Number.isInteger(row.subtitle_chars)) recordText(details, '原始字幕 ' + row.subtitle_chars + ' 字' + (Number.isInteger(row.segment_count) ? '，' + row.segment_count + ' 段' : ''), 'dsc');
         if(Number.isInteger(row.frame_count)) recordText(details, '取得 ' + row.frame_count + ' 个视频帧；不等于连续播放。', 'dsc');
         if(Number.isInteger(row.page) && row.page > 0) recordText(details, '分P：第 ' + row.page + ' 段', 'dsc');

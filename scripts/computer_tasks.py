@@ -24,7 +24,7 @@ ACTIONS = {
     "experiment": {"source","subdir","ids","code","params"},
     "table": {"source","subdir","ids","rows","office","fit"},
     "report": {"title","body","office","sources","experiment","job"},
-    "observe": set(), "press": {"button"}, "results": {"job","step","offset"},
+    "observe": {"app"}, "press": {"button"}, "results": {"job","step","offset"},
     "artifact": {"job","step","format"},
 }
 MUTATIONS = frozenset(("collect","experiment","report","table","observe","press"))
@@ -353,7 +353,7 @@ def mutate(store, request, args, check, revision):
         elif action == "report":
             details = report(store,work,request,args,job,check,write)
         else:
-            details = operate(store, revision, action, args.get("button"), check)
+            details = operate(store, revision, action, args.get("button"), check, app=args.get("app"))
         raw = json.dumps(details, ensure_ascii=False,allow_nan=False,indent=2).encode()
         write("result.json", raw)
         status = "done"

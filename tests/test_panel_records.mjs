@@ -1763,6 +1763,22 @@ test('Bili selected-part observations show actual subtitle range and partial con
   assert.equal(h.calls.length, 0)
 })
 
+test('Bili browser shows the measured part and the latest real interval, never a seek as playback', () => {
+  const h = harness({ functions: BILI_RENDERERS })
+  const playback = { start_sec: 4.1, end_sec: 7.1, frames: 75 }
+  const video = { bvid: 'BV1234567890', kinds: ['playback','web_view'], last_played: { page: 2, ...playback } }
+  h.context.renderMainBili(biliData({ recent_videos: [video],
+    records: [{ tool: 'life_activity', kind: 'playback', status: 'succeeded', video, page: 2, playback },
+      { tool: 'life_activity', kind: 'web_view', status: 'succeeded', video, page: 2, playback: { ...playback, start_sec: 3.4 } }] }))
+  const text = treeText(h.node('bMainVideos'))
+  assert.match(text, /实际播放/)
+  assert.match(text, /浏览视频页/)
+  assert.match(text, /最近播放 · 第 2 段 · 4\.1–7\.1 秒 · 75 帧/)
+  assert.match(text, /播放器实测 · 第 2 段 · 4\.1–7\.1 秒 · 75 帧/)
+  assert.doesNotMatch(text, /已看完|已完整观看|3\.4–/)
+  assert.equal(h.calls.length,0)
+})
+
 test('Bili explicit mention status never claims the administrator received a notification', () => {
   const h = harness({ functions: BILI_RENDERERS })
   h.context.renderMainBili(biliData({ replies: [{ type: 'comment', status: 'accepted',

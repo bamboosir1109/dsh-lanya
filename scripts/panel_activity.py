@@ -6,7 +6,7 @@ video metadata, bounded actual subtitle excerpts and public comment attempts
 are explicit allowlists; platform receipts do not establish public visibility.
 Compatibility tool records omit replies; episode evidence may contain public
 comments. Private-message text is never projected.
-This is a local runtime record, not proof of playback or recipient visibility.
+Only measured player intervals count as playback. No inference of completion or visibility.
 """
 import hashlib
 import contextlib
@@ -45,10 +45,11 @@ TOOL_LABELS = {
     'recommendation': '读取B站推荐', 'details': '读取视频资料', 'subtitle': '读取视频字幕',
     'frames': '提取视频画面', 'cover': '读取视频封面', 'action': '尝试平台操作',
     'observation': '读取视频片段内容', 'social_inbox': '查看B站回复与提及',
-    'comment_thread': '读取B站评论线程',
+    'comment_thread': '读取B站评论线程', 'web_view': '打开B站视频页', 'playback': '播放器实测片段',
 }
 NAMED_TOOL_LABELS = {
     'qq_account_activity': 'QQ 账号动态', 'qq_view_group_image': '查看群聊图片',
+    'qq_opensky': '操作已交接窗口', 'qq_computer': '电脑任务',
     'life_activity': '日常探索', 'qq_intent': '保存或查看计划', 'qq_send_meme': 'QQ 表情尝试',
     'pwsh': '运行PowerShell工具', 'exec': '运行本地工具', 'bash': '运行本地工具',
     'read': '读取文件', 'view': '查看文件或画面', 'read_image': '查看图片或截图',
@@ -619,6 +620,10 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
                     if video: record['video'] = video
                 reply = _reply_call(name, args)
                 if reply is not None: record['reply'] = reply
+            elif name == 'life_activity' and role == 'primary':
+                action = _arguments(data) or {}
+                if action.get('device') == 'browser' and action.get('action') in ('browse','click','observe','scroll','watch','seek','back'):
+                    record['_browser_action'] = action['action']
             elif name == 'qq_account_activity' and role == 'primary':
                 action = (_arguments(data) or {}).get('action')
                 if isinstance(action, str) and action in ACCOUNT_LABELS:
@@ -689,10 +694,32 @@ def _native_events(lines, session, cwd, preset, role, cutoff, now, *, window_end
             and (window_end is None or row['at'] < window_end)]
 
 
+def _is_bili(record):
+    return record['tool'] in BILI_TOOLS or record.get('_web_video') is True
+
+
+def _web_video(record, value):
+    """Project only measured, owner-scoped video views. Never copy page text, inputs, URLs or cookies."""
+    from life_state import safe_label
+    if (record.get('_browser_action') not in ('browse','click','observe','scroll','seek','watch','back')
+            or value.get('kind')!='web' or value.get('site')!='web:www.bilibili.com'
+            or not isinstance(value.get('view'),str) or not re.fullmatch('[a-f0-9]{32}',value['view'])
+            or type(value.get('page')) is not int or not 1 <= value['page'] <= 999):
+        return
+    video = _video(dict(bvid=value.get('bvid'),title=safe_label(value.get('title'),100)))
+    if not video:
+        return
+    record.update(kind='web_view',video=video,page=value['page'],_web_video=True)
+    from life_brief import measured_segment
+    played = measured_segment(value.get('played'),value.get('progress'))
+    if record['_browser_action']=='watch' and played:
+        record.update(kind='playback',playback=played)
+
+
 def _recent_videos(records, limit):
     """Directed read attempts only; recommendations and action-only IDs are not browsing."""
     videos = {}
-    reads = {'details', 'subtitle', 'frames', 'cover', 'observation'}
+    reads = {'details', 'subtitle', 'frames', 'cover', 'observation', 'web_view', 'playback'}
     for record in records:
         video = record.get('video')
         if not video or record['kind'] not in reads | {'action'}:
@@ -707,6 +734,8 @@ def _recent_videos(records, limit):
                 record['at'] >= row.get('_excerpt_at', -1)):
             row.update(content_excerpt=record['content_excerpt'], content_truncated=record['content_truncated'],
                        _excerpt_at=record['at'])
+        if record.get('playback') and record['at'] >= row.get('_play_at',-1):
+            row.update(last_played=dict(record['playback'],page=record['page']), _play_at=record['at'])
         row['at'] = max(row['at'], record['at'])
         row['kinds'].add(record['kind']); row['statuses'].add(record['status'])
         row['record_count'] += 1
@@ -718,6 +747,7 @@ def _recent_videos(records, limit):
         if not row['kinds'] & reads:
             continue
         row.pop('_excerpt_at', None)
+        row.pop('_play_at', None)
         row['kinds'] = sorted(row['kinds']); row['statuses'] = sorted(row['statuses'])
         result.append(row)
     return sorted(result, key=lambda row: (row['at'], row['bvid']), reverse=True)[:limit]
@@ -745,6 +775,7 @@ def _life_result(record, value):
     record['_life_fact'] = fact
     if value.get('status') == 'observed':
         record['status'] = 'succeeded'
+        _web_video(record, value)
         point = _game_point(value, fact)
         if point:
             record['_life_game'] = point
@@ -824,7 +855,7 @@ def _evidence(record):
     states = {'succeeded': '已取得工具确认的内容', 'returned': '工具已返回，具体结果未核验',
               'failed': '工具明确失败', 'pending': '等待工具回执', 'unknown': '结果未确认'}
     item['summary'] = record.get('_life_fact') or record.get('_account_fact') or states.get(record['status'], '结果未确认')
-    if record['kind'] in ('details', 'subtitle', 'frames', 'cover', 'observation'):
+    if record['kind'] in ('details', 'subtitle', 'frames', 'cover', 'observation', 'web_view','playback'):
         item['summary'] += '；不代表完整播放'
     if record['tool'] == 'send_meme':
         item['summary'] = '挑图工具' + ('已返回；不代表已发送图片' if record['status'] == 'returned' else '结果未确认')
@@ -843,7 +874,7 @@ def _episodes(records, limit):
     episodes = []
     for key, rows in groups.items():
         rows.sort(key=lambda row: (row['at'], row['id']))
-        bili = [row for row in rows if row['tool'] in BILI_TOOLS]
+        bili = [row for row in rows if _is_bili(row)]
         successful = [row for row in bili if row['status'] == 'succeeded']
         exploration = [row for row in rows if row.get('_life_fact')]
         game, span = _game_span(rows) if exploration else ('', '')
@@ -861,7 +892,11 @@ def _episodes(records, limit):
         if bili and not (inbox_only and (exploration or account)):
             title = 'B站活动'
             successful_reads = [row for row in successful if row['kind'] in {'subtitle', 'details', 'frames', 'cover', 'observation'} and row.get('video')]
-            if successful_reads:
+            viewed = [row for row in successful if row.get('_web_video')]
+            if viewed:
+                selected = next((row for row in reversed(viewed) if row['kind']=='playback'),viewed[-1])
+                title = ('B站播放 · ' if selected.get('playback') else 'B站页面 · ') + (selected['video'].get('title') or selected['video']['bvid'])
+            elif successful_reads:
                 selected = next((row for row in reversed(successful_reads) if row['kind'] == 'subtitle'), successful_reads[-1])
                 video = next((item for item in videos if item['bvid'] == selected['video']['bvid']), selected['video'])
                 title = ('读取B站：' if selected['kind'] == 'subtitle' else 'B站资料：') + (video.get('title') or video['bvid'])
@@ -988,7 +1023,7 @@ def _activity_projection(*, workspace, agent_preset, identity_file, dsh_home, ma
         records.clear(); coverage['owner_verified_scopes'] = 0; reasons.append('source_unavailable')
     dedup = {record['id']: record for record in records}
     records = sorted(dedup.values(), key=lambda item: (item['at'], item['id']), reverse=True)
-    bili = [record for record in records if record['tool'] in BILI_TOOLS]
+    bili = [record for record in records if _is_bili(record)]
     replies = [dict(record['reply'], id=record['id'], at=record['at'], tool=record['tool'])
                for record in bili if 'reply' in record]
     coverage['bili_records_total'] = len(bili)
@@ -998,7 +1033,7 @@ def _activity_projection(*, workspace, agent_preset, identity_file, dsh_home, ma
     if collect_records:
         return records, coverage, status, now
     counts = dict(recommendation=0, details=0, subtitle=0, frames=0, cover=0, actions=0,
-                  observation=0, social_inbox=0, comment_thread=0,
+                  observation=0, social_inbox=0, comment_thread=0, web_view=0, playback=0,
                   failed=0, unknown=0, pending=0)
     for record in bili:
         if record['status'] == 'succeeded':
@@ -1034,7 +1069,7 @@ def _daily_view(records, coverage, status, now, day, start, end, limit):
     coverage = dict(coverage, window_days=1, window_start=start, window_end=end,
                     day_closed=now >= end, all_account_history_complete=False,
                     truncated=episode_total > limit, decisions_truncated=decision_total > 30,
-                    bili_records_total=sum(row['tool'] in BILI_TOOLS for row in rows))
+                    bili_records_total=sum(_is_bili(row) for row in rows))
     return {'schema': 'panel-activity-daily/v1', 'day': day, 'status': status, 'generated_at': now,
             'episodes': episodes, 'decisions': decisions,
             'counts': {'episodes': episode_total, 'decisions': decision_total, 'tools': len(rows) - decision_total},

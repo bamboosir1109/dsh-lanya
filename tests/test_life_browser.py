@@ -103,6 +103,21 @@ class PlayTest(unittest.TestCase):
         self.assertIn("view", result)
         return result
 
+    def choose(self,view, moves=1):
+        for index in range(moves):
+            direction=view["legal"][index % len(view["legal"])]
+            view=self.call("play",expected=view["view"],direction=direction)
+            self.assertEqual(view["status"],"observed",view.get("code"))
+            self.assertEqual([p["direction"] for p in view["progress"]],[direction])
+        return view
+
+    def test_no_strategy_or_default_direction(self):
+        view = self.start()
+        for fields in ({}, {"corner":"top_right"}, {"steps":1}, {"steps":3, "direction":"up"}):
+            result = self.call("play",expected=view["view"],**fields)
+            self.assertIn(result["code"],("bad_strategy","choose_one_move"))
+            self.assertEqual(self.browser.observe()["moves"],0)
+
     def test_capture_timeout_rechecks_and_only_repeats_the_screenshot(self):
         from playwright.sync_api import TimeoutError as CaptureTimeout
         start = self.start()
@@ -115,7 +130,7 @@ class PlayTest(unittest.TestCase):
                 raise CaptureTimeout("test")
             return screenshot(**kwargs)
         with patch.object(page, "screenshot", side_effect=slow):
-            result = self.call("play", expected=start["view"], steps=1)
+            result = self.choose(start)
         self.assertEqual(result["status"], "observed", result.get("code"))
         self.assertEqual((result["moves"], len(result["progress"]), len(waits)), (1, 1, 2))
         self.assertEqual(self.browser.observe()["moves"], 1)
@@ -217,7 +232,7 @@ class PlayTest(unittest.TestCase):
 
     def test_restore_rehydrates_real_cells_without_counting_moves_or_replaying_inputs(self):
         start = self.start()
-        moved = self.call("play", expected=start["view"], steps=3)
+        moved = self.choose(start,3)
         self.browser.close()
         self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
         fresh = self.call("observe", resume=moved["receipt"])
@@ -229,7 +244,7 @@ class PlayTest(unittest.TestCase):
             self.assertEqual(fresh[k], moved[k])
         self.assertNotEqual(fresh["view"], moved["view"])
         self.assertEqual(self.call("play", expected=moved["view"])["code"], "stale_view")
-        current = self.call("play", expected=fresh["view"], steps=1)
+        current = self.choose(fresh)
         self.assertEqual(current["moves"], 4)
         self.assertEqual(current["game"], moved["game"])
         self.browser.close()
@@ -241,7 +256,7 @@ class PlayTest(unittest.TestCase):
 
     def test_interrupted_queued_moves_never_hide_or_replay_the_last_board(self):
         start = self.start()
-        saved = self.call("play", expected=start["view"], steps=3)
+        saved = self.choose(start,3)
         for n in range(3):
             run = key("not claimed", n)
             self.store.begin(key("pending", n), "browser", "play" if not n else "observe", key("test"), run)
@@ -257,7 +272,7 @@ class PlayTest(unittest.TestCase):
         for k in ("moves", "score", "board", "game"):
             self.assertEqual(fresh[k], saved[k])
         self.assertNotEqual(fresh["view"], saved["view"])
-        self.assertEqual(self.call("play", expected=fresh["view"])["moves"], 4)
+        self.assertEqual(self.choose(fresh)["moves"], 4)
 
     def test_unproven_cancellation_does_not_restore_the_previous_board(self):
         start = self.start()
@@ -286,20 +301,20 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(Path(result["file"]).read_bytes()).hexdigest(), result["sha256"])
         for expected in range(3,13,3):
             old = result["view"]
-            result = self.call("play", expected=old, steps=3)
+            result = self.choose(result,3)
             self.assertEqual(result["moves"], expected)
-            self.assertEqual(len(result["progress"]), 3)
+            self.assertEqual(len(result["progress"]), 1)
             stale = self.call("play", expected=old)
             self.assertEqual(stale["code"], "stale_view")
         self.assertEqual(self.call("play", steps=4, expected=result["view"])["code"], "bad_strategy")
         self.assertEqual(self.call("observe")["moves"], 12)
 
-    def test_interrupt_during_batch_and_late_arrival(self):
+    def test_interrupt_after_one_input_and_late_arrival(self):
         start = self.start()
         def budget():
             if self.browser.state["moves"] >= 1:
                 raise LifeError("budget_exhausted")
-        result = self.call("play", expected=start["view"], steps=3, check=budget)
+        result = self.call("play", expected=start["view"], direction=start["legal"][0], check=budget)
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(len(result["progress"]), 1)
         self.assertEqual(self.call("observe")["moves"], 1)

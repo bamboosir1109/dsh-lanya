@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.321 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.322 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,9 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.321 开发预览** · 在[电脑工具](docs/COMPUTER.md)里一键安装 OpenSky 的 Windows 组件和离线 Python 环境。用主 QQ 私聊委托她画图、用 Excel 复核、写报告。[主屏截图](docs/COMPUTER.md#主屏截图)默认关闭。本机开启后，主账号可直接私聊索取画面。每次只取一张，超出大小限制会在内存中压缩，不接管键鼠。使用前请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> **v1.4.0-dev.322 开发预览** · 说清想要的结果即可。主模型结合上下文选择工具，每做一步都看最新结果，再决定继续、改做法或停下。举个例子，交出 Word 窗口后说「这一页字太小了，帮我调大一点」，她可以从真实控件里选放大。看 B 站时，她可以自己挑片、搜索和控制播放。控制台分开显示浏览过的页面与实测播放区间。
+>
+> 在[电脑工具](docs/COMPUTER.md)里一键安装 OpenSky 的 Windows 组件和离线 Python 环境。主 QQ 可以私聊委托她整理资料、做实验、用 Excel 复核、写报告。[主屏截图](docs/COMPUTER.md#主屏截图)默认关闭。请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
 > 日常探索支持独立网页、安卓应用和专用画板。电脑任务独立启停，主模型按需选用 OpenSky 的 Windows 组件。前台窗口需要你单独交出。见[开启与暂停](docs/LEISURE.md)、[安卓屏幕](docs/ANDROID.md#在面板查看屏幕)、[说话与发布](docs/INTERACTION-RELIABILITY.md)和[记忆与日记](docs/MEMORY.md)。
 >
@@ -75,7 +77,7 @@
 <table>
   <tr>
     <td width="50%" valign="top"><h3>💬 两种 QQ 接入后端</h3>支持 <strong>NapCatQQ / SnowLuma</strong>，选择一套连接自己的 QQ。群聊、私聊、引用消息与图片共用角色和会话策略，切换后端保留同一套人设与记忆。<br><br><a href="docs/QQ-BACKENDS.md">了解双后端接入 →</a></td>
-    <td width="50%" valign="top"><h3>📺 B 站内容与互动</h3>推荐与视频详情、按时间窗读取字幕、按需查看抽帧；主 LLM 决定是否评论、回复他人或 <strong>@ 管理员</strong>，控制台保留内容来源与互动结果。<br><br><a href="docs/CAPABILITIES.md#b站内容与互动">了解 B 站能力 →</a></td>
+    <td width="50%" valign="top"><h3>📺 B 站内容与互动</h3>主 LLM 自己选视频和操作播放器，根据看到的画面与字幕决定是否评论、回复他人或 <strong>@ 管理员</strong>，控制台保留内容来源与互动结果。<br><br><a href="docs/CAPABILITIES.md#b站内容与互动">了解 B 站能力 →</a></td>
   </tr>
   <tr>
     <td valign="top"><h3>🎙 GPT-SoVITS 语音</h3>接入本机语音引擎，由当前主 LLM 选择要说的话。合成、音频校验和 QQ 发送分别核对，支持真实可播放语音回复。<br><br><a href="docs/VOICE.md">了解语音接入 →</a></td>
@@ -141,7 +143,7 @@ QQ 群 / 私聊 ── QQ 后端 ── 主 LLM ── 工具与自主活动
 |---|---|
 | QQ 平台连接 | **NapCatQQ / SnowLuma** 二选一，通过共用 OneBot v11 边界接入 |
 | 记忆与日记 | 对接 **memento**，支持同会话追问、主私聊按日期回忆日记、可塑注释、筛选与可恢复整理 |
-| B 站 | 对接 **dsh-bili-scroll** 与配套内容工具，读取字幕、画面与互动通知 |
+| B 站 | 独立浏览器访问公开页面，实测播放位置。配合 **dsh-bili-scroll** 查看互动通知和回复 |
 | 语音表达 | 对接本地 **GPT-SoVITS**，合成校验后再发送到当前 QQ 会话 |
 | 网页与游戏 | 专用 Chromium 阅读公开网页，2048 校验棋盘与得分，重开后按可靠存档继续 |
 | 安卓与桌面 | [可见的 Android 模拟器](docs/ANDROID.md)、中文输入回读、应用授权与撤销、需本人交接的 Windows 画板 |

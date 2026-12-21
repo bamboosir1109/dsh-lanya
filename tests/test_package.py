@@ -37,6 +37,7 @@ class PackageTests(unittest.TestCase):
             "scripts/panel_runtime.py", "tests/test_panel_runtime.py",
             "scripts/life_executor.py", "scripts/life_state.py", "scripts/life_guard.py", "scripts/life_reader.py",
             "scripts/life_android.py", "scripts/life_browser.py", "scripts/life_board.py", "scripts/life_desktop.py", "scripts/life_panel.py",
+            "scripts/life_surface.py", "tests/test_life_surface.py",
             "scripts/life_brief.py", "tests/test_life_executor.py", "tests/test_life_android.py",
             "tests/test_life_desktop.py", "tests/test_life_panel.py", "tests/test_life_browser.py", "tests/test_life_state.py",
             "tests/leisure_pressure.mjs", "tests/fixtures/native_idle_wake/native-v03.mjs",

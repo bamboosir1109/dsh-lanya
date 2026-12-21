@@ -62,7 +62,7 @@ class MindScheduleTests(unittest.TestCase):
         self.assertIn("android_phone", self.mind._observation_payload({}, [])["instruction"])
         location.touch()
         primary = self.mind._observation_payload({}, [])["instruction"]
-        for hint in ("life_activity", "intent_id", "resume", "observe", "remind", "tool_action", "bili_observe_video"):
+        for hint in ("life_activity", "intent_id", "resume", "observe", "remind", "tool_action", "public web player"):
             self.assertIn(hint, primary)
         for word in ("android_phone", "agent_navigation", "activity-notes"):
             self.assertNotIn(word, primary)

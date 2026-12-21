@@ -290,12 +290,17 @@ class Android:
         self.view = new_view()
         self.snapshot = screen_key(nodes)
         self.guard()
-        result = dict(kind="app", app=target, view=self.view)
+        available = ["observe","back","home"]
+        result = dict(kind="app", app=target, view=self.view, untrusted=True, available=available)
+        if any(n.get("package")==target and n.get("scrollable")=="true" for n in nodes):
+            available.append("scroll")
         lease.bind(target="android:"+target)
         share = False
         if target == GAME:
             progress = game_progress(nodes)
             result.update(progress, legal=list(choices(progress["board"])))
+            if result["legal"]:
+                available.append("move")
             lease.bind(**progress, highest=max(progress["board"]))
             share = True
         elif target == READER:
@@ -309,14 +314,27 @@ class Android:
             self.reader_ready = True
             share = safe_page
             result.update(title="About Python", search_focused=finding)
+            available.append("search_text" if finding else "focus_search")
             lease.bind(title=result["title"])
         else:
             # Unclassified apps expose navigation labels, not the raw UI tree or a full screenshot.
             result["items"] = [dict(item=i, label=item["label"]) for i,item in enumerate(navigation(nodes,target,self.size))]
+            if result["items"]:
+                available.append("select")
             _, actions = social_targets(nodes,target,self.size)
             result["interactions"] = [dict(item=i,interaction=v["action"]) for i,v in enumerate(actions)]
+            if actions:
+                available.extend(("request","react"))
             try:
-                result["search_focused"] = search_field(nodes,target,False).get("focused")=="true"
+                field = search_field(nodes,target,False)
+                result["search_focused"] = field.get("focused")=="true"
+                result["search_available"] = True
+                if result["search_focused"]:
+                    available.append("search_text")
+                    if safe_query(field.get("text")):
+                        available.append("search")
+                else:
+                    available.append("focus_search")
             except LifeError:
                 result["search_available"] = False
         if share:
@@ -364,7 +382,7 @@ class Android:
             self.verify_target()
             job = lease.job
             if job["action"]=="apps":
-                return dict(kind="apps", apps=list(apps(w)))
+                return dict(kind="apps", apps=list(apps(w)),available=["open","observe"])
             if job["action"]=="open":
                 return self.launch(lease,job.get("app"))
             if job["action"]=="observe":
@@ -443,7 +461,10 @@ class Android:
             submit("keyevent","KEYCODE_ENTER")
         elif action=="scroll":
             need(any(n.get("package")==target and n.get("scrollable")=="true" for n in nodes), "not_scrollable")
-            submit("swipe",x,int(height*.72),x,int(height*.32),340)
+            direction = job.get("direction","down")
+            need(direction in ("up","down"), "invalid_direction")
+            start,end = (.72,.32) if direction=="down" else (.32,.72)
+            submit("swipe",x,int(height*start),x,int(height*end),340)
         elif action=="select":
             index = job.get("item")
             items = navigation(nodes,target,self.size)
@@ -483,7 +504,7 @@ class Android:
             lease.verified()
         else:
             need(screen_key(updated)!=self.snapshot, "android_progress_unconfirmed")
-            lease.verified(dict(action=action))
+            lease.verified(dict(action=action, direction=direction) if action=="scroll" else dict(action=action))
         return self.observe(lease,target,updated)
 
 

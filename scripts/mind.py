@@ -597,7 +597,7 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
         "先查 enabled 和 recent。选择 qq_decide(tool_action) 后再操作，一轮只做一小段。"
         "沿用对应的 intent_id，有续玩记录就带 resume 先 observe，看清当前画面再决定。"
         "没有授权或遇到登录就停，待办由工具记录。之后若仍需要帮忙，只在符合联系条件的自主轮决定前用 remind。"
-        "暂停或工具不可用时不走命令行、文件队列或手工入口。B 站继续用已注册的专用工具。"
+        "暂停或工具不可用时不走命令行、文件队列或手工入口。B 站在独立浏览器里看，自己选内容、操作和停止时机。"
         "记下实际做到了哪一步和还想试什么。用当前会话的 qq_intent 保存。 "
         if controlled else
         "Try a small real game, a short video, a creative project or an Android app with a specific goal. "
@@ -628,8 +628,8 @@ def _observation_payload(mind, hits, primary=True, prior_admission_refusal=None,
                 + visit +
                    "When there is a useful step available, try it instead of repeating the plan. "
                    "Daytime internal activities do not need an outgoing QQ message. "
-                   "For Bilibili, consult the trusted bilibili guide and prefer the registered bili_observe_video "
-                   "for one actual page and bounded timestamped segment, with real frame images when visuals matter. "
+                   "For Bilibili follow the trusted current guide. Use the actual public web player when available. "
+                   "A seek or a single image is not playback. Choose your own next action after each verified result. "
                    "Consider the real bili_social_inbox and fresh bili_thread before answering other people's "
                    "comments or mentions; the user welcomes meaningful comments, replies and occasional "
                    "administrator mentions under the trusted social preferences. These are choices, not a quota "
