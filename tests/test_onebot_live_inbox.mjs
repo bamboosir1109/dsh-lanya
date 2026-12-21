@@ -1,6 +1,7 @@
 /** Actual incrementally patched bridge and adapter. SDK durable queue and
  * transport/provider boundaries are explicit inert seams; no platform calls. */
 import test from 'node:test'
+import { registerComputerCases } from './computer_inbox.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -43,7 +44,7 @@ fs.writeFileSync(hostPath, hostSource.replace("{ execFile: deny, spawn: deny }",
 const { nativeHost } = await import(pathToFileURL(hostPath).href)
 let serial = 0
 const defer = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
-async function fixture(t, { admission = true, mislabeledImage = false, contextualGroupScope, burst = true, pinned = false } = {}) {
+async function fixture(t, { admission = true, mislabeledImage = false, contextualGroupScope, burst = true, pinned = false, peer } = {}) {
   const root = path.join(temporary, 'case-' + ++serial), plugin = path.join(root, 'plugin')
   fs.mkdirSync(root)
   const prepare = String.raw`
@@ -107,7 +108,7 @@ for name,raw in p.module_outputs({'stateFile':str(out.parent/'state.json')}).ite
     fs.writeFileSync(file,Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'))
     nativeMedia={resolve:async ref=>({kind:ref.kind,path:file})}
   }
-  const h = await nativeHost(plugin, root, {nativeMedia})
+  const h = await nativeHost(plugin, root, {nativeMedia, peer})
   const { createDecisionPolicy } = await import(pathToFileURL(path.join(plugin, 'lib/lanya-decision-policy.js')).href)
   let clock = Date.parse('2026-11-03T01:00:00Z')
   if (!pinned) {
@@ -176,6 +177,8 @@ test('assembled bridge persists private admission on the pinned volume and times
   assert.ok(ms.every(v => Number.isSafeInteger(v) && v >= 0))
   assert.ok(ms.reduce((a, b) => a + b) <= row.policy_record_ms)
 })
+
+registerComputerCases(fixture, repo)
 
 async function prepareMissedReply(t) {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy

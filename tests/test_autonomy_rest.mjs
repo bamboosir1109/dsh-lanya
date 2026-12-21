@@ -158,12 +158,13 @@ test('an 81-link legacy review can expire without replaying old activity or rewr
 
 test('the synchronous native tool guard denies new autonomous tools at midnight even without a budget gate', async t => {
   const h = fixture(t, MIDNIGHT - 1), value = h.event('active-tools'), active = await h.start(value)
-  assert.equal(h.guards[0](active.exec), undefined)
+  assert.equal(h.guards[0]({...active.exec,name:'qq_public_web'}), undefined)
   h.at(MIDNIGHT)
   assert.equal(h.guards[0](active.exec), 'autonomy_rest')
   assert.throws(() => h.adapter.captureExec(active.exec), error => error.reason === 'autonomy_rest')
   const live = await h.start(h.event('fresh-human'), 'live')
-  assert.equal(h.guards[0](live.exec), undefined)
+  assert.equal(h.guards[0]({...live.exec,name:'qq_public_web'}), undefined)
+  assert.equal(h.guards[0](live.exec), 'qq_local_access_denied')
 })
 
 test('an admitted step crossing midnight ends with a truthful interrupted local receipt, not an invented idle decision', async t => {

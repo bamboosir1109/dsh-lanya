@@ -16,7 +16,10 @@ MAX_BODY = 1800000
 PROXY_RANGE = ipaddress.ip_network("198.18.0.0/15")
 READING_SITES = ("www.python.org", "www.w3.org", "developer.mozilla.org",
                  "zh.wikipedia.org", "en.wikipedia.org", "www.nasa.gov",
-                 "www.metmuseum.org", "www.dpm.org.cn", "www.gutenberg.org")
+                 "www.metmuseum.org", "www.dpm.org.cn", "www.gutenberg.org",
+                 "www.bing.com", "api.crossref.org", "api.openalex.org", "arxiv.org",
+                 "docs.python.org", "pandas.pydata.org", "scikit-learn.org", "numpy.org",
+                 "matplotlib.org", "docs.scipy.org", "learn.microsoft.com", "doi.org")
 NATIVE = ("bilibili.com", "b23.tv", "biligame.com", "qq.com", "biliapi.net", "biliapi.com")
 NO_ACTION = re.compile(r"(?i)(?:^|[/_.-])(?:auth|oauth|login|signin|signout|logout|register|callback|pay|"
                        r"unsubscribe|delete|approve|settings|account|verify|download|token|order|confirm|password)(?:$|[/_.-])")
@@ -46,7 +49,7 @@ def public_addresses(host):
     return sorted(addresses, key=lambda row: row[0] != socket.AF_INET)
 
 
-def _fetch_once(url, check):
+def _fetch_once(url, check, *, accept=("text/html",)):
     parsed = urlsplit(url)
     # Connect only to one of the addresses just checked. TLS still verifies the exact hostname.
     family, kind, proto, _, address = public_addresses(parsed.hostname)[0]
@@ -58,12 +61,13 @@ def _fetch_once(url, check):
             sock.connect(address)
             connection.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parsed.hostname)
             check()
-            connection.request("GET", parsed.path, headers={"Accept":"text/html", "Accept-Encoding":"identity",
+            path = urlunsplit(("", "", parsed.path, parsed.query, ""))
+            connection.request("GET", path, headers={"Accept":", ".join(accept), "Accept-Encoding":"identity",
                                                           "User-Agent":"DSH-Lanya-Reader/1.0"})
             with connection.getresponse() as response:
                 if response.status in (301, 302, 303, 307, 308):
                     return response.getheader("Location") or "", None
-                need(response.status == 200 and response.headers.get_content_type() == "text/html" and
+                need(response.status == 200 and response.headers.get_content_type() in accept and
                      response.getheader("Content-Encoding", "identity") == "identity" and
                      not response.getheader("Content-Disposition"), "article_unavailable")
                 raw = response.read(MAX_BODY + 1)

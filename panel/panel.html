@@ -536,6 +536,29 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
 #replyTimes .reply-help{margin:7px 0 0}
 #replyTimes .reply-alert{color:var(--warn);font-weight:600}
 #explore{overflow-wrap:anywhere;container-type:inline-size}
+#computerKit{container-type:inline-size;position:relative;isolation:isolate;overflow:hidden}
+#computerKit::before{content:"";position:absolute;inset:0 0 auto;height:4px;background:linear-gradient(90deg,#8786ef,#7bbbd5,#45bda1);z-index:-1}
+#computerKit .kit-line,#computerKit .kit-controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px 14px}
+#computerKit .kit-line{justify-content:space-between}
+#computerKit h3{margin:0;display:flex;align-items:center;gap:10px}
+#computerKit svg{color:var(--acc);flex-shrink:0}
+#computerKit .kit-copy{min-width:min(100%,240px);flex:1 1 230px}
+#computerKit p,#computerKit summary,#computerKit small,#computerKit time{font-size:12.5px;line-height:1.75;overflow-wrap:anywhere}
+#computerKit p{margin:6px 0 0;color:var(--fg2)}
+#computerKit small,#computerKit time{color:var(--fg2)}
+#kitMode{font-size:12px;line-height:1.65;border-radius:20px;padding:3px 11px;color:var(--acc);background:color-mix(in srgb,var(--acc) 11%,var(--card))}
+#kitMode[data-on="true"]{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--card))}
+#computerKit .kit-box{margin-top:14px;border:1px solid var(--line);border-radius:14px;padding:16px;background:linear-gradient(123deg,color-mix(in srgb,var(--acc) 6%,var(--card)),var(--card));overflow-wrap:anywhere}
+#computerKit strong{font-size:14px}
+#computerKit progress{display:block;width:100%;height:8px;accent-color:var(--acc);margin-top:10px}
+#computerKit summary{cursor:pointer;padding:8px 0;color:var(--fg2)}
+#computerKit details{margin-top:8px}
+#kitWindow .kit-controls{margin:10px 0}
+#computerKit .kit-job{border-top:1px solid var(--line);padding:9px 0}
+#kitMessage{font-size:13px;line-height:1.6;overflow-wrap:anywhere;color:var(--acc)}
+#computerKit button{white-space:normal;min-height:34px}
+#computerKit [hidden]{display:none!important}
+@container(max-width:435px){#computerKit .kit-box{padding:12px}#kitControls{flex:1 1 100%}#kitControls button{flex:1 1 auto}#computerKit .kit-job{gap:6px 9px}}
 #explore h3{margin:0}
 #explore .exp-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 #explore .exp-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -560,13 +583,13 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
 #explore .exp-board{display:flex;align-items:center;gap:14px 22px;flex-wrap:wrap;margin:12px 0;padding:16px;border-radius:15px;background:var(--card2);border:1px solid var(--line)}
 #explore .exp-board>div:last-child{flex:1 1 160px;min-width:0}
 #explore .exp-board h4{font-size:15px;margin:0 0 8px;line-height:1.5}
-#explore .exp-grid{width:min(168px,100%);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#374773;padding:6px;border-radius:12px;gap:4px;box-sizing:border-box}
-#explore .exp-grid span{aspect-ratio:1;min-width:0;display:grid;place-content:center;font:700 14px/1.1 system-ui;border-radius:5px;background:#50628f;color:#fff;font-variant-numeric:tabular-nums}
-#explore .exp-grid [data-tone="1"]{background:#e5efff;color:#26395e}
-#explore .exp-grid [data-tone="2"]{background:#b4e7dd;color:#174e45}
-#explore .exp-grid [data-tone="3"]{background:#f9d486;color:#653903}
-#explore .exp-grid [data-tone="4"]{background:#ffac82;color:#5d1902}
-#explore .exp-grid [data-tone="5"]{background:#b23e54;font-size:10px}
+#explore .exp-board .exp-grid{width:min(168px,100%);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#374773;padding:6px;border-radius:12px;gap:4px;box-sizing:border-box}
+#explore .exp-board .exp-grid span{aspect-ratio:1;min-width:0;display:grid;place-content:center;font:700 14px/1.1 system-ui;border-radius:5px;background:#50628f;color:#fff;font-variant-numeric:tabular-nums}
+#explore .exp-board .exp-grid [data-tone="1"]{background:#e5efff;color:#26395e}
+#explore .exp-board .exp-grid [data-tone="2"]{background:#b4e7dd;color:#174e45}
+#explore .exp-board .exp-grid [data-tone="3"]{background:#f9d486;color:#653903}
+#explore .exp-board .exp-grid [data-tone="4"]{background:#ffac82;color:#5d1902}
+#explore .exp-board .exp-grid [data-tone="5"]{background:#b23e54;font-size:10px}
 #explore [hidden]{display:none!important}
 #explore #expMessage:not(:empty){margin-top:10px;font-size:13px;line-height:1.7}
 #explore .exp-return{margin-top:12px}
@@ -1109,6 +1132,32 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
     <div class="stat"><div class="k">自主机会间隔</div><div class="v" id="activityCadence">—</div><div class="s" id="activityNext">正在核对下次复查</div></div>
     <div class="stat"><div class="k">执行预算</div><div class="v" id="liveMoney" style="font-size:17px">—</div><div class="s" id="liveMoneySub">正在读取当前规则</div></div>
   </div>
+  <section class="card" id="computerKit" aria-labelledby="kitHeading">
+    <div class="kit-line">
+      <h3 id="kitHeading"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="14" rx="3"/><path d="M8 21h8m-4-3v3M7 9l2 2 4-4m0 6h4"/></svg>电脑工具</h3>
+      <span id="kitMode">正在检查</span>
+    </div>
+    <div class="kit-box kit-line">
+      <div class="kit-copy">
+        <strong>OpenSky · Windows</strong>
+        <p id="kitIntro">整理副本、分析表格、跑 Python 实验、写图文报告。</p>
+        <progress id="kitProgress" max="100" value="0" aria-label="电脑工具安装进度" hidden></progress>
+      </div>
+      <div class="kit-controls" id="kitControls"></div>
+    </div>
+    <p>仅主人 QQ 私聊能委托本机任务。可读最近附件、桌面、下载、文档和你本次指定的目录。原件保留，完成后在这里打开结果。</p>
+    <div id="kitMessage" role="status" aria-live="polite"></div>
+    <details id="kitHow"><summary>怎么交给她做</summary>
+      <p>先私聊发一张数据表，再说「用刚发的表做线性回归，画图，用 Excel 复核，把报告发给我」。普通问答不会占用桌面。资料中需要理解的片段可能会交给当前对话模型，请避开敏感内容。</p>
+      <p>另选目录时，把绝对路径放在「」里。实验在断网的隔离环境运行。Word 和 Excel 需本机已安装，缺少时仍可生成文档和表格。Freefall 与 openSkydive 为预留接口。</p>
+    </details>
+    <details id="kitWindow" hidden><summary>临时交出一个前台窗口</summary>
+      <p>先打开程序，再点对应按钮。6 秒内切换到目标窗口，随后在手机 QQ 私聊交代操作。只开放计算器运算、Word 翻页或缩放、Excel 切表或缩放。3 分钟自动结束，切换焦点、动鼠标或按键可收回。</p>
+      <div class="kit-controls" id="kitApps"></div>
+      <p id="kitWindowState" role="status"></p>
+    </details>
+    <div id="kitJobs" aria-label="近期电脑任务"></div>
+  </section>
   <section class="card" id="explore" aria-labelledby="expHeading">
     <div class="exp-bar">
       <h3 id="expHeading">日常探索</h3>
@@ -2716,6 +2765,68 @@ const loadLeisure = (() => {
     b.addEventListener('click',e=>{ if(e.isTrusted && !busy) load(payload); });
     return b;
   }
+  let kitRevision, kitTimer;
+  function kitView(c){
+    if(!$('computerKit'))return;
+    const controls=$('kitControls'),mode=$('kitMode'),bar=$('kitProgress'),jobs=$('kitJobs'),apps=$('kitApps');
+    const available=c && Number.isSafeInteger(c.revision);
+    kitRevision=available?c.revision:null;
+    const ready=available&&c.status==='ready', on=ready&&c.enabled;
+    const installing=available&&c.status==='installing';
+    const label={absent:'未安装',installing:'正在安装',failed:'安装未完成',interrupted:'安装中断',update_required:'有更新'};
+    const add=(text,action,options={},cls='sm')=>button(text,{action:'computer_'+action,...options},cls);
+    controls.replaceChildren();jobs.replaceChildren();apps.replaceChildren();clearTimeout(kitTimer);
+    mode.dataset.on=String(!!on);
+    mode.textContent=!available?'状态不可用':ready?(on?'按需启用':'已停用'):label[c.status]||'待检查';
+    bar.hidden=!installing;
+    $('kitWindow').hidden=!on;
+    if(!available){
+      setText('kitIntro','暂时读不到电脑工具状态，请刷新后再试。');return;
+    }
+    if(installing){
+      bar.value=Math.max(0,Math.min(100,c.progress||0));
+      setText('kitIntro',bar.value===99?'正在自检 OpenSky 和离线实验环境。':'正在安装并校验本机组件，已完成 '+bar.value+'%。');
+    }else if(ready){
+      const app=c.capabilities||{};
+      setText('kitIntro',!on?'已暂停新任务，之前的结果仍在本机。':
+        '可整理资料、生成表格和报告。'+(app.lab===true?'可在隔离环境跑 Python 实验和绘图。':'实验环境未通过自检，请检查 Edge 或 Chrome，停用后重新校验。'));
+      if(on)controls.append(add('停止任务并收回','stop'),add('停用','disable'));
+      else controls.append(add('启用','enable',{},'pri'),add('重新校验','install'));
+    }else{
+      const fresh=c.status==='absent';
+      setText('kitIntro',fresh?'整理副本、分析表格、跑实验、写报告。下载约 62 MB，按需使用，安装不会接管桌面。':
+        c.status==='update_required'?'组件可更新，任务记录会保留。':'有组件未能下载或通过校验。可继续安装，已校验的文件会复用。');
+      controls.append(add(fresh?'一键安装':c.status==='update_required'?'更新组件':'继续安装','install',{},'pri'));
+    }
+    const hand=c.window?.status;
+    if(on){
+      const appsByKey={calculator:'计算器',word:'Word',excel:'Excel'};
+      if(hand==='selecting'||hand==='lent')apps.append(add('立即收回','stop'));
+      else for(const [app,name] of Object.entries(appsByKey)) apps.append(add('交出 '+name,'lend',{app}));
+      const info={selecting:'请立即切换到所选程序。',lent:'已交出 '+(appsByKey[c.window?.app]||'目标窗口')+'，操作电脑即可收回。',ended:'交接已结束。',wrong_window:'没有识别到选定的程序，未交出窗口。'};
+      setText('kitWindowState',info[hand]||'没有交出窗口。');
+    }
+    const status={running:'执行中',done:'完成',partial:'部分完成',failed:'实验未通过',error:'未完成',interrupted:'已中断'};
+    for(const item of (c.recent||[]).slice(0,4)){
+      const line=node('div','kit-line kit-job'),summary=node('div','kit-copy');
+      summary.append(node('strong','',item.label),node('small','',' · '+(status[item.status]||'待检查')));
+      line.append(summary,node('time','',time.format(item.at)));
+      const outputs=item.results||[];
+      if(outputs.length)line.append(add('打开结果','open',{job:item.job,step:outputs[0].step}));
+      jobs.append(line);
+      if(outputs.length>1){
+        const more=node('details'),rows=node('div','kit-controls');
+        more.append(node('summary','','同一任务的 '+outputs.length+' 份结果'),rows);
+        for(const row of outputs)rows.append(add(row.label+' · '+time.format(row.at),'open',{job:item.job,step:row.step}));
+        jobs.append(more);
+      }
+    }
+  }
+  function watchKit(c){
+    clearTimeout(kitTimer);
+    if(c?.status==='installing'||['selecting','lent'].includes(c?.window?.status)||c?.recent?.some(r=>r.status==='running'))
+      kitTimer=setTimeout(()=>{if(currentPage==='activity'&&!document.hidden)load()},1250);
+  }
   function subject(raw){
     const [target,hash]=raw.split('#');
     return target.replace(/^android:/,'安卓 · ').replace(/^web:/,'网页 · ')+(hash?' · 账号指纹 '+hash.slice(0,8):'');
@@ -2805,30 +2916,34 @@ const loadLeisure = (() => {
   async function load(change){
     if(busy) return;
     const write=!!change, seq=++sequence, ctrl=new AbortController();
+    const computer=!!change?.action?.startsWith('computer_'), feedback=computer?'kitMessage':'expMessage';
     const timer=setTimeout(()=>ctrl.abort(),5000);
     const headers={'X-Lanya-Panel':'operator'};
     if(write){
       busy=true;
       Object.assign(headers,{'Content-Type':'application/json','X-Lanya-Proof':proof});
-      setText('expMessage','正在更新…');
+      setText(feedback,'正在更新…');
     }
     try{
       const res=await fetch('/api/leisure',{mode:'same-origin', method:write?'POST':'GET',cache:'no-store',referrerPolicy:'same-origin',headers,signal:ctrl.signal,
-        body:write?JSON.stringify({...change,revision}):undefined});
+        body:write?JSON.stringify({...change,revision:computer?kitRevision:revision}):undefined});
       const data=await res.json(); if(seq!==sequence) return;
       if(!res.ok||!data.ok||data.leisure?.schema!=='dsh-leisure/v1'||!data.proof) throw new Error(data.code||'unavailable');
       proof=data.proof; revision=data.leisure.revision;
       const key=JSON.stringify(data.leisure);
-      if(seen!==key || write){update(data.leisure);seen=key;}
-      if(write) setText('expMessage',change.action==='open_pad'?'已请求打开画板。请在窗口中决定是否交接。':'已更新。');
+      if(seen!==key || write){update(data.leisure);kitView(data.leisure.computer);seen=key;}
+      watchKit(data.leisure.computer);
+      if(computer)setText(feedback,change.action==='computer_stop'?'已收回窗口，正在执行的任务会在下一次检查时停止。':'');
+      else if(write) setText('expMessage',change.action==='open_pad'?'已请求打开画板。请在窗口中决定是否交接。':'已更新。');
       else if($('expMessage').textContent==='当前状态未确认，请刷新后核对。') setText('expMessage','');
     }catch(err){
       if(seq!==sequence)return;
-      setText('expMessage',errors[err.message]||'当前状态未确认，请刷新后核对。');
+      const kitErrors={node_not_found:'未找到标准目录中的 Node.js，请先安装 Node.js。',computer_busy:'已有操作在处理，请稍后重试。',computer_disabled:'请先启用电脑工具。'};
+      setText(feedback,errors[err.message]||kitErrors[err.message]||'当前状态未确认，请刷新后核对。');
       seen='';
       if(write) setTimeout(()=>load(),100);
       else {
-        recentExploration=[]; showPlanProgress();
+        recentExploration=[]; showPlanProgress(); kitView(null);
         $('expHistory').replaceChildren(); $('expReviews').replaceChildren();
         $('expDevices').replaceChildren(); $('expHandoff').hidden=true;
         setText('expState','无法核对本机状态，画板可直接在窗口中收回。');

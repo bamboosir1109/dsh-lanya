@@ -14,6 +14,7 @@ import { AutonomyPlanner } from './autonomy-intents.js'
 import { NarrativeDiary } from './narrative-diary.js'
 import { createBackendGuard } from './qq-backend.js'
 import { AccountActivity, accountPublicationAction } from './account-activity.js'
+import { ComputerTools } from './computer-tool.js'
 
 // Freeze the on-disk bytes at ESM evaluation, including for new bridge
 // instances created from this cached module after a later deployment.
@@ -827,6 +828,7 @@ export class OneBotDecisionAdapter {
     this.leisureEpoch = 0
     this.groupConversations = new Map()
     this.directInboundImages = new WeakMap()
+    this.computer = new ComputerTools(this)
     this.log = log
     this.now = now
     // Direct, quoted and forwarded inbound images share this actual resolver.
@@ -840,7 +842,9 @@ export class OneBotDecisionAdapter {
         if (result?.kind !== 'image' || typeof result.path !== 'string') return result
         try {
           const file = normalizeInboundImage(deps.config.mediaDir, result.path)
-          const inbound = adapter.context.getStore()?.inbound
+          const context = adapter.context.getStore()
+          const inbound = context?.inbound
+          if (inbound) (context.incomingPictures ??= new Set()).add(file)
           if (inbound?.media?.includes(ref)) {
             adapter.directInboundImages.set(ref, { id: randomUUID(), file, info: fs.lstatSync(file) })
           }
@@ -978,7 +982,7 @@ export class OneBotDecisionAdapter {
     const disposers = []
     try {
       for (const definition of [...this.intentPlanner.definitions(), ...this.narrativeDiary.definitions(), ...this.accountActivity.definitions(),
-        this.memeReviewDefinition(), this.groupImageDefinition(ctx), this.androidPhoneDefinition(ctx), this.androidOrderDefinition(), this.leisureDefinition(ctx)]) {
+        ...this.computer.definitions(), this.memeReviewDefinition(), this.groupImageDefinition(ctx), this.androidPhoneDefinition(ctx), this.androidOrderDefinition(), this.leisureDefinition(ctx)]) {
         disposers.push(ctx.tools.register(defineTool(definition)))
       }
     } catch (error) {
@@ -1502,6 +1506,7 @@ export class OneBotDecisionAdapter {
         return { accepted: false, reason: backend.reason }
       }
       current.backendReadyAt = this.now()
+      this.computer.bindPipeline()
       return await this.context.run(current, run)
     }
     catch (error) { this.diagnose(scope, inbound.messageId, 'preparation_failed', { reason: error?.code || 'inbound_error' }); throw error }
@@ -1817,7 +1822,13 @@ export class OneBotDecisionAdapter {
     if (observed.accepted) this.latestInbound.set(scope, context.arrival)
     if (observed.accepted) {
       const checkout = androidCheckoutIntent(directText)
+      const personal = scope === 'private:' + inbound.userId && inbound.kind === 'private' &&
+        !inbound.lanyaTemporaryPrivate && this.deps.policy.adminUsers.includes(inbound.userId) &&
+        Array.isArray(inbound.segments) && !inbound.segments.some(s=>['forward','node'].includes(s?.type))
       context.binding = Object.freeze({ ...observed, origin: 'live' })
+      context.binding = Object.freeze({ ...context.binding,
+        ...(personal && { directRequest: directText.slice(0,8000), directAttachment: !!context.attachments?.length }),
+        ...(context.incomingPictures && {incomingPictures:Object.freeze([...context.incomingPictures])}) })
       if (scope.startsWith('group:') && (addressed || !group && this.groupAddressed(inbound, address))) {
         context.binding = Object.freeze({ ...context.binding, verifiedGroupReply: true })
       }
@@ -2038,7 +2049,7 @@ export class OneBotDecisionAdapter {
     const lateTag = lateGroup ? 'earlier_group_text' : 'earlier_private_text'
     const groupReview = this.isGroupActivityReview(record.binding)
     const groupContext = this.groupPromptContext(chat.chatId, record.binding.owner, groupReview, record)
-    return (record.binding.capabilityContext || '') + (record.replyHandoff || '')
+    return (record.binding.capabilityContext || '') + (record.replyHandoff || '') + this.computer.prompt(record)
       + (record.binding.ownReply ? '\nThe current sender replied to a confirmed earlier message from you in this group. The quoted contents could not be loaded. Respond to what the current sender actually said.\n' : '')
       + (late?.size ? (lateGroup
         ? '\nThese earlier same-group messages directly addressed you but finished preparing late. Keep the speakers and unanswered points distinct.'
@@ -2261,6 +2272,7 @@ export class OneBotDecisionAdapter {
         const record = this.captureExec(exec)
         if (record.binding.recoveryRevision && !['qq_decide', 'read', 'read_image', 'view',
           'send_meme', 'qq_send_meme', 'qq_send_image', 'qq_synthesize_voice', 'qq_send_voice'].includes(exec.name)) return 'historical_reply_review_only'
+        return this.computer.guard(exec,record)
       }
       catch (error) { return error instanceof PolicyDeliveryError ? error.reason : 'unverified_autonomous_time' }
     })
@@ -3608,6 +3620,7 @@ export class OneBotDecisionAdapter {
     const scope = record.binding.scope
     if (args?.chat_id !== undefined && canonicalScope(args.chat_id) !== scope) throw new PolicyDeliveryError('suppressed', 'scope_mismatch')
     if (!record.ticket) throw new PolicyDeliveryError('suppressed', 'decision_required')
+    if (name === 'qq_send_file') run = () => this.computer.deliver(record,args,exec)
     if (typeof exec.callId !== 'string' || !exec.callId) throw new PolicyDeliveryError('suppressed', 'missing_call_id')
     let voiceArtifact = null
     if (name === 'qq_send_voice' && typeof args?.path === 'string') {
@@ -4298,7 +4311,10 @@ export class OneBotDecisionAdapter {
         if (this.nativeClaims) {
           const current = this.context.getStore()
           if (!current?.binding || current.binding.scope !== canonicalScope(scope)) throw new Error('Native capability binding unavailable')
-          current.binding = Object.freeze({ ...current.binding, capabilityContext })
+          const computerPrimary = guide.read_only === true && guide.tools?.entertainment?.primary_identity_valid === true &&
+            guide.tools.entertainment.primary_internal_leisure === true && scope.startsWith('private:')
+          if (computerPrimary && typeof current.binding.directRequest === 'string') this.computer.remember(current,scope,owner)
+          current.binding = Object.freeze({ ...current.binding, capabilityContext, computerPrimary })
         } else enriched += capabilityContext
       }
     } catch (error) {

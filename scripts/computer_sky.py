@@ -1,0 +1,223 @@
+"""Local adapter boundary. No shell, free coordinates, clipboard or injected keys."""
+import ctypes
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+from queue import Queue, Empty
+import re
+import subprocess
+import threading
+import time
+
+from computer_runtime import PINNED, checked, folder, locked, mkdir, require, runtime, save, load
+from life_state import LifeError, key, need, ordinary
+
+OFFICE = {"word": "WINWORD.EXE", "excel": "EXCEL.EXE"}
+BUTTONS = {
+    "word": "放大|缩小|下一页|上一页|单页|多页|页宽|Zoom In|Zoom Out|Next Page|Previous Page|One Page|Multiple Pages|Page Width",
+    "excel": "放大|缩小|下一个工作表|上一个工作表|Zoom In|Zoom Out|Next Sheet|Previous Sheet",
+    "calculator": (r"[0-9+\-×÷=.%]|[零一二三四五六七八九加减乘除]|加上|减去|乘以|除以|等于|小数点|平方根|"
+                   "平方|取反|百分比|清除|清除输入|退格|倒数|Plus|Minus|Multiply by|Divide by|Equals|"
+                   "Decimal separator|Clear|Clear entry|Backspace|Square|Square root|Percent|Negate"),
+}
+
+
+def node():
+    for var in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(var):
+            app = Path(os.environ[var]) / "nodejs" / "node.exe"
+            if app.is_absolute() and app.is_file():
+                need(app.resolve() == app, "untrusted_node")
+                return app
+    raise LifeError("node_not_found")
+
+
+def child_env():
+    return {k: v for k, v in os.environ.items() if k.lower() in {
+        "systemroot","windir","temp","tmp","userprofile","appdata","localappdata","programdata",
+        "programfiles","programfiles(x86)","programw6432","commonprogramfiles","commonprogramfiles(x86)",
+        "commonprogramw6432","comspec","username","userdomain","homedrive","homepath","os","processor_architecture"}}
+
+
+def process(args, request, check, timeout):
+    """Line protocol with live revocation while a bounded helper is working."""
+    check()
+    stream = Queue(maxsize=16)
+    with subprocess.Popen(args, shell=False, cwd=Path(__file__).parent, env=child_env(),
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        def read():
+            for _ in range(12):
+                line = child.stdout.readline(5 * 1024 * 1024)
+                stream.put(line)
+                if not line:
+                    break
+        threading.Thread(target=read, daemon=True).start()
+        deadline = time.monotonic() + timeout
+        try:
+            child.stdin.write(json.dumps(request, ensure_ascii=True, allow_nan=False).encode() + b"\n")
+            child.stdin.flush()
+            while True:
+                check()
+                need(time.monotonic() < deadline, "application_timeout", 408)
+                try:
+                    line = stream.get(timeout=.18)
+                except Empty:
+                    continue
+                need(line and line.endswith(b"\n"), "application_failed")
+                data = json.loads(line)
+                if data.get("guard") is True:
+                    check()
+                    child.stdin.write(b"continue\n")
+                    child.stdin.flush()
+                    continue
+                need("result" in data, data.get("error", "application_failed"))
+                check()
+                return data["result"]
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+def sky(root, action, check, **kw):
+    hashes = {k: PINNED[k][1] for k in ("windows.js", "map.js", "windows-apps.js")}
+    for name, digest in hashes.items():
+        checked(root / name, digest=digest)
+    return process([node(), Path(__file__).with_suffix(".mjs")],
+                   dict(root=str(root), hashes=hashes, action=action, **kw), check, 24)
+
+
+def locate(root, app, check):
+    need(app in OFFICE, "unsupported_application")
+    path = Path(sky(root, "locate", check, app=app)["binary"])
+    need(path.is_absolute() and path.name.upper() == OFFICE[app] and path.resolve() == path, "application_changed")
+    return path
+
+
+def foreground():
+    """Identity of the current window. Never returns the title or clipboard."""
+    need(os.name == "nt", "windows_required")
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    user.GetForegroundWindow.restype = wintypes.HWND
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    class LastInput(ctypes.Structure):
+        _fields_ = [("size", wintypes.UINT), ("time", wintypes.DWORD)]
+    last = LastInput()
+    last.size = ctypes.sizeof(last)
+    handle = user.GetForegroundWindow()
+    pid = wintypes.DWORD()
+    need(handle and user.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid)), "window_unavailable")
+    proc = kernel.OpenProcess(0x1000, False, pid.value)
+    need(proc, "window_unavailable")
+    try:
+        buf, n = ctypes.create_unicode_buffer(4096), wintypes.DWORD(4096)
+        need(kernel.QueryFullProcessImageNameW(wintypes.HANDLE(proc), 0, buf, ctypes.byref(n)), "window_unavailable")
+        need(user.GetLastInputInfo(ctypes.byref(last)) and handle == user.GetForegroundWindow(), "window_changed")
+        return dict(hwnd=handle, pid=pid.value, exe=buf.value, last=last.time)
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(proc))
+
+
+def lend(store, app, revision, *, current=foreground, delay=6):
+    """Only a local panel gesture may arm a specific foreground application."""
+    need(app in BUTTONS, "unsupported_application")
+    require(store, revision)
+    base = folder(store)
+    nonce = os.urandom(16).hex()
+    record = base / "window.json"
+    with locked(base, "control"):
+        require(store, revision)
+        start = dict(nonce=nonce, app=app, revision=revision, status="selecting", expires=time.time()+delay+4)
+        save(record, start)
+    def bind():
+        try:
+            check = lambda: require(store, revision)
+            expected = None if app == "calculator" else locate(runtime(store), app, check)
+            time.sleep(max(0, start["expires"]-4-time.time()))
+            identity = current()
+            path = Path(identity["exe"])
+            if app == "calculator":
+                base_apps = Path(os.environ["ProgramFiles"]) / "WindowsApps"
+                need(path.parent.parent == base_apps and path.parent.name.startswith("Microsoft.WindowsCalculator_")
+                     and path.name.lower() in ("calculatorapp.exe","calculator.exe"), "wrong_window")
+            else:
+                need(path == expected, "wrong_window")
+            value = dict(start, status="lent", identity=identity, expires=time.time()+180)
+        except Exception:
+            value = dict(start, status="wrong_window", expires=0)
+        try:
+            with locked(base, "control"):
+                require(store,revision)
+                if load(record).get("nonce") != nonce:
+                    return
+                save(record, value)
+            # A focus change between two model calls ends this grant even if
+            # the original window returns before the next tool call.
+            while value["status"]=="lent":
+                time.sleep(.25)
+                require(store,revision)
+                if handoff(store,revision,current=current) != value:
+                    return
+        except (OSError, LifeError, ValueError):
+            return
+    threading.Thread(target=bind, daemon=True).start()
+
+
+def handoff(store, revision, *, current=foreground):
+    path = folder(store) / "window.json"
+    if not path.exists():
+        return {"status": "idle"}
+    grant = load(path)
+    if grant["revision"] != revision:
+        return {"status": "idle"}
+    if grant["status"] == "wrong_window":
+        return grant
+    if time.time() < grant["expires"]:
+        if grant["status"] == "selecting":
+            return grant
+        try:
+            if grant["identity"] == current():
+                return grant
+        except Exception:
+            pass
+    if grant.get("status") != "ended":
+        try:
+            with locked(folder(store), "control"):
+                if load(path) == grant:
+                    save(path,dict(status="ended", revision=revision, expires=0))
+        except (OSError, LifeError, ValueError):
+            pass
+    return {"status": "ended"}
+
+
+def operate(store, revision, action, button, check):
+    grant = handoff(store, revision)
+    need(grant["status"] == "lent", "handoff_required", 403)
+    def guard():
+        check()
+        need(handoff(store, revision) == grant, "handoff_ended")
+    directory = mkdir(folder(store) / "views")
+    file = directory / (grant["nonce"] + ".json")
+    if action == "observe":
+        view = sky(runtime(store), "observe", guard)["view"]
+        controls = {key(grant["nonce"], view["window"], c): c for c in view["controls"]
+                    if c["role"] == "button" and re.fullmatch(BUTTONS[grant["app"]], c["name"], re.I)}
+        guard()
+        save(file, dict(window=view["window"], controls=controls))
+        return dict(application=grant["app"], buttons=[dict(id=i, name=c["name"]) for i,c in controls.items()])
+    need(action == "press" and isinstance(button, str) and file.is_file(), "observation_required")
+    view = load(file)
+    need(button in view.get("controls",{}), "observe_again")
+    target = dict(window=view["window"], control=view["controls"][button])
+    save(file, {})  # consume once, even if the result is uncertain
+    try:
+        result = sky(runtime(store), "press", guard, target=target)
+    except Exception as exc:
+        raise LifeError("press_unconfirmed_no_retry") from exc
+    need(result.get("pressed") is True, "press_unconfirmed_no_retry")
+    return dict(application=grant["app"], invoked=target["control"]["name"], observe_again=True)

@@ -66,7 +66,10 @@ def operate(handler, *, write=False, factory=None):
         need(proof.isascii() and any(hmac.compare_digest(proof,token(origin,store.actor,slot))
                                     for slot in (now,now-1)), "refresh_required",403)
         body=handler._settings_body()
-        if body.get("action")=="open_pad":
+        if str(body.get("action","")).startswith("computer_"):
+            from computer_tasks import control
+            control(store, body)
+        elif body.get("action")=="open_pad":
             open_window(store, body)
         else:
             store.manage(body)
@@ -84,6 +87,12 @@ def operate(handler, *, write=False, factory=None):
             row["puzzle"] = dict(cells=cells, moves=summary["moves"], score=summary["score"])
     data["installed"]={name:Path(__file__).with_name("life_"+name+".py").is_file()
                        for name in ("browser","android","desktop")}
+    # Keep the existing exploration panel usable if an optional component is absent or damaged.
+    try:
+        from computer_tasks import active_state
+        data["computer"]=active_state(store)
+    except Exception:
+        data["computer"]={"status":"unavailable"}
     return dict(ok=True, leisure=data, proof=token(origin,store.actor))
 
 

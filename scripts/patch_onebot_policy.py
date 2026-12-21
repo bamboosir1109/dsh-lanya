@@ -128,6 +128,27 @@ def bundle_backend_helper(raw, backend_raw=None):
     return replace_once(text, anchor, bundled).encode('utf-8')
 
 
+def bundle_computer_helper(raw, source=None):
+    text = raw.decode('utf-8')
+    anchor = "import { ComputerTools } from './computer-tool.js'"
+    if anchor not in text:
+        if 'computer-tool.js' in text:
+            raise PatchError('Unknown computer helper import')
+        return raw
+    if source is None:
+        source, _ = read_regular(REPO / 'plugin/lib/computer-tool.js')
+    helper = source.decode('utf-8').replace('\r\n', '\n')
+    for dependency in ["import fs from 'node:fs'", "import path from 'node:path'",
+                       "import { createHash } from 'node:crypto'"]:
+        helper = replace_once(helper, dependency + '\n', '')
+    helper = replace_once(helper, 'export class ComputerTools', 'class ComputerTools')
+    if re.search(r'(?m)^\s*(?:import|export)\s', helper):
+        raise PatchError('Unreviewed computer helper dependency or export')
+    bundled = '// LANYA_COMPUTER_TOOL_V1 ' + sha256(source) + '\n' + \
+        'const ComputerTools = (() => {\n' + helper + '\nreturn ComputerTools\n})()'
+    return replace_once(text, anchor, bundled).encode('utf-8')
+
+
 def bundle_account_helper(raw, account_raw=None):
     text = raw.decode('utf-8')
     anchor = "import { AccountActivity, accountPublicationAction } from './account-activity.js'"
@@ -155,14 +176,14 @@ def bundle_account_helper(raw, account_raw=None):
     return replace_once(text, anchor, bundled).encode('utf-8')
 
 
-def bundle_intent_helper(raw, helper_raw=None, diary_raw=None, backend_raw=None, account_raw=None):
+def bundle_intent_helper(raw, helper_raw=None, diary_raw=None, backend_raw=None, account_raw=None, computer_raw=None):
     """Current aliases are self-contained; legacy adapters stay byte-identical.
 
     The reviewed helper has a closed lexical scope. Its only extra native
     dependency is the same node:sqlite already used by the observation queue.
     No historical parent manifest or module filename is expanded.
     """
-    raw = bundle_account_helper(bundle_backend_helper(raw, backend_raw), account_raw)
+    raw = bundle_computer_helper(bundle_account_helper(bundle_backend_helper(raw, backend_raw), account_raw), computer_raw)
     text = raw.decode('utf-8')
     anchor = "import { AutonomyPlanner } from './autonomy-intents.js'"
     if anchor not in text:
