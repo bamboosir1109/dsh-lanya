@@ -83,6 +83,38 @@ def _notice(check):
     c.WinDLL("dwmapi").DwmFlush()
 
 
+class _EncoderParameter(c.Structure):
+    _fields_ = [("guid", c.c_ubyte * 16), ("count", w.ULONG), ("type", w.ULONG),
+                ("value", c.POINTER(w.ULONG))]
+
+
+class _EncoderParameters(c.Structure):
+    _fields_ = [("count", w.UINT), ("quality", _EncoderParameter)]
+
+
+def _encode(gdi, shell, image, codec, quality):
+    # EncoderQuality accepts one ULONG (EncoderParameterValueTypeLong).
+    options = None
+    if quality is not None:
+        guid = uuid.UUID("1d5be4b5-fa4a-452d-9cdd-5db35105e7eb").bytes_le
+        param = _EncoderParameter((c.c_ubyte * 16).from_buffer_copy(guid), 1, 4, c.pointer(w.ULONG(quality)))
+        options = c.byref(_EncoderParameters(1, param))
+    stream = c.c_void_p(_api(shell, "SHCreateMemStream", c.c_void_p, c.c_void_p, w.UINT)(None, 0))
+    need(stream.value, "screen_encode_failed")
+    try:
+        need(gdi.GdipSaveImageToStream(image, stream, codec, options) == 0, "screen_encode_failed")
+        count = c.c_uint64()
+        need(shell.IStream_Size(stream, c.byref(count)) == 0 and count.value > 0, "screen_encode_failed")
+        if count.value > MAX_BYTES:
+            return None
+        buf = c.create_string_buffer(count.value)
+        need(shell.IStream_Reset(stream) == 0 and shell.IStream_Read(stream, buf, count.value) == 0,
+             "screen_encode_failed")
+        return buf.raw
+    finally:
+        shell.IUnknown_AtomicRelease(c.byref(stream))
+
+
 def _jpeg(bitmap):
     """Encode the bounded GDI bitmap into an in-memory COM stream."""
     class Startup(c.Structure):
@@ -98,16 +130,13 @@ def _jpeg(bitmap):
         stack.callback(gdi.GdiplusShutdown, token)
         need(gdi.GdipCreateBitmapFromHBITMAP(w.HBITMAP(bitmap), None, c.byref(image)) == 0, "screen_encode_failed")
         stack.callback(gdi.GdipDisposeImage, image)
-        stream = c.c_void_p(_api(shell, "SHCreateMemStream", c.c_void_p, c.c_void_p, w.UINT)(None, 0))
-        need(stream.value, "screen_encode_failed")
-        stack.callback(shell.IUnknown_AtomicRelease, c.byref(stream))
-        need(gdi.GdipSaveImageToStream(image, stream, codec, None) == 0, "screen_encode_failed")
-        count = c.c_uint64()
-        need(shell.IStream_Size(stream, c.byref(count)) == 0 and 0 < count.value <= MAX_BYTES, "screen_too_large")
-        buf = c.create_string_buffer(count.value)
-        need(shell.IStream_Reset(stream) == 0 and shell.IStream_Read(stream, buf, count.value) == 0,
-             "screen_encode_failed")
-        return buf.raw
+        # An oversized frame is still the only frame authorized. Retry the
+        # encoder on this exact bitmap, never the desktop or the QQ send.
+        for quality in (None, 68, 50, 32):
+            data = _encode(gdi, shell, image, codec, quality)
+            if data is not None:
+                return data
+        raise LifeError("screen_too_large")
 
 
 def _copy(source, width, height):

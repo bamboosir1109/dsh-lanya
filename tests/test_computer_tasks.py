@@ -2,8 +2,10 @@
 import io
 import json
 import os
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 import secrets
+import struct
 import sys
 import tempfile
 import time
@@ -194,32 +196,72 @@ class ComputerTest(unittest.TestCase):
             with self.assertRaisesRegex(LifeError,"computer_stopped"):
                 self.screen_call(job=secrets.token_hex(16))
 
-    @unittest.skipUnless(os.name=="nt","Windows in-memory bitmap")
-    def test_primary_encoder_reads_only_a_synthetic_memory_bitmap(self):
-        # A blank DC and a DIB with known pixels, never the user's screen.
+    @contextmanager
+    def _memory_dc(self, width, height):
+        # Only ever draw into a blank memory DC with our own selected bitmap.
         import ctypes as c
         from ctypes import wintypes as w
-        import struct
-        from contextlib import ExitStack
         gdi=c.WinDLL("gdi32")
         with ExitStack() as stack:
             src=screen._api(gdi,"CreateCompatibleDC",w.HDC,w.HDC)(None)
             self.assertTrue(src)
             stack.callback(gdi.DeleteDC,w.HDC(src))
-            width,height=2400,1200
             pixels=c.c_void_p()
             info=struct.pack("<IiiHHIIiiII",40,width,-height,1,32,0,0,0,0,0,0)
             dib=screen._api(gdi,"CreateDIBSection",w.HBITMAP,w.HDC,c.c_void_p,w.UINT,c.c_void_p,w.HANDLE,w.DWORD)
             handle=dib(src,info,0,c.byref(pixels),None,0)
-            self.assertTrue(handle)
+            self.assertTrue(handle and pixels.value)
             stack.callback(gdi.DeleteObject,w.HBITMAP(handle))
             select=screen._api(gdi,"SelectObject",w.HGDIOBJ,w.HDC,w.HGDIOBJ)
             stack.callback(select,src,select(src,handle))
+            yield src,pixels
+
+    @unittest.skipUnless(os.name=="nt","Windows in-memory bitmap")
+    def test_primary_encoder_reads_only_a_synthetic_memory_bitmap(self):
+        import ctypes as c
+        width,height=2400,1200
+        with self._memory_dc(width,height) as (src,pixels):
             c.memset(pixels,120,width*height*4)
-            frame=screen._copy(src,width,height)
+            with patch.object(screen,"_encode",wraps=screen._encode) as encode:
+                frame=screen._copy(src,width,height)
+            self.assertEqual([req.args[-1] for req in encode.call_args_list],[None])
             self.assertTrue(frame.startswith(b"\xff\xd8\xff") and frame.endswith(b"\xff\xd9"))
             self.assertEqual(struct.unpack_from(">HH",frame,frame.index(b"\xff\xc0")+5),(960,1920))
             self.assertLess(len(frame),screen.MAX_BYTES)
+
+    @unittest.skipUnless(os.name=="nt","Windows in-memory bitmap")
+    def test_dense_jpeg_fits_by_reencoding_one_bitmap_at_the_same_resolution(self):
+        import ctypes as c
+        import random
+        width,height=1920,1080
+        size=width*height*4
+        with self._memory_dc(width,height) as (src,pixels):
+            c.memmove(pixels,random.Random(617).randbytes(size),size)
+            with patch.object(screen,"MAX_BYTES",size):
+                original=screen._copy(src,width,height)
+            # Trigger the fallback even on systems whose default JPEG quality differs.
+            cap=min(screen.MAX_BYTES,len(original)-1)
+            with patch.object(screen,"MAX_BYTES",cap), patch.object(screen,"_encode",wraps=screen._encode) as encode:
+                frame=screen._copy(src,width,height)
+            self.assertGreater(encode.call_count,1)
+            self.assertEqual(len({id(req.args[2]) for req in encode.call_args_list}),1)
+            self.assertLessEqual(len(frame),cap)
+            self.assertTrue(frame.startswith(b"\xff\xd8\xff") and frame.endswith(b"\xff\xd9"))
+            self.assertEqual(struct.unpack_from(">HH",frame,frame.index(b"\xff\xc0")+5),(height,width))
+
+    @unittest.skipUnless(os.name=="nt","Windows in-memory bitmap")
+    def test_jpeg_drops_impossible_frames_and_never_retries_other_errors(self):
+        import ctypes as c
+        with self._memory_dc(48,48) as (src,pixels):
+            c.memset(pixels,79,48*48*4)
+            with patch.object(screen,"MAX_BYTES",1), patch.object(screen,"_encode",wraps=screen._encode) as encode:
+                with self.assertRaisesRegex(LifeError,"screen_too_large"):
+                    screen._copy(src,48,48)
+            self.assertEqual([req.args[-1] for req in encode.call_args_list],[None,68,50,32])
+            with patch.object(screen,"_encode",side_effect=LifeError("screen_encode_failed")) as failed:
+                with self.assertRaisesRegex(LifeError,"screen_encode_failed"):
+                    screen._copy(src,48,48)
+            failed.assert_called_once()
 
     def test_explicit_folder_from_owner_text_only(self):
         self.assertEqual(named_path(r"用「D:\Example Project」里的表"),Path(r"D:\Example Project"))

@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.321 截图编码
+
+已运行 dev.320 的机器只需在电脑任务空闲时备份并替换 `computer_screen.py`。电脑任务按请求启动 Python，新请求会加载更新，无需重装组件或重启 QQ、DSH。升级不会更改本机的主屏开关。回退时按相同步骤恢复该文件的备份。
+
+用 `python -B -m unittest discover -s tests -p "test_computer_tasks.py"` 检查。Windows 上的图像测试使用内存位图，无需打开截图权限。测试生产收件时请用新的主私聊请求，先收起不想入镜的内容。不要重放历史消息。
+
 ## v1.4.0-dev.320 主屏截图
 
 空闲时备份面板、本机电脑脚本和适配器，保留个性化配置。同步 `computer_screen.py`、`computer_tasks.py`、`computer_runtime.py` 和面板 HTML。用配套的打包工具将 `computer-tool.js` 编进 OneBot 策略适配器，核对加载指纹。重载面板服务和 DSH 后，检查主屏开关默认关闭、两个入口状态一致、原有任务仍在。退回前先关闭主屏截图。
