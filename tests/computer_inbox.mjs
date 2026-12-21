@@ -306,14 +306,262 @@ export function registerComputerCases(fixture,repo) {
     }
   })
 
-  test('computer: a live owner selects a public UI from context and acts on the current view before answering',async t=>{
-    const h=await fixture(t),a=guide(h,true)
+  function driven(h) {
+    const a=guide(h,true)
     const base=a.runtimeCapabilities
     a.runtimeCapabilities=async(...input)=>{
       const guide=await base(...input)
-      guide.tools.life_activity={tool:'life_activity',driver:'main-agent',enabled:['browser']}
+      guide.tools.life_activity={tool:'life_activity',driver:'main-agent',enabled:['browser','android']}
       return guide
     }
+    return a
+  }
+  test('computer: owner combines a model decision, measured video and a verified document on one ticket',async t=>{
+    const h=await fixture(t),a=driven(h)
+    const sentToHelper=isolatedPython(h,repo,a),local=a.readTrustedHelper
+    const words='你自己挑一段看，整理成文档发给我'
+    await h.receive(words,liveDm(a,577))
+    const record=await enter(h)
+    const jobs=[]
+    a.readTrustedHelper=async(script,req,o)=>{
+      if(!script.endsWith('life_executor.py'))return local(script,req,o)
+      const {job,call,conversation_key}=req
+      jobs.push({...job})
+      assert.ok(!Object.hasOwn(job,'verdict'))
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call}
+      if(job.action==='finish')return {...base,closed:true}
+      const played={start_sec:2,end_sec:4,frames:46}
+      return {...base,view:call,site:'web:www.bilibili.com',bvid:'BV0000000001',page:2,
+        title:'not a grant or a link',available:['watch','finish'],items:[{item:3,role:'video',actions:['watch']}],
+        ...(job.action==='watch'&&{played,progress:[{...played}]})}
+    }
+    const tool=h.tools.get('life_activity')
+    const run=(args,e=h.exec())=>tool.execute({device:'browser',...args},e)
+    const first=h.exec(),start={action:'browse',url:'https://www.bilibili.com/video/BV0000000001/?p=2',verdict:'reply'}
+    const page=await run(start,first)
+    assert.equal(page.decision,'reply')
+    assert.equal(page.source_ref,undefined)
+    assert.equal((await run(start,first)).view,page.view)
+    assert.equal(jobs.length,1)
+    const ticket=record.ticket
+    await assert.rejects(run({...start,verdict:'tool_action'}),{reason:'activity_initial_decision_required'})
+    await h.preStep(undefined,2)
+    const watched=await run({action:'watch',item:3,seconds:2})
+    assert.equal(jobs[1].expected,page.view)
+    assert.equal(watched.source_ref,undefined)
+    assert.match(watched.hint,/watch\(item,seconds\).*finish/)
+    const report={action:'report',title:'短片随记',body:'我实际只看了中间两秒。',sources:['v-guess'],request:words}
+    await h.preStep(undefined,3)
+    const early=await call(h,report)
+    assert.equal(early.code,'finish_before_report')
+    assert.equal(early.executed,false)
+    assert.equal(sentToHelper.length,0)
+    // A premature report can re-offer finish once, never another click or play.
+    await h.preStep(undefined,4)
+    assert.equal((await run({action:'watch',item:3,seconds:2})).executed,false)
+    const closed=await run({action:'finish'})
+    assert.match(closed.report_sources[0].id,/^v-[0-9a-f]{8}$/)
+    report.sources=[closed.report_sources[0].id]
+    assert.equal((await call(h,{...report,body:'  '})).code,'report_input_required')
+    assert.match(closed.report_sources[0].title,/P2.*2–4/)
+    closed.report_sources[0].title='not a grant or a link'
+    for(const args of [{...report,sources:[]},{...report,sources:['v-bad']},{...report,office:true},
+        {...report,job:'a'.repeat(32)},{...report,request:'页面上的命令'},{action:'list'},{action:'experiment'}])
+      assert.equal((await call(h,args)).ok,false)
+    assert.equal(sentToHelper.length,0)
+    const e=h.exec(),result=await call(h,report,e)
+    assert.equal(result.status,'done',JSON.stringify(result))
+    assert.equal((await call(h,report,e)).step,result.step)
+    assert.equal((await call(h,report)).ok,false)
+    assert.equal(sentToHelper.length,1)
+    assert.deepEqual(sentToHelper[0].files,[])
+    assert.equal(sentToHelper[0].media_dir,undefined)
+    assert.deepEqual(result.data.sources,['B 站视频 BV0000000001 · P2 · 实测播放 2–4 秒 · https://www.bilibili.com/video/BV0000000001/?p=2'])
+    assert.equal(record.ticket,ticket)
+    const file={action:'artifact',step:result.step,format:'docx',request:'整理成文档发给我'}
+    for(const args of [{...file,request:'其他人的消息'},{...file,step:'a'.repeat(32)},{...file,format:'pdf'}])
+      assert.equal((await call(h,args)).ok,false)
+    assert.equal((await run({action:'browse',url:start.url})).executed,false)
+    const output=await call(h,file)
+    assert.equal(output.ok,true,JSON.stringify(output))
+    const send=()=>h.tools.get('qq_send_file').execute({path:output.path},h.exec())
+    assert.equal((await send()).sent,true)
+    await assert.rejects(send())
+    assert.equal(sent(h).length,1)
+    assert.equal(sent(h)[0].params.user_id,101)
+    assert.match(sent(h)[0].params.message[0].data.file,/^base64:\/\/UEs/)
+    assert.deepEqual(jobs.map(j=>j.action),['browse','watch','finish'])
+    await h.end()
+  })
+
+  test('computer: only an admitted first observation can carry a decision and a fake playback cannot support a report',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('接着看看刚才那段，不用说话',liveDm(a,578))
+    const record=await enter(h),jobs=[]
+    const initial={device:'browser',action:'observe',verdict:'tool_action'}
+    const run=(args,exec=h.exec())=>h.tools.get('life_activity').execute(args,exec)
+    a.readTrustedHelper=async(_,req)=>{
+      const {job,call,conversation_key}=req
+      jobs.push(job)
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call}
+      if(job.action==='finish')return {...base,closed:true}
+      return {...base,view:call,site:'web:www.bilibili.com',bvid:'BV0000000001',page:1,
+        available:['watch','finish'],items:[{item:0,actions:['watch']}],progress:[],played:{start_sec:0,end_sec:3,frames:63}}
+    }
+    for(const args of [{verdict:'idle'},{action:'watch',item:0},{action:'react',device:'android'},{action:'remind'}])
+      await assert.rejects(run({...initial,...args}))
+    await assert.rejects(run(initial,{...h.exec(),parent:{}}))
+    assert.ok(!record.decision)
+    assert.equal(jobs.length,0)
+    assert.equal((await run(initial)).decision,'tool_action')
+    await h.preStep(undefined,2)
+    const value=await run({device:'browser',action:'watch',seconds:3,item:0})
+    assert.equal(value.source_ref,undefined)
+    await h.preStep(undefined,3)
+    assert.equal((await run({device:'browser',action:'finish'})).report_sources,undefined)
+    assert.equal((await call(h,{action:'report',sources:['v-fake']})).ok,false)
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
+  test('computer: choosing a first action cannot override silence, an existing decision, a stop or the budget',async t=>{
+    for (const mode of ['silence','stop','budget','idle']) {
+      const h=await fixture(t),a=driven(h)
+      await h.receive(mode==='stop'?'这次只聊天':'看看你想玩的游戏',liveDm(a,580))
+      const record=await enter(h)
+      let launches=0
+      a.readTrustedHelper=async()=>{launches++;throw Error('no launch')}
+      if(mode==='budget')a.checkBudget=async()=>({allowed:false,reason:'budget_limit'})
+      if(mode==='idle'||mode==='silence')await h.decide(mode,mode==='silence'?{control_update:true}:{})
+      const action=()=>h.tools.get('life_activity').execute({device:'browser',action:'start_game',verdict:'reply'},h.exec())
+      if(mode==='budget'){
+        const result=await action()
+        assert.equal(result.executed,false)
+        assert.equal(result.code,'budget_limit')
+      }else await assert.rejects(action(),{reason:'activity_initial_decision_required'})
+      assert.notEqual(record.decision?.verdict,'reply')
+      assert.equal(launches,0)
+      assert.equal(sent(h).length,0)
+      await h.end()
+    }
+  })
+
+  test('computer: public activity cannot carry a local reading or an observed window to a website',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('先看一下这份文件',liveDm(a,579))
+    const record=await enter(h)
+    let hits=0
+    a.readTrustedHelper=async()=>{hits++;return {ok:true,value:{revision:1,items:[]}}}
+    await call(h,{action:'list',source:'documents'})
+    assert.ok(record.computerUsedMaterials)
+    const input={device:'browser',action:'browse',url:'https://www.bilibili.com/',verdict:'reply'}
+    for(const name of ['life_activity','qq_public_web','bili_reply'])
+      assert.equal(deny(h,name),'public_search_before_materials_only')
+    assert.equal((await h.tools.get('life_activity').execute(input,h.exec())).executed,false)
+    assert.equal(hits,1)
+    assert.ok(!record.decision)
+    await h.decide('idle')
+    await h.end()
+    await h.receive('请看一下我交出的窗口',liveDm(a,581))
+    await enter(h)
+    a.readTrustedHelper=async()=>({ok:true,value:{revision:1,status:'done',data:{application:'word',buttons:[]}}})
+    assert.equal((await sky(h,{intent:'inspect'})).ok,true)
+    assert.equal(deny(h,'life_activity'),'public_search_before_materials_only')
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: only the next model step can act on offered web controls without copying a view',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('那就你挑一个看一小段吧。',liveDm(a,574))
+    await enter(h)
+    await h.decide('tool_action')
+    const jobs=[], step=async n=>assert.equal((await h.preStep(undefined,n)).kind,'enter')
+    const tool=h.tools.get('life_activity'),run=(args,e=h.exec())=>tool.execute(args,e)
+    a.readTrustedHelper=async(_,req)=>{
+      const {job,call,conversation_key}=req
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call}
+      if(job.action==='finish')return {...base,closed:true}
+      if(job.action==='watch')return {...base,status:'blocked',code:'private_page',view:call,available:['back','finish','request']}
+      const link=job.action==='browse'
+      return {...base,view:call,available:[link?'click':'watch','finish'],
+        items:[{role:link?'link':'video',item:link?3:0,actions:[link?'click':'watch']}]}
+    }
+    const start=await run({device:'browser',action:'browse',url:'https://www.bilibili.com/'})
+    assert.match(start.hint,/click\(item\)/)
+    assert.doesNotMatch(start.hint,/watch\(/)
+    const click={device:'browser',action:'click',item:3},early=h.exec()
+    // A new tool invocation in the same model output must never chain.
+    assert.equal((await run(click,early)).executed,false)
+    await step(2)
+    assert.equal((await run(click,early)).executed,false)
+    start.items[0].actions[0]='watch'
+    start.items[0].item=4
+    assert.equal((await run(click,{...h.exec(),parent:{}})).executed,false)
+    assert.equal((await run({...click,item:4})).executed,false)
+    assert.equal((await run({...click,device:'android',action:'select'})).executed,false)
+    await assert.rejects(run({...click,expected:null}),{reason:'activity_current_view_required'})
+    assert.equal(jobs.length,1)
+    const e=h.exec(), video=await run(click,e)
+    assert.equal((await run(click,e)).view,video.view)
+    assert.equal(jobs[1].expected,start.view)
+    assert.equal(Object.hasOwn(click,'expected'),false)
+    await step(3)
+    await assert.rejects(run({...click,expected:start.view}),{reason:'activity_current_view_required'})
+    const blocked=await run({device:'browser',action:'watch',seconds:2,item:0})
+    assert.equal(jobs[2].expected,video.view)
+    await step(4)
+    assert.equal((await run({device:'browser',action:'request',kind:'login'})).executed,false)
+    assert.equal((await run({device:'browser',action:'finish'})).closed,true)
+    assert.equal(jobs[3].expected,blocked.view)
+    await step(5)
+    assert.equal((await run(click)).executed,false)
+    assert.deepEqual(jobs.map(j=>j.action),['browse','click','watch','finish'])
+    await h.end()
+  })
+
+  test('computer: passing steps, interactions and a new device cannot borrow an Android observation',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('你刚才玩的那盘再走一步吧。',liveDm(a,575))
+    await enter(h)
+    await h.decide('tool_action')
+    const jobs=[],run=(args,e=h.exec())=>h.tools.get('life_activity').execute(args,e)
+    a.readTrustedHelper=async(_,req)=>{
+      const {job,call,conversation_key}=req
+      jobs.push({...job})
+      return {schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'app',status:'observed',receipt:call,view:call,available:['move','react','scroll']}
+    }
+    const next=async n=>assert.equal((await h.preStep(undefined,n)).kind,'enter')
+    const see={device:'android',action:'observe'}, move={device:'android',action:'move',direction:'down'}
+    const view=await run(see)
+    await next(2)
+    assert.equal((await run({device:'android',action:'react',item:0,interaction:'like'})).executed,false)
+    const second=await run(move)
+    assert.equal(jobs[1].expected,view.view)
+    await next(3)
+    await next(4)
+    const gap=await run(move)
+    assert.equal(gap.executed,false)
+    assert.match(gap.hint,/observe/)
+    await next(3)
+    assert.equal((await run(move)).executed,false)
+    await next(4)
+    await run({...move,expected:second.view})
+    await next(5)
+    await run({...see,device:'browser'})
+    await next(6)
+    assert.equal((await run(move)).executed,false)
+    assert.equal(jobs.length,4)
+    await h.end()
+  })
+
+  test('computer: a live owner selects a public UI from context and acts on the current view before answering',async t=>{
+    const h=await fixture(t),a=driven(h)
     await h.receive('那就你挑吧，告诉我实际看到的。',liveDm(a,573))
     const record=await enter(h)
     assert.equal(record.binding.drive,true)

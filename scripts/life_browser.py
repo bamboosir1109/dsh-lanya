@@ -128,7 +128,12 @@ class Browser:
             self.page.add_init_script("if (location.href === " + json.dumps(GAME) +
                 " && !sessionStorage.getItem('restored')) { sessionStorage.setItem('restored', '1'); "
                 "globalThis.__lanyaSavedGame = " + json.dumps(values) + "; }")
-        lease.before()
+        # Reconstructing a checked local board is read-only. A browser timeout
+        # here cannot have moved a tile and must not supersede the last save.
+        if saved:
+            lease.check()
+        else:
+            lease.before()
         try:
             self.page.goto(READER if article else GAME, wait_until="load")
         except BrowserTimeout as exc:
@@ -263,9 +268,16 @@ class Browser:
                 active = bool(self.page and not self.page.is_closed())
                 saved = saved_checkpoint(lease, active=active)
                 if not active:
-                    self.launch(lease, saved=saved)
-                    lease.bind(restored=True)
-                    return dict(self.present(lease), restored=True)
+                    try:
+                        self.launch(lease, saved=saved)
+                        lease.bind(restored=True)
+                        return dict(self.present(lease), restored=True)
+                    except Exception:
+                        # A half-built page must not count as an active game.
+                        # The model can request a new observation, never a retry
+                        # of an earlier keypress.
+                        self.close()
+                        raise
                 need(self.round == saved.get("article_id" if self.article else "game"), "resume_not_current")
             return self.present(lease)
         if action == "start_game":

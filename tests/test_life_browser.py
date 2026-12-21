@@ -267,12 +267,33 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(history[0]["status"], "cancelled")
         self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
         fresh = self.call("observe", resume=saved["receipt"])
-        self.assertTrue(fresh.get("restored"))
+        self.assertEqual((fresh["status"],fresh.get("restored")),("observed",True),fresh.get("code"))
         self.assertFalse(fresh["progress"])
         for k in ("moves", "score", "board", "game"):
             self.assertEqual(fresh[k], saved[k])
         self.assertNotEqual(fresh["view"], saved["view"])
         self.assertEqual(self.choose(fresh)["moves"], 4)
+
+    def test_timed_out_restore_does_not_consume_save_or_replay_any_input(self):
+        from playwright.sync_api import Page, Keyboard, TimeoutError as BrowserTimeout
+        saved = self.choose(self.start())
+        self.browser.close()
+        with patch.object(Keyboard,"press",side_effect=AssertionError("unexpected input")) as press:
+            with patch.object(Page,"goto",side_effect=BrowserTimeout("test")) as goto:
+                failed = self.call("observe",resume=saved["receipt"])
+            goto.assert_called_once()
+            self.assertEqual((failed["status"],failed["code"]),("unavailable","navigation_timeout"))
+            self.assertFalse(failed["progress"])
+            self.assertIsNone(self.browser.page)
+            self.assertIsNone(self.browser.view)
+            history = guide(self.store,full=True)["recent"]
+            self.assertEqual([r["resume"] for r in history if "resume" in r],[saved["receipt"]])
+            fresh = self.call("observe",resume=saved["receipt"])
+            self.assertTrue(fresh.get("restored"),fresh.get("code"))
+            for k in ("moves","score","game","board"):
+                self.assertEqual(fresh[k],saved[k])
+            self.assertFalse(fresh["progress"])
+            press.assert_not_called()
 
     def test_unproven_cancellation_does_not_restore_the_previous_board(self):
         start = self.start()

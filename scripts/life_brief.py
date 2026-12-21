@@ -182,7 +182,8 @@ def guide(store, *, full=False):
         "有新想法就修订自己的计划。别把自己的爱好记到朋友身上。"
     )
     result["boundary"] = (
-        "只用 enabled 中的设备。每次输入要带上一步的 view 作为 expected。read 公开文章，或 start_game 后逐步自选方向 play。"
+        "只用 enabled 中的设备，明确填写 device。紧接上一步的浏览、游戏和安卓导航可省略 expected。"
+        "其他输入用最新 view 作为 expected。画面不明先 observe。read 公开文章，或 start_game 后逐步自选方向 play。"
         "在独立浏览器看 B 站，按当前 items 的编号 click、type、enter 或 watch，翻页、返回、拖动和关闭都由你选。"
         "安卓先 apps，再按返回的包名 open，中文搜索先 focus_search 再 search_text，核实后 search。"
         "只在 drawing_window_lent 为真时向画板落笔。来信时让路，回去先重新观察。"

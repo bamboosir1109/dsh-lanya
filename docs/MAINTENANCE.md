@@ -1,5 +1,9 @@
 # 维护与发布
 
+## v1.4.0-dev.323 连续观察
+
+从 dev.322 升级时，同步 `life_brief.py`、`life_browser.py` 和由本版 `computer-tool.js` 与 `onebot-policy-adapter.js` 组装的策略适配器。确认没有浏览器任务在运行，等空闲浏览进程退出后正常重载 DSH。核对两次相邻模型步骤间的画面传递和设备侧拒绝过期输入的行为。保留原有配置和账本。本次无需为页面重启服务。
+
 ## v1.4.0-dev.322 模型选择与界面操作
 
 先在电脑工具页收回窗口，确认当前没有任务在执行，再备份程序与面板。成组同步 `computer_sky.py`、`computer_tasks.py`、`life_surface.py`、`life_browser.py`、`life_executor.py`、`life_android.py`、`life_brief.py`、`runtime_capabilities.py`、`mind.py`、`panel_activity.py` 和控制台 HTML。保留本机配置、会话、授权、账本与任务结果。浏览器使用支持 `route_web_socket` 的 Playwright 和兼容 Chromium，公开 B 站可使用 Edge 或 Chrome。

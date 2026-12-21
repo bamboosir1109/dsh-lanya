@@ -154,9 +154,9 @@ for name,raw in p.module_outputs({'stateFile':str(out.parent/'state.json')}).ite
     for (const message of claimed) emitClaim(message)
     return claimed
   }
-  const preStep = async (signal = new AbortController().signal) => {
+  const preStep = async (signal = new AbortController().signal, step = 1) => {
     let next = async () => ({ kind: 'enter' })
-    for (const hook of [...hooks.get('agent/pre-step') || []].reverse()) { const tail = next; next = () => hook({ agent: h.agent, turn, step: 1, signal }, tail) }
+    for (const hook of [...hooks.get('agent/pre-step') || []].reverse()) { const tail = next; next = () => hook({ agent: h.agent, turn, step, signal }, tail) }
     return next()
   }
   const end = async () => {
