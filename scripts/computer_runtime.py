@@ -305,7 +305,7 @@ def inspect_kit(root):
 
 
 def manage(store, action, revision, *, background=True, setup=install, probe=inspect_kit):
-    need(action in ("install", "disable", "enable", "stop") and type(revision) is int)
+    need(action in ("install", "disable", "enable", "stop", "screen_on", "screen_off") and type(revision) is int)
     root = folder(store, create=True)
     path = root / "state.json"
     with locked(root, "control"):
@@ -313,7 +313,15 @@ def manage(store, action, revision, *, background=True, setup=install, probe=ins
         need(revision == old["revision"], "stale_revision", 409)
         need(old["status"] != "installing", "computer_busy", 409)
         value = dict(old, version=VERSION, actor=store.actor, revision=revision+1, updated=time.time())
-        if action == "install":
+        # No implicit image permission when enabling or re-installing the kit.
+        # Stop also withdraws the grant, including for work in progress.
+        value.pop("screen_since", None)
+        if action in ("screen_on","screen_off"):
+            require(store, revision)
+            if action == "screen_on":
+                need(os.name == "nt", "windows_required")
+                value["screen_since"] = int(time.time()*1000)
+        elif action == "install":
             value.update(status="installing", enabled=False, progress=0)
             value.pop("code", None)
             value.pop("capabilities", None)

@@ -18,6 +18,7 @@ import computer_documents as documents
 from computer_lab import decode, packages_for
 from computer_materials import named_path, safe_name, walk, valid_root
 import computer_runtime as kit
+import computer_screen as screen
 import computer_sky as sky
 import computer_tasks as ct
 import computer_web as web
@@ -102,6 +103,123 @@ class ComputerTest(unittest.TestCase):
         ct.control(self.store,dict(action="computer_disable",revision=2))
         with self.assertRaisesRegex(LifeError,"computer_disabled"):
             self.call("list")
+
+    def screen_call(self,action="capture",**changes):
+        message=dict(tool="qq_screen_transport",cwd=str(self.root),agent_preset="fixture",
+                     conversation_key="private:101",job=self.request["job"],
+                     screen_at=int(time.time()*1000),revision=None if action=="capture" else 1,args=dict(action=action))
+        return ct.screen_request(self.store,{**message,**changes})
+
+    def allow_screen(self):
+        kit.save(self.base/"state.json",dict(kit.state(self.store),screen_since=int(time.time()*1000)-2000))
+
+    def test_screen_off_and_explicit_current_request_required(self):
+        self.assertFalse(ct.active_state(self.store)["screen_enabled"])
+        with patch.object(screen,"primary") as grab:
+            with self.assertRaisesRegex(LifeError,"screen_off"):
+                self.screen_call()
+            for action in ("capture","screenshot","authorize","screen_on","accepted"):
+                with self.assertRaisesRegex(LifeError,"invalid_computer_action"):
+                    self.call(action)
+            self.allow_screen()
+            for args in (dict(screen_at=0),dict(screen_at=int(time.time()*1000)+5000),dict(recipient="other"),
+                         dict(args=dict(action="capture",path="fake")),dict(job="other"),dict(revision=True)):
+                with self.assertRaises(LifeError):
+                    self.screen_call(**args)
+            grab.assert_not_called()
+        self.assertEqual(ct.active_state(self.store)["recent"],[])
+
+    @unittest.skipUnless(os.name=="nt","Windows operator switch")
+    def test_local_screen_switch_is_distinct_from_window_and_stop_revokes(self):
+        with patch.object(screen,"primary") as grab:
+            ct.control(self.store,dict(action="computer_screen_on",revision=1))
+            state=ct.active_state(self.store)
+            self.assertTrue(state["screen_enabled"])
+            self.assertEqual(state["window"]["status"],"idle")
+            with self.assertRaisesRegex(LifeError,"stale_revision"):
+                ct.control(self.store,dict(action="computer_screen_off",revision=1))
+            ct.control(self.store,dict(action="computer_screen_off",revision=2))
+            self.assertFalse(ct.active_state(self.store)["screen_enabled"])
+            ct.control(self.store,dict(action="computer_screen_on",revision=3))
+            ct.control(self.store,dict(action="computer_stop",revision=4))
+            self.assertFalse(ct.active_state(self.store)["screen_enabled"])
+            self.assertTrue(ct.active_state(self.store)["enabled"])
+            grab.assert_not_called()
+
+    def test_screen_once_in_memory_and_transport_markers_only(self):
+        self.allow_screen()
+        with patch.object(screen,"primary",return_value=b"fixture-image-contents") as grab:
+            frame=self.screen_call()
+            self.assertIn("jpeg",frame)
+            self.assertEqual(ct.active_state(self.store)["recent"][0]["status"],"captured")
+            with self.assertRaises(LifeError):
+                self.screen_call("accepted")
+            self.assertEqual(self.screen_call("authorize")["stage"],"authorize")
+            with self.assertRaisesRegex(LifeError,"screen_already_attempted"):
+                self.screen_call("authorize")
+            self.assertEqual(ct.active_state(self.store)["recent"][0]["status"],"unconfirmed")
+            self.screen_call("accepted")
+            item=ct.active_state(self.store)["recent"][0]
+            self.assertEqual((item["status"],item["results"]),("accepted",[]))
+            with self.assertRaisesRegex(LifeError,"screen_already_attempted"):
+                self.screen_call()
+            grab.assert_called_once()
+        for p in self.base.rglob("*"):
+            if p.is_file():
+                self.assertIn(p.suffix,(".json",".lock"))
+                self.assertNotIn(frame["jpeg"].encode(),p.read_bytes())
+                self.assertNotIn(b"fixture-image-contents",p.read_bytes())
+        self.assertNotIn(frame["jpeg"],json.dumps(item))
+
+    def test_screen_revoke_and_cancel_consume_only_one_request(self):
+        self.allow_screen()
+        with patch.object(screen,"primary",side_effect=LifeError("screen_cancelled")):
+            with self.assertRaisesRegex(LifeError,"screen_cancelled"):
+                self.screen_call()
+            self.assertEqual(ct.active_state(self.store)["recent"][0]["code"],"screen_cancelled")
+        with patch.object(screen,"primary",return_value=b"fixture"):
+            with self.assertRaisesRegex(LifeError,"screen_already_attempted"):
+                self.screen_call()
+            job=secrets.token_hex(16)
+            self.screen_call(job=job)
+            kit.manage(self.store,"stop",1)
+            with self.assertRaisesRegex(LifeError,"computer_stopped"):
+                self.screen_call("authorize",job=job)
+        self.allow_screen()
+        def stop(check):
+            check()
+            kit.manage(self.store,"stop",2)
+            return b"must not be returned"
+        with patch.object(screen,"primary",side_effect=stop):
+            with self.assertRaisesRegex(LifeError,"computer_stopped"):
+                self.screen_call(job=secrets.token_hex(16))
+
+    @unittest.skipUnless(os.name=="nt","Windows in-memory bitmap")
+    def test_primary_encoder_reads_only_a_synthetic_memory_bitmap(self):
+        # A blank DC and a DIB with known pixels, never the user's screen.
+        import ctypes as c
+        from ctypes import wintypes as w
+        import struct
+        from contextlib import ExitStack
+        gdi=c.WinDLL("gdi32")
+        with ExitStack() as stack:
+            src=screen._api(gdi,"CreateCompatibleDC",w.HDC,w.HDC)(None)
+            self.assertTrue(src)
+            stack.callback(gdi.DeleteDC,w.HDC(src))
+            width,height=2400,1200
+            pixels=c.c_void_p()
+            info=struct.pack("<IiiHHIIiiII",40,width,-height,1,32,0,0,0,0,0,0)
+            dib=screen._api(gdi,"CreateDIBSection",w.HBITMAP,w.HDC,c.c_void_p,w.UINT,c.c_void_p,w.HANDLE,w.DWORD)
+            handle=dib(src,info,0,c.byref(pixels),None,0)
+            self.assertTrue(handle)
+            stack.callback(gdi.DeleteObject,w.HBITMAP(handle))
+            select=screen._api(gdi,"SelectObject",w.HGDIOBJ,w.HDC,w.HGDIOBJ)
+            stack.callback(select,src,select(src,handle))
+            c.memset(pixels,120,width*height*4)
+            frame=screen._copy(src,width,height)
+            self.assertTrue(frame.startswith(b"\xff\xd8\xff") and frame.endswith(b"\xff\xd9"))
+            self.assertEqual(struct.unpack_from(">HH",frame,frame.index(b"\xff\xc0")+5),(960,1920))
+            self.assertLess(len(frame),screen.MAX_BYTES)
 
     def test_explicit_folder_from_owner_text_only(self):
         self.assertEqual(named_path(r"用「D:\Example Project」里的表"),Path(r"D:\Example Project"))

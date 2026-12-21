@@ -1,4 +1,5 @@
 """Private tasks attached to a verified primary QQ turn. No path or command API."""
+import base64
 import csv
 import io
 import json
@@ -30,6 +31,7 @@ MUTATIONS = frozenset(("collect","experiment","report","table","observe","press"
 EXPORTS = {"pdf":"report.pdf", "docx":"report.docx", "xlsx":"table.xlsx",
            "markdown":"report.md", "plot":"figure-1.png"}
 TITLES = {"collect":"整理资料", "experiment":"运行实验", "report":"撰写报告",
+          "screenshot":"电脑主屏截图",
           "table":"制作表格", "observe":"查看已交出的窗口", "press":"操作已交出的窗口"}
 
 
@@ -93,6 +95,8 @@ def active_state(store):
     window = {k:grant[k] for k in ("app","status","expires") if k in grant}
     latest_jobs = list_jobs(store)[:8]
     for row in latest_jobs:
+        if row["status"] == "captured" and time.time()*1000-row["at"] > 45000:
+            row.update(status="interrupted",code="screen_expired")
         if row["status"] == "running" and time.time()*1000-row["at"] > 105000:
             row["status"]="interrupted"
         row["results"] = []
@@ -107,7 +111,8 @@ def active_state(store):
             continue
     # Avoid publishing paths, filenames, immutable source hashes or task inputs on the panel.
     return dict(**{k:value[k] for k in ("revision","status","enabled","progress","code","version","capabilities") if k in value},
-                window=window, providers=REFS, recent=[{k:row[k] for k in
+                window=window, screen_enabled=value["enabled"] and type(value.get("screen_since")) is int,
+                providers=REFS, recent=[{k:row[k] for k in
                     ("job","label","status","at","code","results")} for row in latest_jobs])
 
 
@@ -378,6 +383,62 @@ def mutate(store, request, args, check, revision):
         raise
 
 
+def screen_request(store, request):
+    """A fixed bridge-only protocol. Never expose the raw frame as a tool result.
+
+    The job is keyed by the incoming message, not the model's call or a retry.
+    Mark it consumed before showing the notice. A crash cannot authorize replay.
+    """
+    from computer_screen import primary
+    need(set(request)=={"tool","cwd","agent_preset","conversation_key","job","screen_at","revision","args"}
+         and set(request["args"])=={"action"}, "invalid_screen_request",403)
+    job = identifier(request["job"])
+    step = key("screen",job)
+    action = request["args"]["action"]
+    at = request["screen_at"]
+    need(action in ("capture","authorize","accepted","uncertain") and type(at) is int, "invalid_screen_request",403)
+    revision = request["revision"]
+    need(type(revision) is int or action=="capture" and revision is None, "invalid_screen_request")
+
+    def check():
+        require(store, revision)
+        enabled = state(store).get("screen_since")
+        need(type(enabled) is int, "screen_off",403)
+        need(enabled <= at and -3000 <= int(time.time()*1000)-at <= 45000, "screen_expired",403)
+
+    if action == "capture":
+        revision = require(store,revision)
+    with locked(folder(store),"task"):
+        if action == "capture":
+            check()
+            need(not (jobs(store)/job).exists(), "screen_already_attempted",409)
+            note(store,job,step,"screenshot","running")
+            try:
+                data = primary(check)
+                check()
+                # Record only the stage. No image file, digest, desktop title
+                # or conversation text is written to the computer workspace.
+                note(store,job,step,"screenshot","captured")
+                return dict(revision=revision, jpeg=base64.b64encode(data).decode("ascii"))
+            except Exception as exc:
+                code = exc.code if isinstance(exc, LifeError) else "screen_unavailable"
+                note(store,job,step,"screenshot","error",code=code)
+                raise LifeError(code) from exc
+
+        previous = receipts(store,job)
+        need(len(previous)==1 and previous[0]["step"]==step and previous[0]["action"]=="screenshot",
+             "invalid_screen_request")
+        if action=="authorize":
+            check()
+            need(previous[0]["status"]=="captured", "screen_already_attempted")
+            note(store,job,step,"screenshot","unconfirmed")
+            check()
+        else:
+            need(previous[0]["status"]=="unconfirmed", "screen_already_attempted")
+            note(store,job,step,"screenshot","accepted" if action=="accepted" else "unconfirmed")
+        return dict(revision=revision, stage=action)
+
+
 def dispatch(store, request):
     args = request["args"]
     action = args.get("action")
@@ -411,9 +472,11 @@ def invoke(request):
         from computer_web import browse
         need(set(request["args"]) <= {"action","query","url","offset"})
         return browse(request["args"],lambda:None)
-    need(request["tool"]=="qq_computer" and type(request.get("conversation_key")) is str
+    need(request["tool"] in ("qq_computer","qq_screen_transport") and type(request.get("conversation_key")) is str
          and type(request.get("agent_preset")) is str, "primary_private_scope_required",403)
     store = configured(workspace=request["cwd"],preset=request["agent_preset"],scope=request["conversation_key"])
+    if request["tool"]=="qq_screen_transport":
+        return screen_request(store, request)
     return dispatch(store,request)
 
 

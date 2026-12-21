@@ -1526,6 +1526,7 @@ export class OneBotDecisionAdapter {
   }
 
   bindPrivateInbound(inbound, event) {
+    this.computer.bindScreen(inbound,event)
     if (inbound.kind !== 'private' || event.post_type !== 'message' || event.sub_type !== 'group' ||
         inbound.lanyaInjected === true) return
     const id = value => {
@@ -1829,6 +1830,7 @@ export class OneBotDecisionAdapter {
       context.binding = Object.freeze({ ...observed, origin: 'live' })
       context.binding = Object.freeze({ ...context.binding,
         ...(personal && { directRequest: directText.slice(0,8000), directAttachment: !!context.attachments?.length }),
+        ...(personal && inbound.screenAt && {screenAt:inbound.screenAt}),
         ...(context.incomingPictures && {incomingPictures:Object.freeze([...context.incomingPictures])}) })
       if (scope.startsWith('group:') && (addressed || !group && this.groupAddressed(inbound, address))) {
         context.binding = Object.freeze({ ...context.binding, verifiedGroupReply: true })
@@ -2866,7 +2868,7 @@ export class OneBotDecisionAdapter {
     } catch { await unknown() }
   }
 
-  async decide(args, exec) {
+  async decide(args, exec, {screen=false}={}) {
     if (!plain(args) || Object.keys(args).some((key) => !['verdict', 'control_update', 'evidenceSource', 'next_review_at', 'expression', 'group_conversation', 'text'].includes(key)) ||
         (args.control_update !== undefined && typeof args.control_update !== 'boolean') ||
         (args.evidenceSource !== undefined && !['current', 'quote'].includes(args.evidenceSource)) ||
@@ -2877,6 +2879,14 @@ export class OneBotDecisionAdapter {
       throw new Error('qq_decide accepts only verdict/control_update/evidenceSource/next_review_at, optional reply expression, group_conversation and plain-reply text')
     }
     const record = this.captureExec(exec)
+    if (screen && (!record.screenAttempted || record.decision || record.ticket || args.verdict!=='reply' ||
+        args.text!==undefined || args.expression!==undefined)) throw new PolicyDeliveryError('suppressed','invalid_screen_decision')
+    if (!screen) {
+      const reminder = this.computer.screenReminder(record,args)
+      if (reminder) return reminder
+      const status = this.computer.confirmStatus(record,args,exec)
+      if (status) await status
+    }
     if (args.text !== undefined && record.inlineTextAttempted) return { accepted: false, can_send: false, inline_text: true, sent: false, reason: 'inline_reply_already_attempted' }
     if (args.text !== undefined && this.inlineReplyHasContent?.(args.text, record.binding.egressStyle) === false) {
       record.filteredInlineReply = true
@@ -2892,7 +2902,7 @@ export class OneBotDecisionAdapter {
           if (args.verdict === 'reply' && !record.decision && !record.ticket) record.replyDeferredByBudget = true
           this.diagnose(record.binding.scope, record.binding.messageId, 'delivery_refused', { reason: budget.reason, turn: record.turn })
         }
-        if ((args.text !== undefined || inactiveLedger) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
+        if ((screen || args.text !== undefined || inactiveLedger) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
         return { accepted: false, reason: budget.reason, can_send: false, next_review_at: null,
           ...(args.text !== undefined ? { inline_text: true, sent: false } : {}) }
       }
@@ -2991,10 +3001,10 @@ export class OneBotDecisionAdapter {
     // The real SDK concludes this native turn after committing the tool result.
     // No second model/compaction step is needed to narrate an idle decision.
     if (result.accepted && ['idle', 'defer', 'silence'].includes(args.verdict) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
-    if (args.text !== undefined) {
+    if (screen || args.text !== undefined) {
       if (!result.accepted || !canSend) {
         if (typeof exec.concludeTurn === 'function') exec.concludeTurn()
-        return { accepted: result.accepted, can_send: false, inline_text: true, sent: false,
+        return { accepted: result.accepted, can_send: false, inline_text: !screen, sent: false,
           reason: result.reason || sendPermission?.reason || 'reply_refused' }
       }
       record.inlineTextAttempted = true
@@ -3002,11 +3012,13 @@ export class OneBotDecisionAdapter {
       record.inlineTextReceiptCount = 0
       record.shadow.loopPending = null
       try {
+        if (screen) return await this.computer.screenReply(record,exec)
         await this.runTool('qq_send_inline_text', {}, exec, () => this.bridge.sendToChat(record.binding.scope, args.text))
         if (!record.inlineTextReceiptCount) return { accepted: true, can_send: false, inline_text: true, sent: false, reason: 'no_confirmed_transport' }
         return { accepted: true, can_send: true, inline_text: true, sent: true, expression_plan: { choice: 'text' },
           delivery_boundary: 'transport_accepted_not_client_receipt' }
       } catch (error) {
+        if (screen) return {ok:false,accepted:true,can_send:false,sent:false,reason:'screen_delivery_unconfirmed'}
         if (!(error instanceof PolicyDeliveryError)) throw error
         return { accepted: true, can_send: false, inline_text: true, sent: false, status: error.status, reason: error.reason }
       } finally {
@@ -3821,6 +3833,9 @@ export class OneBotDecisionAdapter {
       outbound[name] = function (scope, body, options = {}) {
         const envelope = options.lanyaEnvelope || adapter.context.getStore()?.envelope
         if (!envelope || envelope.scope !== canonicalScope(scope)) return Promise.reject(new PolicyDeliveryError('suppressed', 'missing_or_cross_scope_ticket'))
+          if (name === 'sendToChat' && !outbound.ctx?.lanyaEgressIsPrepared?.(options)) {
+            body = adapter.computer.grounded(envelope.record, body)
+          }
         const run = () => original.call(this, scope, body, { ...options, lanyaEnvelope: envelope })
         // Public forwards join the same per-chat queue; the nested passive
         // sendForwardNodes path is already inside it and must not enqueue twice.
@@ -3926,6 +3941,11 @@ export class OneBotDecisionAdapter {
     if (memeOnlyReply(envelope.record) && egressPart?.meme !== true) {
       throw new PolicyDeliveryError('suppressed', 'meme_only_reply')
     }
+    const screen = envelope.record?.screenDelivery
+    if (screen) {
+      try { await screen.authorize(params) }
+      catch { throw new PolicyDeliveryError('suppressed','screen_revoked') }
+    }
     const kind = accountAction ? 'publication' : /forward/.test(action) ? 'forward' : action === 'send_msg'
       ? (Array.isArray(params.message) && params.message.some((segment) => !['text', 'reply', 'at'].includes(segment.type)) ? 'media' : 'text') : 'api'
     let result, transportSocket, transportStamp
@@ -3938,6 +3958,7 @@ export class OneBotDecisionAdapter {
         // Raw API work may have awaited the durable policy transaction while
         // another output settled. Recheck synchronously at the transport edge.
         requireCertainTurn()
+        if (screen && !screen.valid()) throw new PolicyDeliveryError('suppressed','screen_revoked')
         if (!this.backendGuard.edge(this.deps.connection, envelope.record?.binding?.backendStamp)) throw new PolicyDeliveryError('suppressed', 'backend_connection_changed')
         transportSocket = this.deps.connection?.socket
         transportStamp = envelope.record?.binding?.backendStamp ?? this.backendGuard.selection().stamp

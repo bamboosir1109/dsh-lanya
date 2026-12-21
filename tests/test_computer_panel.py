@@ -9,7 +9,7 @@ import test_life_panel as fixtures
 
 def sample(status="ready", **values):
     data = dict(status=status, revision=12, enabled=status == "ready",
-                capabilities=dict(opensky=True, lab=True), window=dict(status="idle"), recent=[])
+                capabilities=dict(opensky=True, lab=True), window=dict(status="idle"), screen_enabled=False, recent=[])
     return {**data, **values}
 
 
@@ -214,6 +214,40 @@ class ComputerPanelTest(unittest.TestCase):
         self.assertEqual(self.posts,[dict(action="computer_stop",revision=12)])
         self.assertTrue(p.locator("#kitControls").get_by_text("停止任务并收回").is_hidden())
         self.assertIn("未交出",p.locator("#kitAccess").inner_text())
+
+    def test_primary_screen_switch_and_receipts_never_offer_a_saved_image(self):
+        p = self.page
+        self.open(sample())
+        panel = p.locator("#kitSnapshot")
+        self.assertIn("3 秒",panel.inner_text())
+        self.assertIn("主 QQ",panel.inner_text())
+        self.assertIn("已关闭",panel.inner_text())
+        self.assertEqual(self.posts,[])
+        self.projection["leisure"]["computer"] = sample(revision=13,screen_enabled=True)
+        panel.get_by_role("button",name="允许主屏截图").click()
+        panel.get_by_role("button",name="关闭主屏截图").wait_for()
+        self.assertIn("仅主 QQ 私聊",panel.inner_text())
+        self.assertIn("未交出",p.locator("#kitAccess").inner_text())
+        rows=[record(n,status,0) for n,status in enumerate(("captured","accepted","unconfirmed","error"),1)]
+        rows[-1]["code"]="screen_cancelled"
+        self.projection["leisure"]["computer"] = sample(revision=14,recent=rows)
+        panel.get_by_role("button",name="关闭主屏截图").click()
+        panel.get_by_role("button",name="允许主屏截图").wait_for()
+        self.assertEqual(self.posts,[dict(action="computer_screen_on",revision=12),dict(action="computer_screen_off",revision=13)])
+        jobs=p.locator("#kitJobs")
+        self.assertIn("QQ 接口已受理",jobs.inner_text())
+        self.assertIn("已在电脑上取消",jobs.inner_text())
+        self.assertIn("发送待确认",jobs.inner_text())
+        self.assertEqual(jobs.locator("img,button,a").count(),0)
+        p.get_by_role("button",name="需关注",exact=True).click()
+        self.assertEqual(jobs.locator("article").count(),3)
+        self.refresh(sample(window=dict(status="lent",app="word")))
+        self.assertTrue(panel.locator("button").is_disabled())
+        self.refresh(sample(enabled=False))
+        self.assertTrue(panel.is_hidden())
+        self.refresh(sample(screen_enabled=None))
+        self.assertTrue(panel.is_hidden())
+        self.assertEqual(len(self.posts),2)
 
     def test_reflow_and_keyboard_navigation(self):
         p = self.page

@@ -599,6 +599,11 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 #kitSignals span,.kit-badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;line-height:1.7;color:var(--fg2);font-weight:550}
 #kitSignals span::before,.kit-badge::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
 #kitSignals span[data-tone="good"]::before{background:var(--positive)}
+#kitSnapshot{grid-column:1/-1;display:flex;gap:12px 24px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
+#kitSnapshot>div:first-child{flex:1 1 345px;min-width:0}
+#kitSnapshot h2{font-size:15px}
+#kitSnapshot p{margin-top:5px;line-height:1.7}
+#kitSnapshot button{min-height:39px;padding:7px 14px}
 .kit-badge{padding:3px 12px;border-radius:16px;color:var(--acc);background:color-mix(in srgb,currentColor 10%,var(--card))}
 #computerKit [data-tone="good"].kit-badge{color:var(--positive)}
 #computerKit [data-tone="warn"]{color:var(--attention)}
@@ -659,6 +664,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 }
 @container(max-width:580px){
   #computerKit .kit-hero{display:block}
+  #kitSnapshot{margin-top:16px}
   #computerKit h1{font-size:24px}
   #computerKit #kitIntro{font-size:13px}
   .kit-art{display:none}
@@ -1287,6 +1293,16 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
         <path d="m264 9 3 11 10 3-10 3-3 11-3-11-10-3 10-3zM25 38l2 7 8 2-8 2-2 8-2-8-8-2 8-2z" fill="#9187ef"/>
         <circle cx="281" cy="48" r="4" fill="#40b7a7"/><circle cx="72" cy="9" r="3" fill="#ebaf48"/>
       </svg>
+      <section id="kitSnapshot" aria-labelledby="kitSnapshotTitle" hidden>
+        <div>
+          <div class="kit-line">
+            <h2 id="kitSnapshotTitle">主屏截图</h2>
+            <span class="kit-badge" id="kitSnapshotState" role="status"></span>
+          </div>
+          <p id="kitSnapshotHint">开启后，用主 QQ 单独私聊「请截张主屏图给我」。每次只回一张，电脑上有 3 秒可以取消。主屏上的通知也可能入镜。</p>
+        </div>
+        <div id="kitSnapshotControls" class="kit-controls"></div>
+      </section>
     </div>
     <div class="kit-feedback" id="kitMessage" role="status" aria-live="polite"></div>
     <div class="kit-grid" id="kitGrid">
@@ -1341,7 +1357,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
         <p>只有主 QQ 的实时私聊能委托本机任务。可用最近的原始附件、桌面、下载、文档，也可在本次私聊中用「」括住指定文件夹的绝对路径。整理时只复制，保留原件。</p>
         <p>资料片段可能进入当前会话模型。请避开敏感内容。需要网络资料时先查公开网页，再读本机文件。</p>
         <p>Python 实验在断网环境里运行。Excel 复核和 Word 导出 PDF 需要本机 Office。没有 Office 也能生成表格和文档。结果留在本机，你明确索取才会回传。</p>
-        <p>OpenSky 组件按需调用。停用会中止正在执行的任务，保留已安装组件和已生成的结果。</p>
+        <p>截图不接管键鼠，画面只发回本次主 QQ 私聊。电脑工具不保存截图，QQ 仍可保留聊天记录。点击停止或停用会关闭主屏截图并收回窗口，保留已安装组件和已生成的结果。</p>
         <div id="kitManage" class="kit-controls"></div>
       </details>
     </div>
@@ -2996,6 +3012,7 @@ const loadLeisure = (() => {
   const kitLabels = {absent:'未安装',installing:'正在安装',failed:'安装未完成',interrupted:'安装中断',update_required:'有更新',ready:'已就绪'};
   const kitStatuses = {
     running:['执行中','active'],done:['完成','good'],partial:['部分完成','warn'],
+    captured:['已截图，待发送','active'],accepted:['QQ 接口已受理','good'],unconfirmed:['发送待确认','warn'],
     failed:['实验未通过','error'],error:['未完成','error'],interrupted:['已中断','warn']
   };
   const kitApps = {calculator:'计算器',word:'Word',excel:'Excel'};
@@ -3035,7 +3052,19 @@ const loadLeisure = (() => {
     }
   });
   const hasResults = item => item.results.some(r=>r.status==='done'||r.status==='partial');
-  const needsAttention = item => !['done','running'].includes(item.status) || item.results.some(r=>r.status!=='done');
+  const needsAttention = item => !['done','running','accepted'].includes(item.status) || item.results.some(r=>r.status!=='done');
+  const kitTips = new Map([
+    ['handoff_required','要点按钮，请展开「临时交出一个前台窗口」，选程序后在 6 秒内切到它。截图使用上方的独立开关。'],
+    ['handoff_ended','这次窗口操作已结束。要继续点按钮，请重新选择窗口。'],
+    ['screen_locked','请先解锁电脑，再从主 QQ 私聊请求截图。'],
+    ['screen_cancelled','已在电脑上取消，未发送截图。'],
+    ['screen_expired','请求已过期，请重新私聊请求截图。'],
+    ['screen_notice_unavailable','无法显示取消提示，请检查本机 Python 是否已安装 Tk。'],
+    ['screen_too_large','压缩后的图片仍然过大，未发送。'],
+    ['screen_unavailable','未能截取主屏，请检查显示器和登录状态。'],
+    ['computer_stopped','任务已停止，请核对当前权限。'],
+    ['press_unconfirmed_no_retry','无法确认点击结果，请核对程序窗口。本次不会自动重试。']
+  ]);
   function badge(status){
     const [name,tone]=kitStatuses[status]||['待确认','warn'];
     const label=node('span','kit-badge',name);label.dataset.tone=tone;
@@ -3062,7 +3091,10 @@ const loadLeisure = (() => {
       title.append(node('strong','',item.label),badge(item.status));
       head.append(title,jobTime(item.at));row.append(head);
       const hint={partial:'已有部分文件，Office 核验或导出未完成。',interrupted:'本次操作已中断，之前生成的结果仍可查看。',failed:'请查看实验记录，核对输入和计算步骤。',error:'本次操作未完成，请核对资料和工具状态。'};
-      if(hint[item.status])row.append(node('p','',hint[item.status]));
+      if(kitTips.has(item.code))row.append(node('p','',kitTips.get(item.code)));
+      else if(item.status==='accepted')row.append(node('p','','只发送到主 QQ 私聊，实际显示请在 QQ 中确认。'));
+      else if(item.status==='unconfirmed'||item.status==='captured')row.append(node('p','','尚未确认 QQ 受理，本次不会自动重发。'));
+      else if(hint[item.status])row.append(node('p','',hint[item.status]));
       else if(item.status==='done'&&needsAttention(item))row.append(node('p','','较早的步骤有未完成项，展开可核对。'));
       if(item.results.length){
         const details=node('details'),summary=node('summary','',item.results.length+' 项输出与记录'),records=node('div');
@@ -3101,7 +3133,9 @@ const loadLeisure = (() => {
       ...r,results:Array.isArray(r.results)?r.results.filter(x=>typeof x?.step==='string').slice(0,8):[]
     })):[];
     const running=rows.filter(r=>r.status==='running').length;
-    for(const box of [control,quick,manage,apps])box.replaceChildren();
+    const shots=$('kitSnapshotControls'),allowsShot=c?.screen_enabled===true;
+    $('kitSnapshot').hidden=!on||typeof c?.screen_enabled!=='boolean';
+    for(const box of [control,quick,manage,apps,shots])box.replaceChildren();
     mode.dataset.tone=on?'good':installing?'active':!available||['failed','interrupted'].includes(c?.status)?'warn':'';
     mode.textContent=status;
     bar.hidden=!installing;$('kitSignals').hidden=!on;
@@ -3129,6 +3163,16 @@ const loadLeisure = (() => {
       signal('kitSky',caps.opensky===true?'OpenSky · Windows':'OpenSky 待核对',caps.opensky===true?'good':'warn');
       signal('kitLab',caps.lab===true?'Python 离线实验':'实验待校验',caps.lab===true?'good':'warn');
       signal('kitAccess',windowText,lent||hand==='wrong_window'?'warn':'');
+      if(!$('kitSnapshot').hidden){
+        signal('kitSnapshotState',allowsShot?'仅主 QQ 私聊':'已关闭',allowsShot?'good':'');
+        const toggle=allowsShot?kitButton('关闭主屏截图','screen_off',{},'sm dan'):kitButton('允许主屏截图','screen_on');
+        toggle.setAttribute('aria-describedby','kitSnapshotHint');
+        if(!allowsShot&&(running||lent)){
+          toggle.disabled=true;
+          toggle.textContent='任务结束后可开启';
+        }
+        shots.append(toggle);
+      }
       const stop=()=>kitButton('停止任务并收回','stop',{},'sm dan');
       if(lent||running){control.append(stop());quick.append(stop());}
       else manage.append(stop());
@@ -3284,7 +3328,9 @@ const loadLeisure = (() => {
       }
       noteRecord('/leisure',currentPage==='computer'&&kitRevision==null?'error':'live',Date.now());
       if(computer){
-        const status={computer_stop:'已收回窗口，执行中的任务会在下一次检查时停止。',computer_open:'已请求在本机打开结果文件夹。'};
+        const status={computer_stop:'已收回窗口并关闭主屏截图，执行中的任务会在下一次检查时停止。',computer_open:'已请求在本机打开结果文件夹。',
+          computer_screen_on:'已允许主 QQ 私聊请求主屏截图。开启本身不会截图。',
+          computer_screen_off:'已关闭主屏截图。'};
         tell(true,status[change.action]||'');
       }else if(write)tell(false,change.action==='open_pad'?'已请求打开画板。请在画板窗口决定是否交接。':'已更新。');
       else if($('expMessage').textContent==='当前状态未确认，请刷新后核对。')tell(false,'');

@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.320 主屏截图
+
+空闲时备份面板、本机电脑脚本和适配器，保留个性化配置。同步 `computer_screen.py`、`computer_tasks.py`、`computer_runtime.py` 和面板 HTML。用配套的打包工具将 `computer-tool.js` 编进 OneBot 策略适配器，核对加载指纹。重载面板服务和 DSH 后，检查主屏开关默认关闭、两个入口状态一致、原有任务仍在。退回前先关闭主屏截图。
+
+专项测试为 `python -B -m unittest discover -s tests -p "test_computer*.py"` 和 `node --experimental-vm-modules --test --test-name-pattern=computer: tests/test_onebot_live_inbox.mjs`。测试用合成数据，未授权时不要向真实账号发送截图。
+
 ## v1.4.0-dev.319 电脑工具页
 
 从 dev.318 升级只更新面板 HTML。核对实际提供页面的副本，保留本机定制内容和原件，再重新加载页面。无需重启常驻 QQ 进程，也无需重新安装工具。先确认侧栏和「她在干嘛」均能进入 `#/computer`。如果卡片显示状态不可用，检查同源面板的 `/api/leisure` 及其配套脚本，不要跨端口重放写入。
