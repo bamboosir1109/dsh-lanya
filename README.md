@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.317 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.318 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> 当前为 **v1.4.0-dev.317 开发预览**。新增[电脑工具](docs/COMPUTER.md)。在「自主活动 → 电脑工具」一键安装，主人可用 QQ 私聊委托整理资料、分析表格、运行隔离 Python 实验、制作图文报告。普通好友和群聊可以查询公开网页与论文。使用前请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> 当前为 **v1.4.0-dev.318 开发预览**。在「自主活动 → [电脑工具](docs/COMPUTER.md)」一键安装 OpenSky 的 Windows 组件与实验环境。主人私聊可以委托整理附件、分析表格、运行隔离 Python 实验、制作图文报告。普通好友和群聊能查公开网页与论文，本机任务仅向主人实时私聊开放。使用前请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
 > 日常探索支持独立网页、安卓应用和专用画板。电脑任务独立启停，主模型按需选用 OpenSky 的 Windows 组件。前台窗口需要你单独交出。见[开启与暂停](docs/LEISURE.md)、[安卓屏幕](docs/ANDROID.md#在面板查看屏幕)、[说话与发布](docs/INTERACTION-RELIABILITY.md)和[记忆与日记](docs/MEMORY.md)。
 >

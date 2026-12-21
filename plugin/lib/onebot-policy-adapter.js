@@ -983,7 +983,8 @@ export class OneBotDecisionAdapter {
     try {
       for (const definition of [...this.intentPlanner.definitions(), ...this.narrativeDiary.definitions(), ...this.accountActivity.definitions(),
         ...this.computer.definitions(), this.memeReviewDefinition(), this.groupImageDefinition(ctx), this.androidPhoneDefinition(ctx), this.androidOrderDefinition(), this.leisureDefinition(ctx)]) {
-        disposers.push(ctx.tools.register(defineTool(definition)))
+        if (definition.name === 'qq_computer') disposers.push(this.computer.register(ctx.tools, defineTool(definition)))
+        else disposers.push(ctx.tools.register(defineTool(definition)))
       }
     } catch (error) {
       const failures = []

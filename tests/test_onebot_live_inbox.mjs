@@ -37,7 +37,12 @@ const hostPath = path.join(temporary, 'host.mjs')
 fs.writeFileSync(hostPath, hostSource.replace("{ execFile: deny, spawn: deny }", "{ execFile: deny, spawn: deny, spawnSync: deny }").replace(anchor, `  const hooks = new Map(), guards = []
   agent.ctx = { on(name, fn) { const list = hooks.get(name) || []; list.push(fn); hooks.set(name, list) },
     get: name => name === 'costMeter' ? deps.testMeter : name === 'attachments' ? deps.testAttachments : undefined,
-    tools: { register: tool => { tools.set(tool.name, tool); return noop }, guard: fn => { guards.push(fn); return noop } },
+    tools: { register: tool => { tools.set(tool.name, tool); return noop }, guard: fn => { guards.push(fn); return noop },
+      include: source => {
+        deps.scopedTools = source
+        for (const entry of source.getAll()) tools.set(entry.name,entry)
+        return () => { for (const entry of source.getAll()) tools.delete(entry.name); delete deps.scopedTools }
+      } },
     systemPrompt: { section: value => { (deps.nativePrompts ||= []).push(value); return noop } } }
   bridge.installChannelScope(agent.ctx)
   deps.nativeHooks = hooks; deps.nativeGuards = guards`))
