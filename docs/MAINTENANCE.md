@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.319 电脑工具页
+
+从 dev.318 升级只更新面板 HTML。核对实际提供页面的副本，保留本机定制内容和原件，再重新加载页面。无需重启常驻 QQ 进程，也无需重新安装工具。先确认侧栏和「她在干嘛」均能进入 `#/computer`。如果卡片显示状态不可用，检查同源面板的 `/api/leisure` 及其配套脚本，不要跨端口重放写入。
+
+验收命令为 `python -B -m unittest discover -s tests -p "test_computer_panel.py"` 和 `node --test tests/test_panel_records.mjs`。浏览器测试需要 Playwright 和 Chromium，在临时服务中拦截操作请求。安装、前台授权及发送到真实 QQ 分别核对。
+
 ## v1.4.0-dev.318 会话工具选择
 
 已安装上一版组件时，只需更新 OneBot 策略适配器并在空闲时正常重载 DSH。无需重装 OpenSky 和实验依赖。核对主人私聊、普通好友、群聊三个入口。权限取决于实时来信，不能用不带会话身份的工具清单判断谁能操作电脑。详见[交互检查](INTERACTION-RELIABILITY.md)。

@@ -345,18 +345,35 @@ test('edits made while a save is waiting remain dirty after its old response', a
   assert.equal(h.context.dirtyPages.has('persona'), true)
 })
 
-const LOADERS = ['refreshOverview', 'loadReplyTimes', 'loadBili', 'loadLive', 'loadAutonomySettings', 'loadActivityBudget', 'loadBudget', 'loadTools',
+const LOADERS = ['refreshOverview', 'loadReplyTimes', 'loadBili', 'loadLive', 'loadLeisure', 'loadAutonomySettings', 'loadActivityBudget', 'loadBudget', 'loadTools',
   'loadMemes', 'loadMemoryOverview', 'loadMemoryDiary', 'loadFiles', 'loadWorks', 'loadSchedule', 'loadConversationPolicy',
   'loadNapcat', 'loadQQBackendPage', 'loadQQBackendSettings', 'loadPersona', 'loadConfig', 'loadBrand', 'loadSystem', 'loadMemeConfig', 'loadBiliCred']
 function refreshHarness(extra = {}) {
   const counts = new Map(), args = new Map()
   const h = harness({ extra: { searchOn: false, selected: {}, workSel: {}, currentDir: 'notes', ...extra },
-    functions: ['recordPage', 'renderRecordSync', 'refreshCurrentPage'] })
+    functions: ['recordPage', 'renderRecordSync', 'refreshCurrentPage', 'revealPage'] })
   for (const name of LOADERS) h.context[name] = async (...values) => {
     counts.set(name, (counts.get(name) ?? 0) + 1); args.set(name, values)
   }
   return Object.assign(h, { counts, args })
 }
+
+test('opening and refreshing computer tasks never blocks on the journal or settings', async () => {
+  const h = refreshHarness()
+  h.load('goto')
+  h.context.goto('computer')
+  assert.equal(h.context.location.hash, '#/computer')
+  assert.equal(h.counts.get('loadLeisure'), 1)
+  assert.equal(h.context.recordPage('/leisure'), 'computer')
+  await h.context.refreshCurrentPage(true)
+  assert.equal(h.counts.get('loadLeisure'), 2)
+  assert.equal(h.counts.has('loadLive'), false)
+  assert.equal(h.counts.has('loadAutonomySettings'), false)
+  h.context.goto('activity')
+  assert.equal(h.context.recordPage('/leisure'), 'activity')
+  h.context.goto('bili')
+  assert.equal(h.context.recordPage('/leisure'), null)
+})
 
 test('missing backend asset cannot prevent Bili budget or memory navigation and never enables backend mutation', () => {
   const h = refreshHarness()

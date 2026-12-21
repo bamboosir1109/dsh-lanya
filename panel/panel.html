@@ -536,29 +536,148 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
 #replyTimes .reply-help{margin:7px 0 0}
 #replyTimes .reply-alert{color:var(--warn);font-weight:600}
 #explore{overflow-wrap:anywhere;container-type:inline-size}
-#computerKit{container-type:inline-size;position:relative;isolation:isolate;overflow:hidden}
-#computerKit::before{content:"";position:absolute;inset:0 0 auto;height:4px;background:linear-gradient(90deg,#8786ef,#7bbbd5,#45bda1);z-index:-1}
-#computerKit .kit-line,#computerKit .kit-controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px 14px}
-#computerKit .kit-line{justify-content:space-between}
-#computerKit h3{margin:0;display:flex;align-items:center;gap:10px}
-#computerKit svg{color:var(--acc);flex-shrink:0}
-#computerKit .kit-copy{min-width:min(100%,240px);flex:1 1 230px}
-#computerKit p,#computerKit summary,#computerKit small,#computerKit time{font-size:12.5px;line-height:1.75;overflow-wrap:anywhere}
-#computerKit p{margin:6px 0 0;color:var(--fg2)}
-#computerKit small,#computerKit time{color:var(--fg2)}
-#kitMode{font-size:12px;line-height:1.65;border-radius:20px;padding:3px 11px;color:var(--acc);background:color-mix(in srgb,var(--acc) 11%,var(--card))}
-#kitMode[data-on="true"]{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,var(--card))}
-#computerKit .kit-box{margin-top:14px;border:1px solid var(--line);border-radius:14px;padding:16px;background:linear-gradient(123deg,color-mix(in srgb,var(--acc) 6%,var(--card)),var(--card));overflow-wrap:anywhere}
-#computerKit strong{font-size:14px}
-#computerKit progress{display:block;width:100%;height:8px;accent-color:var(--acc);margin-top:10px}
-#computerKit summary{cursor:pointer;padding:8px 0;color:var(--fg2)}
-#computerKit details{margin-top:8px}
-#kitWindow .kit-controls{margin:10px 0}
-#computerKit .kit-job{border-top:1px solid var(--line);padding:9px 0}
-#kitMessage{font-size:13px;line-height:1.6;overflow-wrap:anywhere;color:var(--acc)}
-#computerKit button{white-space:normal;min-height:34px}
-#computerKit [hidden]{display:none!important}
-@container(max-width:435px){#computerKit .kit-box{padding:12px}#kitControls{flex:1 1 100%}#kitControls button{flex:1 1 auto}#computerKit .kit-job{gap:6px 9px}}
+.navitem .ni svg{width:18px;height:18px;vertical-align:middle;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.navitem .ni{display:inline-flex;align-items:center;justify-content:center;opacity:.92}
+@media(min-width:901px) and (min-height:460px){
+  aside{overflow:hidden;padding:20px 0 14px;gap:4px}
+  aside .brand{padding:0 22px 15px;flex:none;overflow-wrap:anywhere}
+  #nav{overflow-y:auto;overflow-x:hidden;min-height:0;padding:3px 10px;gap:3px;scrollbar-width:thin;overscroll-behavior:contain}
+  #nav .navitem{min-height:40px;padding:7px 13px;flex:none}
+  .navitem.on:before{left:-9px}
+  .sidefoot{flex:none;margin:6px 12px 0;padding:11px 5px 0;overflow-wrap:anywhere}
+  .sidefoot button.sm{font-size:12px}
+}
+@media(min-width:901px) and (min-height:460px) and (max-height:820px){
+  aside{padding:14px 0 10px}
+  aside .brand{padding-bottom:10px}
+  #nav{gap:2px}
+  #nav .navitem{min-height:35px;padding:5px 12px}
+}
+@media(max-width:900px){
+  aside{padding:10px 13px 6px;gap:6px}
+  aside nav{padding-bottom:2px}
+  aside .brand{min-width:0;overflow-wrap:anywhere}
+  aside .brand .logo{flex:none}
+  aside nav .navitem{font-size:13px;min-height:40px}
+}
+.navitem:focus-visible,.kit-link:focus-visible,#computerKit :is(button,a,summary,blockquote):focus-visible{outline:3px solid var(--acc);outline-offset:3px}
+#page-activity>.stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+#page-activity .stat{padding:16px 18px}
+#page-activity .stat .v{line-height:1.5;letter-spacing:0;font-size:17px}
+#page-activity .stat :is(.s,.k){margin-block:4px;line-height:1.65}
+#page-activity>.phead p{max-width:none}
+#page-activity>.phead{margin-bottom:18px}
+@media(max-width:1050px) and (min-width:901px),(max-width:749px){
+  #page-activity>.stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #page-activity .stat{padding:11px 12px}
+}
+#computerKit,#kitShortcut{--positive:#70dec1;--attention:#ffd484;--negative:#ffabab;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--attention:#935100;--negative:#b23740}
+#computerKit{container-type:inline-size}
+#computerKit [hidden],#kitShortcut [hidden]{display:none!important}
+.kit-line,.kit-controls{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
+.kit-line>*,.kit-grid>*{min-width:0}
+.kit-controls{gap:8px}
+.kit-controls:empty,#computerKit :is(.kit-hint,#kitCopyNote):empty,.kit-feedback:empty{display:none}
+.kit-head,#kitShortcut{justify-content:space-between}
+#kitShortcut{padding:20px 24px}
+#kitShortcut>.kit-line{display:grid;grid-template-columns:auto minmax(0,1fr)}
+#kitShortcut .kit-icon{box-sizing:content-box;color:var(--acc);padding:12px;background:var(--card2);border-radius:14px}
+#kitShortcut .kit-controls{max-width:100%}
+#kitShortcut h3{margin:0}
+#kitShortcut p{margin:2px 0 0;font-size:13px;color:var(--fg2)}
+.kit-link{display:inline-flex;gap:10px;align-items:center;justify-content:center;padding:7px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--card);font-size:13px;font-weight:600;text-decoration:none;color:var(--acc)}
+.kit-link:hover{background:var(--card2);border-color:var(--acc)}
+#computerKit .kit-hero{position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 28%;gap:18px;padding:24px 32px;background:linear-gradient(110deg,var(--card) 5%,color-mix(in srgb,var(--acc) 8%,var(--card)) 80%,color-mix(in srgb,var(--positive) 9%,var(--card)));border-color:color-mix(in srgb,var(--acc) 13%,var(--line))}
+.kit-main{min-width:0}
+#computerKit h1{margin:0;font-size:29px;line-height:1.35;font-weight:730;letter-spacing:-.03em}
+#computerKit h2{margin:0;font-size:17px;line-height:1.55;letter-spacing:-.01em}
+#computerKit p{margin:10px 0 0;line-height:1.8;font-size:13px;color:var(--fg2)}
+#computerKit #kitIntro{font-size:14px}
+#kitProgress{display:block;width:100%;height:9px;accent-color:var(--acc);margin-top:14px}
+#kitSignals{margin-top:15px;gap:8px 20px}
+#kitSignals span,.kit-badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;line-height:1.7;color:var(--fg2);font-weight:550}
+#kitSignals span::before,.kit-badge::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+#kitSignals span[data-tone="good"]::before{background:var(--positive)}
+.kit-badge{padding:3px 12px;border-radius:16px;color:var(--acc);background:color-mix(in srgb,currentColor 10%,var(--card))}
+#computerKit [data-tone="good"].kit-badge{color:var(--positive)}
+#computerKit [data-tone="warn"]{color:var(--attention)}
+#computerKit [data-tone="error"]{color:var(--negative)}
+#computerKit [data-tone="active"]{color:var(--acc)}
+#kitControls,#kitApps,#kitManage{margin-top:16px}
+#computerKit :is(#kitControls,#kitApps,#kitManage) button,#kitShortcut button{min-height:38px;padding:7px 14px;font-size:13px}
+.kit-art{display:block;width:100%;max-width:270px;justify-self:center}
+.kit-feedback{flex:1 1 100%;margin-bottom:16px;color:var(--acc);font-size:13px;line-height:1.7}
+#kitShortMessage{margin:0}
+.kit-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);align-items:start;gap:18px}
+#computerKit .kit-grid>.card{padding:22px 24px;margin:0}
+#computerKit .kit-grid>section{align-self:stretch}
+@container(min-width:786px){
+  #computerKit .kit-grid[data-rows="true"]{grid-template-rows:auto auto auto 1fr}
+  #computerKit .kit-grid[data-rows="true"]>.kit-history{grid-row:1/5;align-self:start}
+  #computerKit .kit-grid[data-rows="true"]>#kitHow{grid-column:2}
+}
+#kitCount,#computerKit .kit-hint,#computerKit time,#kitCopyNote{color:var(--fg2);font-size:12.5px;line-height:1.75}
+#computerKit .kit-history{display:flex;flex-direction:column}
+#kitEmpty{display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:9px;padding:24px 0;text-align:center}
+#kitEmpty svg{color:color-mix(in srgb,var(--acc) 65%,var(--card))}
+#kitEmpty strong{font-size:15px}
+#kitEmpty p{margin:0;max-width:28em}
+#kitExamples,#kitFilters{display:flex;background:var(--card2);gap:3px;border-radius:11px;padding:4px;margin-top:16px}
+#computerKit :is(#kitExamples,#kitFilters) button{flex:1;color:var(--fg2);border:1px solid transparent;border-radius:8px;padding:6px 3px;font-size:13px;min-height:34px;line-height:1.5;background:transparent;min-width:0;transform:none}
+#computerKit :is(#kitExamples,#kitFilters) button:hover{color:var(--acc)}
+#computerKit :is(#kitExamples,#kitFilters) button[aria-pressed="true"]{color:var(--acc);border-color:var(--line);background:var(--card);box-shadow:0 2px 5px -2px #16206322;font-weight:650}
+#computerKit blockquote{margin:12px 0 16px;padding:12px 15px;line-height:1.8;font-size:14px;border-radius:0 12px 12px 0;border-left:3px solid var(--acc);background:color-mix(in srgb,var(--acc) 6%,var(--card));user-select:text}
+#kitSample{font-size:13px;text-underline-offset:4px;color:var(--acc)}
+#kitCopyNote:not(:empty){margin-top:8px}
+#computerKit details.card>summary{padding:0;font-size:14px;color:var(--fg);cursor:pointer}
+#computerKit details.card[open]>summary{margin-bottom:10px}
+#computerKit #kitWindow[hidden]+#kitHow{grid-column:1/-1}
+#computerKit .kit-job{border-top:1px solid var(--line);padding:16px 0}
+#computerKit .kit-job:last-child{padding-bottom:0}
+.kit-job strong{font-size:14px}
+#computerKit .kit-job p{font-size:12.5px;margin-top:6px}
+#computerKit .kit-job summary{color:var(--acc);padding:7px 0;font-size:13px}
+#computerKit .kit-result{margin-top:8px;justify-content:space-between;gap:8px;font-size:13px}
+#computerKit .kit-result button{flex-shrink:0;min-height:36px}
+#kitJobs:not(:empty){margin-top:12px}
+#kitJobs:focus-visible{outline:2px solid var(--acc);outline-offset:4px}
+#computerKit .kit-job .kit-head{gap:4px 10px;justify-content:flex-start}
+#computerKit .kit-job .kit-head time{margin-left:auto}
+#computerKit .kit-job .kit-head button{margin-left:auto}
+#computerKit .kit-job .kit-head:has(button) time{margin-left:0}
+#computerKit .kit-job .kit-result>.kit-line{flex:1 1 176px;gap:6px 10px}
+#computerKit .kit-job .kit-result time{white-space:nowrap}
+#computerKit .kit-job .kit-line strong{min-width:0}
+#kitJobs details>div{padding-left:12px;border-left:2px solid var(--line2)}
+@container(max-width:785px){
+  .kit-grid{grid-template-columns:minmax(0,1fr);gap:14px}
+  #computerKit .kit-grid>.card,#computerKit .kit-hero{padding:20px}
+  #computerKit .kit-hero{margin-bottom:14px}
+  #kitEmpty{padding:20px 0 4px}
+  #kitEmpty svg{height:42px}
+}
+@container(max-width:580px){
+  #computerKit .kit-hero{display:block}
+  #computerKit h1{font-size:24px}
+  #computerKit #kitIntro{font-size:13px}
+  .kit-art{display:none}
+  #kitSignals{gap:6px 14px}
+  #computerKit .kit-grid>.card,#computerKit .kit-hero{padding:17px}
+  .kit-line{gap:8px 10px}
+  #computerKit :is(#kitControls,#kitApps,#kitManage) button{flex:1 1 auto;padding:7px 10px}
+  #computerKit :is(#kitFilters,#kitExamples) button{min-height:38px}
+  #kitJobs button{min-height:38px}
+}
+@container(min-width:340px) and (max-width:580px){
+  .kit-main>.kit-line:first-child{padding-right:84px;min-height:44px}
+  .kit-art{display:block;position:absolute;top:12px;right:12px;width:88px}
+}
+@media(max-width:560px){
+  #kitShortcut{padding:16px}
+  #kitShortcut>.kit-controls,#kitShortcut .kit-link{flex:1 1 auto}
+  #kitShortcut>.kit-controls{width:100%}
+}
 #explore h3{margin:0}
 #explore .exp-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 #explore .exp-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -605,21 +724,22 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
     <div class="logo" id="brandIcon">◈</div>
     <div><b id="brandName">控制台</b><span id="brandSub">CONSOLE</span></div>
   </div>
-  <nav id="nav">
-    <a class="navitem on" data-page="overview"><span class="ni">◈</span>概览</a>
-    <a class="navitem" data-page="system"><span class="ni">⚙</span>部件与插件<span class="cnt" id="navParts">—</span></a>
-    <a class="navitem" data-page="talk"><span class="ni">💬</span>会话策略</a>
-    <a class="navitem" data-page="money"><span class="ni">💰</span>零花钱</a>
-    <a class="navitem" data-page="memes"><span class="ni">😀</span>表情包<span class="cnt" id="navMemes">—</span></a>
-    <a class="navitem" data-page="schedule"><span class="ni">⏰</span>定时<span class="cnt" id="navSched">—</span></a>
-    <a class="navitem" data-page="activity"><span class="ni">🌤</span>她在干嘛</a>
-    <a class="navitem" data-page="qq-backend" id="qqBackendNav"><span class="ni">🐱</span>QQ 接入</a>
-    <a class="navitem" data-page="tools"><span class="ni">🔧</span>工具<span class="cnt" id="navTools">—</span></a>
-    <a class="navitem" data-page="bili" id="navBiliItem"><span class="ni">📺</span>刷 B 站</a>
-    <a class="navitem" data-page="memory"><span class="ni">📓</span>记忆日记</a>
-    <a class="navitem" data-page="works"><span class="ni">🎨</span>作品</a>
-    <a class="navitem" data-page="persona"><span class="ni">📝</span>人设</a>
-    <a class="navitem" data-page="identity"><span class="ni">👤</span>身份</a>
+  <nav id="nav" aria-label="控制台页面">
+    <a class="navitem on" href="#/overview" data-page="overview"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z"/></svg></span>概览</a>
+    <a class="navitem" href="#/system" data-page="system"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10m4 0h2M4 12h2m4 0h10M4 18h8m4 0h4M18 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM10 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM16 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/></svg></span>部件与插件<span class="cnt" id="navParts">—</span></a>
+    <a class="navitem" href="#/talk" data-page="talk"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18l-4 3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7zm1-9h8m-8 4h5"/></svg></span>会话策略</a>
+    <a class="navitem" href="#/money" data-page="money"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 8V5a1 1 0 0 0-1-1L6 6a3 3 0 0 0-3 3v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a1 1 0 0 0-1-1H4m17 4h-5a2 2 0 0 0 0 4h5"/></svg></span>零花钱</a>
+    <a class="navitem" href="#/memes" data-page="memes"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM9 10v1m6-1v1m-6 3q3 4 6 0"/></svg></span>表情包<span class="cnt" id="navMemes">—</span></a>
+    <a class="navitem" href="#/schedule" data-page="schedule"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 9v4l3 2M3 6l3-3m15 3-3-3M6 19l-1 2m13-2 1 2"/></svg></span>定时<span class="cnt" id="navSched">—</span></a>
+    <a class="navitem" href="#/activity" data-page="activity"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg></span>她在干嘛</a>
+    <a class="navitem" href="#/computer" data-page="computer"><span class="ni"><svg class="kit-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3M7 9l3 2-3 2m6 0h4"/></svg></span>电脑工具</a>
+    <a class="navitem" href="#/qq-backend" data-page="qq-backend" id="qqBackendNav"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7V3m6 4V3M4 7h12v3a6 6 0 1 1-12 0zM10 16v1a4 4 0 0 0 8 0v-2h2"/></svg></span>QQ 接入</a>
+    <a class="navitem" href="#/tools" data-page="tools"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3a6 6 0 0 0-6 8l-5 5a3 3 0 0 0 5 5l5-6a6 6 0 0 0 8-7l-4 4-5-5 4-4z"/></svg></span>工具<span class="cnt" id="navTools">—</span></a>
+    <a class="navitem" href="#/bili" data-page="bili" id="navBiliItem"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3l3 4m7-4-3 4M6 7h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM8 12v3m8-3v3"/></svg></span>刷 B 站</a>
+    <a class="navitem" href="#/memory" data-page="memory"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 1v13"/></svg></span>记忆日记</a>
+    <a class="navitem" href="#/works" data-page="works"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM4 16l5-5 4 4 2-2 5 5M16 9a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg></span>作品</a>
+    <a class="navitem" href="#/persona" data-page="persona"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M9 15l1-4 8-8a2 2 0 1 1 3 3l-8 8z"/></svg></span>人设</a>
+    <a class="navitem" href="#/identity" data-page="identity"><span class="ni"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg></span>身份</a>
   </nav>
   <div class="sidefoot">
     <div id="footStamp">读取中…</div>
@@ -1124,39 +1244,128 @@ td{font-size:13px;line-height:1.75;overflow-wrap:anywhere}td.op button{min-heigh
   </div>
 </div>
 
+<div class="page" id="page-computer">
+  <section id="computerKit" aria-labelledby="kitHeading">
+    <div class="card kit-hero">
+      <div class="kit-main">
+        <div class="kit-line"><h1 id="kitHeading">电脑工具</h1><span class="kit-badge" id="kitMode" role="status">正在检查</span></div>
+        <p id="kitIntro">正在核对本机组件和任务状态…</p>
+        <progress id="kitProgress" max="100" value="0" aria-label="电脑工具安装进度" hidden></progress>
+        <div id="kitSignals" class="kit-line" hidden>
+          <span id="kitSky"></span><span id="kitLab"></span><span id="kitAccess"></span>
+        </div>
+        <div class="kit-controls" id="kitControls"></div>
+      </div>
+      <svg class="kit-art" viewBox="0 0 300 168" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="kitScreen" x2=".85" y2="1"><stop stop-color="#8584f7"/><stop offset="1" stop-color="#494bb7"/></linearGradient>
+          <linearGradient id="kitGlass" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e0e6ff"/></linearGradient>
+        </defs>
+        <ellipse cx="147" cy="148" rx="126" ry="10" fill="#6c74d4" opacity=".14"/>
+        <rect x="46" y="23" width="199" height="118" rx="13" fill="#47498b"/>
+        <rect x="46" y="20" width="199" height="118" rx="13" fill="url(#kitScreen)"/>
+        <rect x="53" y="27" width="185" height="103" rx="8" fill="url(#kitGlass)"/>
+        <path d="M25 135h241a11 11 0 0 1-11 11H36a11 11 0 0 1-11-11" fill="#9ea6ec"/>
+        <path d="M25 135h241m-142 1h44" stroke="#c0ccfc" stroke-width="5" stroke-linecap="round"/>
+        <path d="M70 48h64m-64 9h37" stroke="#a3aae9" stroke-width="5" stroke-linecap="round"/>
+        <path d="M71 73h143m-143 20h143m-143 20h143" stroke="#ccd3fb" stroke-dasharray="4 4"/>
+        <path d="m74 106 35-21 29 7 27-26 19 6 33-23" stroke="#5e61e3" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+        <g fill="#fff" stroke="#6264df" stroke-width="3"><circle cx="109" cy="85" r="5"/><circle cx="165" cy="66" r="5"/><circle cx="217" cy="49" r="5"/></g>
+        <g transform="rotate(-11 50 100)">
+          <rect x="14" y="74" width="59" height="52" rx="10" fill="#5f5ecb"/>
+          <rect x="14" y="71" width="59" height="52" rx="10" fill="url(#kitScreen)"/>
+          <path d="m28 87 11 9-11 9m16 1h14" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <g transform="rotate(9 244 105)">
+          <rect x="215" y="66" width="58" height="70" rx="9" fill="#c4cff5"/>
+          <rect x="215" y="63" width="58" height="70" rx="9" fill="white"/>
+          <rect x="224" y="73" width="40" height="11" rx="3" fill="#5cbeac"/>
+          <path d="M226 93h36m-36 9h36m-36 9h17m-17 9h13" stroke="#b5c0e6" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="266" cy="123" r="18" fill="#199e87"/>
+          <path d="m257 123 6 6 12-13" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <path d="m264 9 3 11 10 3-10 3-3 11-3-11-10-3 10-3zM25 38l2 7 8 2-8 2-2 8-2-8-8-2 8-2z" fill="#9187ef"/>
+        <circle cx="281" cy="48" r="4" fill="#40b7a7"/><circle cx="72" cy="9" r="3" fill="#ebaf48"/>
+      </svg>
+    </div>
+    <div class="kit-feedback" id="kitMessage" role="status" aria-live="polite"></div>
+    <div class="kit-grid" id="kitGrid">
+      <section class="card kit-history" aria-labelledby="kitHistoryHeading">
+        <div class="kit-line kit-head">
+          <h2 id="kitHistoryHeading">近期任务</h2>
+          <span id="kitCount"></span>
+        </div>
+        <div id="kitFilters" role="group" aria-label="按任务状态筛选" hidden>
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="outputs" aria-pressed="false">有结果</button>
+          <button type="button" data-filter="attention" aria-pressed="false">需关注</button>
+        </div>
+        <p class="kit-hint" id="kitTaskSummary" role="status"></p>
+        <div id="kitJobs" role="region" aria-label="近期电脑任务"></div>
+        <div id="kitEmpty" hidden>
+          <svg width="76" height="58" fill="none" viewBox="0 0 76 58" aria-hidden="true">
+            <path d="M7 15a5 5 0 0 1 5-5h18l6 6h28a5 5 0 0 1 5 5v25H7z" fill="currentColor" opacity=".55"/>
+            <rect x="14" y="8" width="47" height="35" rx="4" transform="rotate(6 37 24)" fill="var(--card)" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M25 17l24 3m-25 4 11 1" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity=".6"/>
+            <path d="M6 25h21l5 5h13l5-5h20l-4 22q-1 5-6 5H16q-5 0-6-5z" fill="currentColor"/>
+            <path d="M32 38h12" stroke="white" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          <strong id="kitEmptyTitle">还没有电脑任务</strong>
+          <p id="kitEmptyNote"></p>
+        </div>
+      </section>
+      <section class="card kit-examples" aria-labelledby="kitExamplesTitle">
+        <h2 id="kitExamplesTitle">试着这样说</h2>
+        <div id="kitExamples" role="group" aria-label="选择委托示例">
+          <button type="button" aria-pressed="true" data-example="fit">做实验</button>
+          <button type="button" aria-pressed="false" data-example="collect">整理资料</button>
+          <button type="button" aria-pressed="false" data-example="report">写报告</button>
+        </div>
+        <p class="kit-hint" id="kitExampleTip">先私聊发示例表格。用自己的表时，记得替换文件名。</p>
+        <blockquote id="kitExample" tabindex="0">先找出我刚发的 linear.csv，拟合直线、画图，用 Excel 复核，写一页报告，把 PDF 发给我。</blockquote>
+        <div class="kit-line kit-head">
+          <button type="button" class="pri" id="kitCopy">复制这句话</button>
+          <a id="kitSample" href="data:text/csv;charset=utf-8,x%2Cy%0A1%2C3%0A2%2C5%0A3%2C7%0A4%2C9%0A" download="linear.csv">下载示例表格</a>
+        </div>
+        <div id="kitCopyNote" role="status"></div>
+      </section>
+      <details class="card" id="kitWindow" hidden>
+        <summary>临时交出一个前台窗口</summary>
+        <p>仅在需要她点按钮时使用。先打开程序，点下方对应按钮，再于 6 秒内切到目标窗口。随后用手机 QQ 私聊交代操作。</p>
+        <p>支持计算器运算、Word 翻页和缩放、Excel 切表和缩放。只交出这一个窗口，最多 3 分钟。切走窗口、移动鼠标或按键即可收回。</p>
+        <div class="kit-controls" id="kitApps"></div>
+        <p id="kitWindowState" role="status"></p>
+      </details>
+      <details id="kitHow" class="card">
+        <summary>权限与使用说明</summary>
+        <p>只有主 QQ 的实时私聊能委托本机任务。可用最近的原始附件、桌面、下载、文档，也可在本次私聊中用「」括住指定文件夹的绝对路径。整理时只复制，保留原件。</p>
+        <p>资料片段可能进入当前会话模型。请避开敏感内容。需要网络资料时先查公开网页，再读本机文件。</p>
+        <p>Python 实验在断网环境里运行。Excel 复核和 Word 导出 PDF 需要本机 Office。没有 Office 也能生成表格和文档。结果留在本机，你明确索取才会回传。</p>
+        <p>OpenSky 组件按需调用。停用会中止正在执行的任务，保留已安装组件和已生成的结果。</p>
+        <div id="kitManage" class="kit-controls"></div>
+      </details>
+    </div>
+  </section>
+</div>
+
 <div class="page" id="page-activity">
-  <div class="phead"><h1>自主活动</h1><p>同一个主 agent 决定刷 B站、玩游戏、写东西或休息。这里显示正在使用的配置和真实记录。</p></div>
+  <div class="phead"><h1>自主活动</h1><p>她会自己决定是刷 B 站、玩游戏、写点东西，还是歇一会儿。</p></div>
   <div class="stats">
     <div class="stat"><div class="k">自主调度</div><div class="v" id="liveLast" style="font-size:17px">—</div><div class="s" id="liveLastAt">正在读取</div></div>
     <div class="stat"><div class="k">后台待命</div><div class="v" id="liveWatch" style="font-size:17px">—</div><div class="s" id="liveWatchAt">正在核对看护状态</div></div>
     <div class="stat"><div class="k">自主机会间隔</div><div class="v" id="activityCadence">—</div><div class="s" id="activityNext">正在核对下次复查</div></div>
     <div class="stat"><div class="k">执行预算</div><div class="v" id="liveMoney" style="font-size:17px">—</div><div class="s" id="liveMoneySub">正在读取当前规则</div></div>
   </div>
-  <section class="card" id="computerKit" aria-labelledby="kitHeading">
+  <section class="card kit-line" id="kitShortcut" aria-labelledby="kitShortTitle">
     <div class="kit-line">
-      <h3 id="kitHeading"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="14" rx="3"/><path d="M8 21h8m-4-3v3M7 9l2 2 4-4m0 6h4"/></svg>电脑工具</h3>
-      <span id="kitMode">正在检查</span>
+      <svg class="kit-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3M7 9l3 2-3 2m6 0h4"/></svg>
+      <div><h3 id="kitShortTitle">电脑工具</h3><p id="kitBrief">正在核对电脑工具状态…</p></div>
     </div>
-    <div class="kit-box kit-line">
-      <div class="kit-copy">
-        <strong>OpenSky · Windows</strong>
-        <p id="kitIntro">整理副本、分析表格、跑 Python 实验、写图文报告。</p>
-        <progress id="kitProgress" max="100" value="0" aria-label="电脑工具安装进度" hidden></progress>
-      </div>
-      <div class="kit-controls" id="kitControls"></div>
+    <div class="kit-controls">
+      <span class="kit-controls" id="kitQuick"></span>
+      <a class="kit-link" href="#/computer">打开电脑工具 <span aria-hidden="true">→</span></a>
     </div>
-    <p>仅主人 QQ 私聊能委托本机任务。可读最近附件、桌面、下载、文档和你本次指定的目录。原件保留，完成后在这里打开结果。</p>
-    <div id="kitMessage" role="status" aria-live="polite"></div>
-    <details id="kitHow"><summary>怎么交给她做</summary>
-      <p>先私聊发一张数据表，再说「用刚发的表做线性回归，画图，用 Excel 复核，把报告发给我」。普通问答不会占用桌面。资料中需要理解的片段可能会交给当前对话模型，请避开敏感内容。</p>
-      <p>另选目录时，把绝对路径放在「」里。实验在断网的隔离环境运行。Word 和 Excel 需本机已安装，缺少时仍可生成文档和表格。Freefall 与 openSkydive 为预留接口。</p>
-    </details>
-    <details id="kitWindow" hidden><summary>临时交出一个前台窗口</summary>
-      <p>先打开程序，再点对应按钮。6 秒内切换到目标窗口，随后在手机 QQ 私聊交代操作。只开放计算器运算、Word 翻页或缩放、Excel 切表或缩放。3 分钟自动结束，切换焦点、动鼠标或按键可收回。</p>
-      <div class="kit-controls" id="kitApps"></div>
-      <p id="kitWindowState" role="status"></p>
-    </details>
-    <div id="kitJobs" aria-label="近期电脑任务"></div>
+    <div class="kit-feedback" id="kitShortMessage" role="status"></div>
   </section>
   <section class="card" id="explore" aria-labelledby="expHeading">
     <div class="exp-bar">
@@ -1379,6 +1588,7 @@ let currentPage = 'overview';
 const recordStates = new Map(), recordRequests = new Map(), refreshingPages = new Set(), dirtyPages = new Set(), pageEdits = new Map();
 
 function recordPage(path){
+  if(path === '/leisure') return ['computer','activity'].includes(currentPage) ? currentPage : null;
   if(path.split('?')[0].startsWith('/qq/')) return path.split('?')[0] === '/qq/backend' && currentPage === 'system' ? 'system' : 'qq-backend';
   const bare = path.split('?')[0];
   if(bare === '/state') return currentPage === 'system' ? 'system' : 'overview';
@@ -1443,6 +1653,7 @@ async function refreshCurrentPage(manual){
     const loaders = {
       overview:refreshOverview, system:() => Promise.all([refreshOverview(), loadReplyTimes()]), bili:loadBili,
       activity:async () => { await Promise.all([loadLive(), loadAutonomySettings(editing)]); },
+      computer:loadLeisure,
       money:() => loadBudget(true), tools:loadTools,
       memes:() => editing ? null : loadMemes(true),
       memory:async () => { if(!editing) await Promise.all([loadMemoryOverview(true), loadMemoryDiary(), !searchOn && !Object.keys(selected).length && !document.querySelector('#fileList .open') ? loadFiles(currentDir, true) : null]); },
@@ -1457,16 +1668,26 @@ async function refreshCurrentPage(manual){
   }finally{ refreshingPages.delete(page); if(currentPage === page) renderRecordSync(); }
 }
 
+function revealPage(){
+  const active = $('nav').querySelector('.navitem.on');
+  active?.scrollIntoView?.({block:'nearest',inline:'center',behavior:'instant'});
+}
 function goto(page){
   if(page === 'napcat' || page === 'snowluma') page = 'qq-backend';
   document.querySelectorAll('.page').forEach(el => el.classList.toggle('on', el.id === 'page-' + page));
-  document.querySelectorAll('.navitem').forEach(el => el.classList.toggle('on', el.dataset.page === page));
+  document.querySelectorAll('.navitem').forEach(el => {
+    const selected = el.dataset.page === page;
+    el.classList.toggle('on', selected);
+    if(selected) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
+  });
+  revealPage();
   location.hash = '#/' + page;
   currentPage = page;
   renderRecordSync();
   loadBrand();
   const loaders = { overview:refreshOverview, talk:loadConversationPolicy, money:loadBudget, memes:loadMemes, schedule:loadSchedule, system:loadSystem, tools:loadTools, bili:loadBili,
                     'qq-backend':loadQQBackendPage,
+                    computer:loadLeisure,
                     activity:() => { loadAutonomySettings(dirtyPages.has('activity')); loadLive(); },
                     memory:() => loadFiles(currentDir), works:loadWorks,
                     persona:loadPersona, identity:loadConfig };
@@ -1478,8 +1699,12 @@ function goto(page){
 }
 $('nav').addEventListener('click', (e) => {
   const item = e.target.closest('.navitem');
-  if(item) goto(item.dataset.page);
+  if(item && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey){
+    e.preventDefault();
+    goto(item.dataset.page);
+  }
 });
+window.matchMedia?.('(max-width:900px)').addEventListener('change',revealPage);
 window.addEventListener('hashchange', () => {
   let p = (location.hash || '').replace('#/','') || 'overview';
   if(p === 'parts' || p === 'plugins') p = 'system';
@@ -1737,11 +1962,13 @@ async function refreshOverview(previewOnly=false){
     if(generation !== overviewGeneration) return;
     overviewVerifiedAt = 0;
     renderVoiceStatus(null);
-    setText('footStamp', '读取失败：' + e.message);
+    setText('footStamp',previewOnly?'暂未读到部件状态，可在概览中刷新。':'暂时无法核对部件，稍后会自动重试。');
+    setText('navParts','—');
   }
 }
 
 function renderOverview(s){
+    if(!s?.memory || s.ok===false)throw new Error('missing_overview');
     renderVoiceStatus(s.voice);
     const m = s.memory;
     setText('footStamp', s.at ? '部件更新于 ' + new Date(s.at).toLocaleTimeString('zh-CN') : '暂未读到部件采样');
@@ -2765,67 +2992,172 @@ const loadLeisure = (() => {
     b.addEventListener('click',e=>{ if(e.isTrusted && !busy) load(payload); });
     return b;
   }
-  let kitRevision, kitTimer;
+  let kitRevision, kitTimer, kitSeen, kitItems = [], kitFilter = 'all';
+  const kitLabels = {absent:'未安装',installing:'正在安装',failed:'安装未完成',interrupted:'安装中断',update_required:'有更新',ready:'已就绪'};
+  const kitStatuses = {
+    running:['执行中','active'],done:['完成','good'],partial:['部分完成','warn'],
+    failed:['实验未通过','error'],error:['未完成','error'],interrupted:['已中断','warn']
+  };
+  const kitApps = {calculator:'计算器',word:'Word',excel:'Excel'};
+  const stepDate = new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Shanghai',hour12:false});
+  const kitButton = (label,action,params={},cls='sm') => button(label,{action:'computer_'+action,...params},cls);
+  const examples = {
+    fit:[$('kitExampleTip')?.textContent,$('kitExample')?.textContent],
+    collect:['可将「下载文件夹」换成桌面或文档。','先列出下载文件夹里的实验资料，再按文献、数据、代码整理副本，保留原件。'],
+    report:['先在主 QQ 私聊发数据表。公开搜索只用主题词。','先上网查线性回归的公开资料，再看我刚发的表，写一页分析报告，注明来源。']
+  };
+  function choice(group,field,fn){
+    $(group)?.addEventListener('click',event=>{
+      const pick=event.target.closest('button');
+      if(!pick || pick.getAttribute('aria-pressed')==='true')return;
+      for(const el of $(group).querySelectorAll('button'))el.setAttribute('aria-pressed',String(el===pick));
+      fn(pick.dataset[field]);
+    });
+  }
+  choice('kitExamples','example',which=>{
+    const [tip,text]=examples[which];
+    setText('kitExampleTip',tip);setText('kitExample',text);
+    $('kitSample').hidden=which!=='fit';
+    setText('kitCopyNote','');
+  });
+  $('kitCopy')?.addEventListener('click',async e=>{
+    if(!e.isTrusted)return;
+    const block=$('kitExample'),text=block.textContent;
+    try{
+      await navigator.clipboard.writeText(text);
+      if(block.textContent===text)setText('kitCopyNote','已复制，可以粘贴到 QQ 私聊。');
+    }catch{
+      if(block.textContent!==text)return;
+      block.focus();
+      const range=document.createRange(),sel=window.getSelection();
+      range.selectNodeContents(block);sel?.removeAllRanges();sel?.addRange(range);
+      setText('kitCopyNote','浏览器未允许复制，已选中示例，请手动复制。');
+    }
+  });
+  const hasResults = item => item.results.some(r=>r.status==='done'||r.status==='partial');
+  const needsAttention = item => !['done','running'].includes(item.status) || item.results.some(r=>r.status!=='done');
+  function badge(status){
+    const [name,tone]=kitStatuses[status]||['待确认','warn'];
+    const label=node('span','kit-badge',name);label.dataset.tone=tone;
+    return label;
+  }
+  function jobTime(at){
+    return node('time','',Number.isSafeInteger(at)&&at>0&&at<8640000000000000 ? stepDate.format(at) : '时间待确认');
+  }
+  function renderJobs(){
+    const list=$('kitJobs'), rows=kitItems.filter(r=>kitFilter==='all' || (kitFilter==='outputs'?hasResults(r):needsAttention(r)));
+    $('kitGrid').dataset.rows=String(kitItems.length>0);
+    const opened=new Set([...list.querySelectorAll('details[open]')].map(d=>d.dataset.job));
+    const focus=list.contains(document.activeElement)?document.activeElement.dataset.focus:null;
+    const running=kitItems.filter(r=>r.status==='running').length;
+    setText('kitCount',kitItems.length ? (running?running+' 项执行中 · ':'')+(kitFilter==='all'?'最近 '+kitItems.length+' 项':rows.length+' / '+kitItems.length+' 项') : '');
+    $('kitFilters').hidden=!kitItems.length;
+    setText('kitTaskSummary',kitItems.length?'显示每项任务的最新一步，按北京时间排序。':'');
+    $('kitEmpty').hidden=!!rows.length;
+    setText('kitEmptyTitle',kitItems.length?(kitFilter==='attention'?'暂时没有异常任务':'没有可用结果'):'还没有电脑任务');
+    setText('kitEmptyNote',kitItems.length?'切回「全部」查看其他任务。':'在 QQ 私聊里委托她，进度和结果会出现在这里。');
+    const content=document.createDocumentFragment();
+    for(const item of rows){
+      const row=node('article','kit-job'),head=node('div','kit-line kit-head'),title=node('div','kit-line');
+      title.append(node('strong','',item.label),badge(item.status));
+      head.append(title,jobTime(item.at));row.append(head);
+      const hint={partial:'已有部分文件，Office 核验或导出未完成。',interrupted:'本次操作已中断，之前生成的结果仍可查看。',failed:'请查看实验记录，核对输入和计算步骤。',error:'本次操作未完成，请核对资料和工具状态。'};
+      if(hint[item.status])row.append(node('p','',hint[item.status]));
+      else if(item.status==='done'&&needsAttention(item))row.append(node('p','','较早的步骤有未完成项，展开可核对。'));
+      if(item.results.length){
+        const details=node('details'),summary=node('summary','',item.results.length+' 项输出与记录'),records=node('div');
+        details.dataset.job=item.job;summary.dataset.focus=item.job;
+        details.open=opened.has(item.job);
+        for(const r of item.results){
+          const line=node('div','kit-line kit-result'),info=node('div','kit-line');
+          info.append(node('span','',r.label),badge(r.status),jobTime(r.at));
+          const open=kitButton(r.status==='failed'?'打开诊断':'打开结果','open',{job:item.job,step:r.step});
+          open.title='在这台电脑上打开「'+r.label+'」的结果文件夹';
+          open.dataset.focus=r.step;
+          line.append(info,open);records.append(line);
+        }
+        if(item.results.length===1 && item.results[0].status===item.status && item.results[0].label===item.label){
+          head.append(records.querySelector('button'));
+        }else{
+          details.append(summary,records);row.append(details);
+        }
+      }
+      content.append(row);
+    }
+    list.replaceChildren(content);
+    if(focus)[...list.querySelectorAll('[data-focus]')].find(el=>el.dataset.focus===focus)?.focus({preventScroll:true});
+  }
+  choice('kitFilters','filter',filter=>{kitFilter=filter;renderJobs();});
   function kitView(c){
     if(!$('computerKit'))return;
-    const controls=$('kitControls'),mode=$('kitMode'),bar=$('kitProgress'),jobs=$('kitJobs'),apps=$('kitApps');
-    const available=c && Number.isSafeInteger(c.revision);
+    const mode=$('kitMode'),bar=$('kitProgress'),control=$('kitControls'),manage=$('kitManage'),quick=$('kitQuick'),apps=$('kitApps');
+    const available=Number.isSafeInteger(c?.revision)&&c.revision>=0&&Object.hasOwn(kitLabels,c.status);
     kitRevision=available?c.revision:null;
-    const ready=available&&c.status==='ready', on=ready&&c.enabled;
-    const installing=available&&c.status==='installing';
-    const label={absent:'未安装',installing:'正在安装',failed:'安装未完成',interrupted:'安装中断',update_required:'有更新'};
-    const add=(text,action,options={},cls='sm')=>button(text,{action:'computer_'+action,...options},cls);
-    controls.replaceChildren();jobs.replaceChildren();apps.replaceChildren();clearTimeout(kitTimer);
-    mode.dataset.on=String(!!on);
-    mode.textContent=!available?'状态不可用':ready?(on?'按需启用':'已停用'):label[c.status]||'待检查';
-    bar.hidden=!installing;
-    $('kitWindow').hidden=!on;
+    const ready=available&&c.status==='ready',on=ready&&c.enabled===true,installing=available&&c.status==='installing';
+    const hand=on?c.window?.status:'idle',lent=hand==='lent'||hand==='selecting',app=kitApps[c?.window?.app]||'目标窗口';
+    const status=!available?'状态不可用':ready?(on?'按需启用':'已停用'):kitLabels[c.status];
+    const caps=c?.capabilities||{};
+    const rows=available&&Array.isArray(c.recent)?c.recent.slice(0,8).filter(r=>typeof r?.job==='string').map(r=>({
+      ...r,results:Array.isArray(r.results)?r.results.filter(x=>typeof x?.step==='string').slice(0,8):[]
+    })):[];
+    const running=rows.filter(r=>r.status==='running').length;
+    for(const box of [control,quick,manage,apps])box.replaceChildren();
+    mode.dataset.tone=on?'good':installing?'active':!available||['failed','interrupted'].includes(c?.status)?'warn':'';
+    mode.textContent=status;
+    bar.hidden=!installing;$('kitSignals').hidden=!on;
+    $('kitWindow').hidden=!on||caps.opensky!==true;
+    const windowText=hand==='selecting'?'请立即切换到'+app:hand==='lent'?app+' 窗口已交出':hand==='wrong_window'?'未识别到目标窗口':'未交出窗口';
+    const info=running?running+' 项执行中':rows.length?'最近 · '+rows[0].label+' · '+(kitStatuses[rows[0].status]?.[0]||'待确认'):'等待私聊委托';
+    setText('kitBrief',on?[status,windowText,info].join(' · '):installing?'正在安装 · '+c.progress+'%':status);
+    $('kitEmpty').hidden=true;
     if(!available){
-      setText('kitIntro','暂时读不到电脑工具状态，请刷新后再试。');return;
+      $('kitGrid').dataset.rows='false';
+      setText('kitIntro','暂时无法确认电脑工具状态，请刷新重试。若交出了窗口，请切走窗口或动鼠标收回。');
+      setText('kitTaskSummary','暂时读不到任务，稍后会自动重试。');
+      setText('kitCount','');$('kitFilters').hidden=true;
+      $('kitJobs').replaceChildren();kitItems=[];
+      return;
     }
     if(installing){
-      bar.value=Math.max(0,Math.min(100,c.progress||0));
-      setText('kitIntro',bar.value===99?'正在自检 OpenSky 和离线实验环境。':'正在安装并校验本机组件，已完成 '+bar.value+'%。');
+      bar.value=Math.max(0,Math.min(100,Number(c.progress)||0));
+      setText('kitIntro',bar.value===99?'正在自检 OpenSky 和离线实验环境。':'正在下载并校验本机组件，已完成 '+bar.value+'%。');
+    }else if(on){
+      setText('kitIntro',lent?windowText+'。切换窗口、移动鼠标或按键即可收回。':
+        caps.lab!==true?'实验环境未通过自检。请检查 Edge 或 Chrome，停用后重新校验。':
+        '用主 QQ 私聊她，整理资料、做实验、写报告都无需交出桌面。');
+      const signal=(id,label,tone)=>{setText(id,label);$(id).dataset.tone=tone;};
+      signal('kitSky',caps.opensky===true?'OpenSky · Windows':'OpenSky 待核对',caps.opensky===true?'good':'warn');
+      signal('kitLab',caps.lab===true?'Python 离线实验':'实验待校验',caps.lab===true?'good':'warn');
+      signal('kitAccess',windowText,lent||hand==='wrong_window'?'warn':'');
+      const stop=()=>kitButton('停止任务并收回','stop',{},'sm dan');
+      if(lent||running){control.append(stop());quick.append(stop());}
+      else manage.append(stop());
+      manage.append(kitButton('停用电脑工具','disable'));
+      if(lent)apps.append(kitButton('立即收回','stop',{},'sm dan'));
+      else for(const [key,name] of Object.entries(kitApps))apps.append(kitButton('交出 '+name,'lend',{app:key}));
+      setText('kitWindowState',hand==='ended'?'交接已结束。':windowText+'。');
     }else if(ready){
-      const app=c.capabilities||{};
-      setText('kitIntro',!on?'已暂停新任务，之前的结果仍在本机。':
-        '可整理资料、生成表格和报告。'+(app.lab===true?'可在隔离环境跑 Python 实验和绘图。':'实验环境未通过自检，请检查 Edge 或 Chrome，停用后重新校验。'));
-      if(on)controls.append(add('停止任务并收回','stop'),add('停用','disable'));
-      else controls.append(add('启用','enable',{},'pri'),add('重新校验','install'));
+      setText('kitIntro','当前不接受新任务。已安装组件、原件和任务结果都留在本机。');
+      control.append(kitButton('启用','enable',{},'pri'),kitButton('重新校验','install'));
     }else{
-      const fresh=c.status==='absent';
-      setText('kitIntro',fresh?'整理副本、分析表格、跑实验、写报告。下载约 62 MB，按需使用，安装不会接管桌面。':
-        c.status==='update_required'?'组件可更新，任务记录会保留。':'有组件未能下载或通过校验。可继续安装，已校验的文件会复用。');
-      controls.append(add(fresh?'一键安装':c.status==='update_required'?'更新组件':'继续安装','install',{},'pri'));
+      const fresh=c.status==='absent',update=c.status==='update_required';
+      const why=c.code==='component_download_failed'?'组件下载未完成，请检查网络后继续。':'有组件未能安装或通过校验，请重试。';
+      setText('kitIntro',fresh?'一键安装 OpenSky 和离线 Python 环境。下载约 62 MiB，安装不会接管桌面。':
+        update?'组件有更新，任务记录会保留。':(c.status==='interrupted'?'安装中断。':why)+'已校验的文件会复用。');
+      const install=()=>kitButton(fresh?'一键安装':update?'更新组件':'继续安装','install',{},'pri');
+      control.append(install());quick.append(install());
     }
-    const hand=c.window?.status;
-    if(on){
-      const appsByKey={calculator:'计算器',word:'Word',excel:'Excel'};
-      if(hand==='selecting'||hand==='lent')apps.append(add('立即收回','stop'));
-      else for(const [app,name] of Object.entries(appsByKey)) apps.append(add('交出 '+name,'lend',{app}));
-      const info={selecting:'请立即切换到所选程序。',lent:'已交出 '+(appsByKey[c.window?.app]||'目标窗口')+'，操作电脑即可收回。',ended:'交接已结束。',wrong_window:'没有识别到选定的程序，未交出窗口。'};
-      setText('kitWindowState',info[hand]||'没有交出窗口。');
-    }
-    const status={running:'执行中',done:'完成',partial:'部分完成',failed:'实验未通过',error:'未完成',interrupted:'已中断'};
-    for(const item of (c.recent||[]).slice(0,4)){
-      const line=node('div','kit-line kit-job'),summary=node('div','kit-copy');
-      summary.append(node('strong','',item.label),node('small','',' · '+(status[item.status]||'待检查')));
-      line.append(summary,node('time','',time.format(item.at)));
-      const outputs=item.results||[];
-      if(outputs.length)line.append(add('打开结果','open',{job:item.job,step:outputs[0].step}));
-      jobs.append(line);
-      if(outputs.length>1){
-        const more=node('details'),rows=node('div','kit-controls');
-        more.append(node('summary','','同一任务的 '+outputs.length+' 份结果'),rows);
-        for(const row of outputs)rows.append(add(row.label+' · '+time.format(row.at),'open',{job:item.job,step:row.step}));
-        jobs.append(more);
-      }
-    }
+    kitItems=rows;
+    renderJobs();
   }
   function watchKit(c){
     clearTimeout(kitTimer);
-    if(c?.status==='installing'||['selecting','lent'].includes(c?.window?.status)||c?.recent?.some(r=>r.status==='running'))
-      kitTimer=setTimeout(()=>{if(currentPage==='activity'&&!document.hidden)load()},1250);
+    const active=c?.status==='installing'||['selecting','lent'].includes(c?.window?.status)||c?.recent?.some?.(r=>r?.status==='running');
+    if(active||(currentPage==='computer'&&c?.enabled===true)){
+      kitTimer=setTimeout(()=>{
+        if(!document.hidden&&(currentPage==='computer'||(active&&currentPage==='activity')))load();
+      },active?1250:5000);
+    }
   }
   function subject(raw){
     const [target,hash]=raw.split('#');
@@ -2913,16 +3245,28 @@ const loadLeisure = (() => {
     recentExploration=d.activity;
     showPlanProgress();
   }
-  async function load(change){
-    if(busy) return;
-    const write=!!change, seq=++sequence, ctrl=new AbortController();
-    const computer=!!change?.action?.startsWith('computer_'), feedback=computer?'kitMessage':'expMessage';
+  let pendingRead;
+  function load(change){
+    if(busy)return;
+    if(change){pendingRead=null;return request(change);}
+    if(pendingRead)return pendingRead;
+    const task=request().finally(()=>{if(pendingRead===task)pendingRead=null;});
+    pendingRead=task;
+    return task;
+  }
+  function tell(computer,text){
+    if(computer){setText('kitMessage',text);setText('kitShortMessage',text);}
+    else setText('expMessage',text);
+  }
+  async function request(change){
+    const write=!!change,seq=++sequence,ctrl=new AbortController();
+    const computer=!!change?.action?.startsWith('computer_');
     const timer=setTimeout(()=>ctrl.abort(),5000);
     const headers={'X-Lanya-Panel':'operator'};
     if(write){
       busy=true;
       Object.assign(headers,{'Content-Type':'application/json','X-Lanya-Proof':proof});
-      setText(feedback,'正在更新…');
+      tell(computer,'正在更新…');
     }
     try{
       const res=await fetch('/api/leisure',{mode:'same-origin', method:write?'POST':'GET',cache:'no-store',referrerPolicy:'same-origin',headers,signal:ctrl.signal,
@@ -2930,25 +3274,35 @@ const loadLeisure = (() => {
       const data=await res.json(); if(seq!==sequence) return;
       if(!res.ok||!data.ok||data.leisure?.schema!=='dsh-leisure/v1'||!data.proof) throw new Error(data.code||'unavailable');
       proof=data.proof; revision=data.leisure.revision;
-      const key=JSON.stringify(data.leisure);
-      if(seen!==key || write){update(data.leisure);kitView(data.leisure.computer);seen=key;}
-      watchKit(data.leisure.computer);
-      if(computer)setText(feedback,change.action==='computer_stop'?'已收回窗口，正在执行的任务会在下一次检查时停止。':'');
-      else if(write) setText('expMessage',change.action==='open_pad'?'已请求打开画板。请在窗口中决定是否交接。':'已更新。');
-      else if($('expMessage').textContent==='当前状态未确认，请刷新后核对。') setText('expMessage','');
+      const {computer:kit,...leisure}=data.leisure;
+      const next=JSON.stringify(kit??null);
+      if(kitSeen!==next){kitView(kit);kitSeen=next;}
+      watchKit(kit);
+      if(currentPage==='activity'||(write&&!computer)){
+        const key=JSON.stringify(leisure);
+        if(seen!==key){update(leisure);seen=key;}
+      }
+      noteRecord('/leisure',currentPage==='computer'&&kitRevision==null?'error':'live',Date.now());
+      if(computer){
+        const status={computer_stop:'已收回窗口，执行中的任务会在下一次检查时停止。',computer_open:'已请求在本机打开结果文件夹。'};
+        tell(true,status[change.action]||'');
+      }else if(write)tell(false,change.action==='open_pad'?'已请求打开画板。请在画板窗口决定是否交接。':'已更新。');
+      else if($('expMessage').textContent==='当前状态未确认，请刷新后核对。')tell(false,'');
     }catch(err){
       if(seq!==sequence)return;
-      const kitErrors={node_not_found:'未找到标准目录中的 Node.js，请先安装 Node.js。',computer_busy:'已有操作在处理，请稍后重试。',computer_disabled:'请先启用电脑工具。'};
-      setText(feedback,errors[err.message]||kitErrors[err.message]||'当前状态未确认，请刷新后核对。');
-      seen='';
-      if(write) setTimeout(()=>load(),100);
-      else {
-        recentExploration=[]; showPlanProgress(); kitView(null);
-        $('expHistory').replaceChildren(); $('expReviews').replaceChildren();
-        $('expDevices').replaceChildren(); $('expHandoff').hidden=true;
+      seen='';kitSeen=undefined;
+      noteRecord('/leisure','error');
+      if(write){
+        const kitErrors={node_not_found:'未找到标准目录中的 Node.js，请先安装 Node.js。',computer_busy:'已有操作在处理，请稍后重试。',computer_disabled:'请先启用电脑工具。',no_result:'结果目录不可用，请核对本机文件。',install_required:'请先完成安装或校验。'};
+        tell(computer,errors[err.message]||kitErrors[err.message]||'当前状态未确认，请刷新后核对。');
+        setTimeout(()=>load(),100);
+      }else{
+        recentExploration=[];showPlanProgress();kitView(null);
+        $('expHistory').replaceChildren();$('expReviews').replaceChildren();$('expStop').replaceChildren();
+        $('expDevices').replaceChildren();$('expHandoff').hidden=true;
         setText('expState','无法核对本机状态，画板可直接在窗口中收回。');
       }
-    }finally{ clearTimeout(timer); if(write) busy=false; }
+    }finally{clearTimeout(timer);if(write)busy=false;}
   }
   $('expRefresh').addEventListener('click',()=>{setText('expMessage','');load();});
   return ()=>load();
