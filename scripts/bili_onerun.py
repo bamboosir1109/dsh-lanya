@@ -1,18 +1,9 @@
 # -*- coding: utf-8 -*-
-"""真的刷一条 + 评论，全在面板里点一下完成。
+"""B 站评论回执核对与兼容入口。
 
-链路
-----
-  1 定搜索词：她攒的偏好 > 群里最近提到的 > 记忆里的关键词
-  2 带着词去搜，搜不着退回推荐/热门
-  3 挨个试，挑一条真有内容的（字幕不是歌词）
-  4 读完内容再写评论；写不出像样的就不发
-  5 真发出去，记进判重表，写进长期记忆，更新偏好
-
-为什么评论让 agent 写：没有它就只能用固定模板，那不像人说话。
-agent 只写一句话，不调任何工具，很便宜。
-
-⚠️ 提示词必须走 stdin。当命令行参数传会在第一个换行处被截断。
+统一模式由主模型决定何时看视频以及在页面上如何操作。常驻计时器调用
+本文件时直接返回，不生成第二轮会话。手动建议由下次主活动自行考虑。
+下面的自动选片与评论流程仅在明确配置 legacy 模式时保留。
 """
 import json
 import os
@@ -487,9 +478,13 @@ def _content_of(m, bv):
 # ---------------------------------------------------------------------------
 # 跑一轮
 # ---------------------------------------------------------------------------
-def run_one(do_comment=True, mention=False):
+def run_one(do_comment=True, mention=False, *, scheduled=False):
     from decision_events import unified_decisions_enabled
     if unified_decisions_enabled():
+        if scheduled:
+            # A supervisor started before the upgrade may still call this entry.
+            return {"ok": True, "mode": "unified", "state": "managed_by_main_agent",
+                    "queued": False, "delivered": False}
         from autonomy_observers import entertainment_review
         return entertainment_review(do_comment=do_comment, mention=mention)
     result = {"ok": False, "step": "", "error": ""}
@@ -699,5 +694,5 @@ if __name__ == "__main__":
         sys.exit(0)
 
     no_comment = "--no-comment" in sys.argv
-    r = run_one(do_comment=not no_comment, mention="--mention" in sys.argv)
+    r = run_one(do_comment=not no_comment, mention="--mention" in sys.argv, scheduled=True)
     print(json.dumps(r, ensure_ascii=False, indent=1))

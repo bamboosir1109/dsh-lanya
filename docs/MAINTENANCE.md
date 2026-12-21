@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.326 合并 B 站活动入口
+
+从 dev.325 升级时，备份并依次同步 `autonomy_observers.py`、`bili_onerun.py`、`mind.py` 和 `lanya-supervisor.ps1`。常驻调度器下次正常启动时移除独立选片项。在此之前，重复调用也只返回 `managed_by_main_agent`。已经导入建议模块的面板应在空闲时重载。QQ 与主模型适配器无需重启。使用外部 PowerShell 调度的安装不再单独安排选片，独立通知读取仍保留。
+
+用 `lanya-supervisor.ps1 -List` 核对主调度和通知观察。统一模式下，在隔离数据目录验证 `/api/bili/run` 与 `/api/bili/onerun`。日间建议只写入 `leisure-suggestions`。同一角色下，同一天相同的评论与提及偏好只受理一次。只有正常到期的主活动会读到最新一条，`queued` 仅表示建议已记录。返回 `autonomy_rest` 时没有新记录。回退要同时恢复以上四份备份，保留建议和原有活动证据。
+
 ## v1.4.0-dev.325 传递控件与播放进度
 
 从 dev.324 更新时，用 `plugin/lib/onebot-policy-adapter.js` 和 `plugin/lib/computer-tool.js` 重建策略适配器。等待当前对话和浏览器任务结束，正常退出 DSH，备份并同步适配器、`life_brief.py`、`life_browser.py` 和 `life_surface.py`。重开后检查加载的适配器与构建产物一致，核对主账号的工具声明。QQ 客户端可保持在线。

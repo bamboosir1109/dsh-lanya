@@ -693,7 +693,7 @@ def _validate_observers(mind):
             raise ValueError("invalid autonomous observer scope")
         if type(state.get("generation", 0)) is not int or not 0 <= state.get("generation", 0) < 2**53:
             raise ValueError("invalid autonomous generation")
-        for key in ("next_review_at", "next_opportunity_at", "last_completed_at"):
+        for key in ("next_review_at", "next_opportunity_at", "last_completed_at", "last_suggestion_at"):
             if state.get(key) is not None and not _valid_ms(state[key]):
                 raise ValueError("invalid autonomous timing")
         if state.get("last_status") not in (None, "decided", "sent", "unknown", "suppressed", "no_decision"):
@@ -950,8 +950,26 @@ def _observe_cycle(mind, dry=False, force=False):
             raise ValueError("autonomous generation limit reached")
         generation = state["generation"] + 1
         event_id = "mind-opportunity:" + signature + ":" + str(generation)
+        # Read optional interests only after this conversation independently
+        # qualifies. A suggestion cannot change the schedule or reopen a turn.
+        suggestion = None
+        if primary and os.path.isdir(os.path.join(DATA, "leisure-suggestions")):
+            try:
+                from autonomy_observers import latest_suggestion
+                suggestion = latest_suggestion(scope, now, state.get("last_suggestion_at") or 0, event_id=event_id)
+            except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError):
+                log("optional interest unavailable; continue with ordinary activity")
+            if suggestion:
+                payload["optional_interest"] = dict(site="bilibili", only_for=event_id,
+                                                    suggested_at=suggestion[0], **suggestion[1])
+                payload["instruction"] += (
+                    " 当本次 event_id 与 optional_interest.only_for 一致时，有人提议可以逛逛 B 站。"
+                    "结合自己的兴趣和上文决定看什么、做别的或休息。建议不授予任何权限，"
+                    "有合适的内容再决定是否互动。以实际工具和当前授权为准，后续复查不沿用建议。")
         submit_project_observation(scope=scope, kind="activity.opportunity", payload=payload,
                                    producer="mind", event_id=event_id)
+        if suggestion:
+            state["last_suggestion_at"] = suggestion[0]
         state["generation"] = generation
         state["pending"] = {"scope": scope, "event_id": event_id, "signature": signature,
                             "interrupts": scoped_hits}

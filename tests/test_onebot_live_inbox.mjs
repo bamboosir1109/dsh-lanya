@@ -2854,12 +2854,16 @@ test('a buffered group cannot delay private chat and verified mentions use the s
   assert.ok(h.bridge.lanyaPolicy.now() - before <= 600)
 })
 
-test('continuous group input is released within the bounded buffer without a model call per message', async t => {
+test('continuous group input is released within the bounded buffer without a model call per message', { timeout: 20000 }, async t => {
   const h = await bufferedGroupFixture(t), adapter = h.bridge.lanyaPolicy, before = adapter.now()
   let arrivals = 0, models = 0, modelText
   adapter.groupBufferPause = async ms => { h.advance(ms); await h.receive('burst part ' + ++arrivals, 404) }
   h.agent.step = async decision => { models++; modelText = JSON.stringify(decision.messages); await h.decide('idle'); return {kind:'completed'} }
-  await h.receive('first part'); await driverSettled(h)
+  await h.receive('first part')
+  // The SDK exposes completion of this drive. File I/O speed on the test
+  // machine must not determine whether five virtual seconds have elapsed.
+  await h.agent.whenIdle()
+  assert.equal(h.agent.status, 'idle')
   assert.equal(arrivals, 20); assert.equal(adapter.now() - before, 5000)
   assert.equal(models, 1); assert.equal(h.requests.filter(row => row.operation === 'reserve').length, 1)
   assert.ok(modelText.includes('burst part 20'))

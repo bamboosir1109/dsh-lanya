@@ -50,21 +50,15 @@ $jobs = @(
   @{ n = 'strays';     m = 5;      exe = $ps; args = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', (Join-Path $root 'kill-strays.ps1')) },
   @{ n = 'greet';      m = 60;     exe = $py; args = @((Join-Path $root 'greetd.py')) },
   @{ n = 'memory';     m = 360;    exe = $py; args = @((Join-Path $root 'memory-maintenance.py')) },
-  # Bilibili had NO schedule at all - the video run only happened when
-  # somebody pressed the button on the panel, which is why some days she
-  # simply did not watch anything. bili-social answers people who replied
-  # to her comments or @-ed her there.
-  # Her planning loop. This is what replaced lifeloop's random wake-up timer:
-  # she now keeps a plan across rounds and revises it when somebody talks to
-  # her. Runs every few minutes; the actual spacing comes from her own ETA.
+  # The main agent chooses when and how to browse. No separate video run.
+  # The inbox observer only collects social notifications in unified mode.
   @{ n = 'mind';        m = 1;     exe = $py; args = @((Join-Path $root 'mind.py')) },
-  @{ n = 'bili';        m = 180;   exe = $py; args = @((Join-Path $root 'bili_onerun.py'), '--mention') },
   @{ n = 'bili-social'; m = 90;    exe = $py; args = @((Join-Path $root 'bili_social.py'), '--max=3') },
   @{ n = 'patchcheck'; m = 1440;   exe = $ps; args = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', (Join-Path $root 'check-patches.ps1')) }
 )
 
 if ($LegacySchedule) {
-  $jobs = @($jobs | Where-Object { $_.n -notin @('mind', 'bili', 'bili-social') })
+  $jobs = @($jobs | Where-Object { $_.n -notin @('mind', 'bili-social') })
 }
 
 # Skip a job silently if its script is missing - do not spam the log every tick.
