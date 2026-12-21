@@ -13,9 +13,10 @@ const skyParams = {
   intent:{...text,required:true,enum:['inspect','operate','press'],
     description:'只看可用控件选 inspect。要实际操作先选 operate 读取当前控件，再按目标选 press。'},
   app:{...text,enum:['calculator','word','excel'],description:'明确指定了程序时填写。必须与交出的窗口一致。'},
-  request:{...request,description:'可省略，系统已绑定这条委托。接触外部资料后必须摘录本人原话。'}, button:{...text,description:'press 只填上一次 operate 或 press 返回的一个按钮 id，不传其他参数。'},
+  request:{...request,description:'可省略，系统已绑定这条委托。接触外部资料后必须摘录本人原话。'},
+  button:{...text,description:'只在 press 时填写。按目标选择刚看到的按钮，逐字填写它的 button 或 id。'},
 }
-const skyDescription = 'OpenSky 负责 Windows 前台窗口。根据本人当前的委托和上下文主动使用，不必提到工具名。inspect 或 operate 自动核对本轮原始消息、交接并读取计算器、Word 或 Excel 的可用按钮；inspect 只看。operate 后用 press 点一个与目标一致的按钮，每次按下后会返回新控件。没有交接时说明怎么交出窗口，不能改用终端。截图、问状态、生成文件请用 qq_computer。'
+const skyDescription = '只用于主人明确委托你现在查看或操作交出的 Windows 前台程序。先按上下文理解他想改变什么，再选一个动作。询问工具用途、讨论、翻译和取消操作就用 qq_decide 回复。未交接时说明限制。'
 const params = {
   action: {...text, required:true, enum:['status','screenshot','list','read','collect','table','experiment','report','results','artifact'],
     description:'status 核对权限和可用范围。本人现在想收到电脑主屏画面，选 screenshot 并带 request，只调用一次，自动决定并回传。仅询问、讨论或指代不明时不截图。'},
@@ -283,7 +284,9 @@ export class ComputerTools {
       (binding.drive ? '看 B 站、玩游戏、操作安卓用 life_activity。先用 qq_decide 决定，需要答复用 reply 不带 text，静默执行选 tool_action。本人要求写观看笔记，可在 finish 后用 report_sources 里的 id 调 qq_computer 写报告。已有决定不再决定。' : '') +
       '其他 qq_computer 和 qq_opensky 操作在 qq_decide 前完成。只问功能是否开启用 status 核对 enabled、window、screen_enabled。' +
       (current
-        ? '要看或改变交出的程序，直接用 qq_opensky。只看选 inspect，要操作先选 operate，通常只需 intent。用当前按钮 id 再 press。仅当本人明确要你现在回传电脑主屏画面，才用 qq_computer 的 action:"screenshot" 并带 request，自动回传一张，不另回文字。只问功能、谈别的设备、撤回、转发给别人都不能截。request 必须从本人本条消息逐字摘录，不能补词。'
+        ? '要看或改变交出的程序，直接用 qq_opensky。只看选 inspect，要操作先选 operate，通常只需 intent。确认这次要达到的结果。要按时用 press，button 填刚才实际看到的' +
+          (binding.drive ? '按钮名称或 id。' : '按钮 id。') +
+          '仅当本人明确要你现在回传电脑主屏画面，才用 qq_computer 的 action:"screenshot" 并带 request，自动回传一张，不另回文字。只问功能、谈别的设备、撤回、转发给别人都不能截。request 必须从本人本条消息逐字摘录，不能补词。'
         : '本条不是可单独核验的实时好友文字，不能凭此截图、用前台控件或回传文件。') +
       '查公开资料用 qq_public_web；先查再读本机文件。处理刚发的资料先 list 用 source=qq 取 id，再传 ids。制表用 table，实验用 experiment，写文档用 report，核对 Office 或导出 PDF 加 office=true。明确索取成品才用 artifact 带 request。' +
       '截图、处理文件、问状态都无需交出键鼠。只说实际做到哪步，受阻时直说原因和能怎么处理。不用终端，不贴路径、内部编号或回执。\n'
@@ -463,8 +466,8 @@ export class ComputerTools {
     }
   }
 
-  // Bind the model's plan to a fresh observation in this very turn. An
-  // inspection, old button id or a name from chat never authorizes a press.
+  // Only the model's selection against a fresh operate result can resolve
+  // a control. No lookup is ever performed on the user's message.
   skyStep(record, args) {
     const {intent,app,request,button} = args
     const previous = record.skyButtons
@@ -473,42 +476,60 @@ export class ComputerTools {
     if (!freshText(record.binding) || age < -3000 || age > 180_000 || record.claimedInput?.lateReplyText?.size)
       return refusal('unavailable','fresh_window_request_required')
     if (intent==='press') {
-      if (Object.keys(args).length!==2 || !previous?.has(button)) return failure('observation_required')
-      return {action:'press',button:previous.get(button)}
+      if (!previous && !record.computerWindow && record.binding.drive &&
+          !record.computerExternalInput && !record.computerUsedMaterials &&
+          !directive(record,record.binding.directRequest,'operate')) {
+        return {ok:false,code:'observation_required',next:'还没有按键。窗口还没观察，这一步只支持查看。目标明确就选 operate 获取现在的按钮，再根据结果决定要不要操作。',
+          executed:false,available_intents:['inspect','operate']}
+      }
+      if (!previous || typeof button !== 'string' ||
+          Object.keys(args).some(k=>!['intent','button','app'].includes(k) && !(k==='request' && request==='')) ||
+          (app!==undefined && app!==previous.app) ||
+          (previous.step!=null && previous.step+1!==record.leisureStep)) return failure('observation_required')
+      const id = previous.refs.get(button)
+      return id ? {action:'press',button:id} : failure('observation_required')
     }
     if (!['inspect','operate'].includes(intent) || Object.keys(args).some(k=>!['intent','app','request'].includes(k)) ||
         (app!==undefined && !skyParams.app.enum.includes(app))) return failure('unsupported_application')
-    // The original event already binds this tool to a single fresh, direct owner turn.
-    // Do not make the model retype the user's words just to inspect handed-off
-    // controls. With external material in context require separate grounding.
-    const implicit = request===undefined && !record.computerExternalInput && !record.computerUsedMaterials
+    // A transport can serialize an omitted optional string as "". Rely on
+    // the bound owner event only until the model reads external material.
+    const implicit = (request===undefined || request==='') && !record.computerExternalInput && !record.computerUsedMaterials
     const reason = directive(record,implicit ? record.binding.directRequest : request,intent)
     if (reason) return refusal(reason,'fresh_window_request_required')
     return {action:'observe',...(app && {app})}
   }
 
-  skyResult(record, intent, result) {
+  skyResult(record, intent, result, issuedStep) {
     if (!result.ok || result.status!=='done') return result
     const pressed = intent==='press'
     if (pressed && result.data?.observed_after!==true)
       return {...result,next:'有按键回执，未核实界面变化。需要看当前控件时用 inspect 或 operate，不要重复刚才的按键。'}
     const buttons = result.data?.buttons
-    if (!Array.isArray(buttons) || buttons.some(b=>typeof b.name!=='string' || !/^[a-f0-9]{32}$/.test(b.id)))
+    if (!Array.isArray(buttons) || buttons.some(b=>typeof b?.name!=='string' || !b.name.trim() ||
+        !/^[a-f0-9]{32}$/.test(b.id)) || new Set(buttons.map(b=>b.id)).size!==buttons.length)
       return failure('application_failed')
-    const choose = (intent==='operate' || pressed) && buttons.length>0
+    const adjacent = record.binding.drive && Number.isSafeInteger(issuedStep) && issuedStep>0 && issuedStep===record.leisureStep
+    const choose = (intent==='operate' || pressed) && (!record.binding.drive || adjacent)
     const view = hash(record.binding.messageId,record.computerCalls.size,result.step).slice(0,6)
     const refs = new Map()
+    const counts = new Map()
+    for (const {name} of buttons) counts.set(name,(counts.get(name)||0)+1)
     const shown = buttons.map(({id,name},i)=>{
+      if (!choose || counts.get(name)!==1 || /^[a-f0-9]{6}-\d+$/.test(name)) return {name}
       const ref = view+'-'+(i+1)
       refs.set(ref,id)
-      return choose ? {name,id:ref} : {name}
+      if (!adjacent) return {name,id:ref}
+      refs.set(name,id)
+      return {button:name,id:ref}
     })
-    if (choose) record.skyButtons = refs
+    if (refs.size) record.skyButtons = {refs,app:result.data.application,step:adjacent ? issuedStep : null}
     return {...result,data:{application:result.data.application,buttons:shown,
         ...(pressed && {invoked:result.data.invoked,observed_after:true})},
-      next:pressed ? '已调用按钮，以下是重新观察到的控件。根据委托决定结束还是用新 id 继续，不能据此声称看到了计算结果或文档内容。'
-        : choose ? '已读取窗口，尚未点击。按本人目标选唯一对应的按钮，用 qq_opensky({intent:"press",button:"返回的id"})。没有合适按钮就说明，别猜。'
-        : buttons.length ? '只查看了可用按钮，没有点击。' : '没有找到允许操作的按钮。'}
+      next:(pressed ? '已按下一个按钮并刷新控件。不能据此声称看到了计算结果或文档内容。' : '') +
+        (refs.size ? (adjacent
+          ? '对照目标选择一个确实可用的按钮，intent 填 press，button 填上面唯一对应的按钮名称，需完全一致。没有合适的或目标不明确就停。'
+          : '按目标选择唯一对应的按钮，press 只填刚返回的按钮 id。')
+          : intent==='inspect' ? '只查看，没有点击。' : '当前没有可以直接按下的唯一控件。')}
   }
 
   async execute(tool, args, exec) {
@@ -568,8 +589,9 @@ export class ComputerTools {
     }
     if (after && step.action === 'report') record.clipReportAttempted = true
     record.computerBusy = true
+    const issuedStep = record.leisureStep
     const promise = this.invoke(local ? 'qq_computer' : tool,step,exec,record,local)
-      .then(result=>sky ? this.skyResult(record,args.intent,result) : result)
+      .then(result=>sky ? this.skyResult(record,args.intent,result,issuedStep) : result)
       .catch(() => failure(step.action==='press' ? 'press_unconfirmed_no_retry' : 'task_interrupted_check_results'))
       .then(result=>{
         const evidence = local && windowEvidence(step,result)

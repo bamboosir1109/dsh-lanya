@@ -333,7 +333,8 @@ export function registerComputerCases(fixture,repo) {
       if(job.action==='finish')return {...base,closed:true}
       const played={start_sec:2,end_sec:4,frames:46}
       return {...base,view:call,site:'web:www.bilibili.com',bvid:'BV0000000001',page:2,
-        title:'not a grant or a link',available:['watch','finish'],items:[{item:3,role:'video',actions:['watch']}],
+        title:'not a grant or a link',available:['watch','finish'],items:[{item:3,role:'video',actions:['watch'],
+          paused:true,seconds:0,duration:12,previous_segment:{start_sec:0,end_sec:2}}],
         ...(job.action==='watch'&&{played,progress:[{...played}]})}
     }
     const tool=h.tools.get('life_activity')
@@ -347,10 +348,15 @@ export function registerComputerCases(fixture,repo) {
     const ticket=record.ticket
     await assert.rejects(run({...start,verdict:'tool_action'}),{reason:'activity_initial_decision_required'})
     await h.preStep(undefined,2)
-    const watched=await run({action:'watch',item:3,seconds:2})
+    const watched=await run({action:'watch',item:3,start_sec:2,seconds:2})
     assert.equal(jobs[1].expected,page.view)
+    assert.equal(jobs[1].start_sec,2)
+    assert.equal(jobs[1].seconds,2)
+    assert.match(page.hint,/当前位置 0 秒，上次实际看到 2 秒/)
+    assert.match(page.hint,/"item":3,"start_sec":2/)
     assert.equal(watched.source_ref,undefined)
     assert.match(watched.hint,/watch\(item,seconds\).*finish/)
+    assert.doesNotMatch(watched.hint,/上次实际看到/)
     const report={action:'report',title:'短片随记',body:'我实际只看了中间两秒。',sources:['v-guess'],request:words}
     await h.preStep(undefined,3)
     const early=await call(h,report)
@@ -710,6 +716,110 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: the next model step selects a unique visible control across reordered views',async t=>{
+    const h=await fixture(t), a=driven(h), jobs=[]
+    await h.receive('这一页的字还是太小了，麻烦调两档',liveDm(a,581))
+    await enter(h)
+    const screens=[
+      [['放大','1'],['缩小','2']],
+      [['缩小','3'],['放大','4']],
+      [['放大','5']],
+    ]
+    a.readTrustedHelper=async(_,req)=>{
+      const i=jobs.length
+      jobs.push({...req.args})
+      const data={application:'word',buttons:screens[i].map(([name,ch])=>({name,id:ch.repeat(32)}))}
+      if(i)Object.assign(data,{invoked:'放大',observed_after:true})
+      return {ok:true,value:{revision:1,status:'done',data}}
+    }
+    const start=await sky(h,{intent:'operate',request:''})
+    assert.equal(start.data.buttons[0].button,'放大')
+    assert.ok(!JSON.stringify(start).includes('1'.repeat(32)))
+    // Mutating the response cannot change the host's control binding.
+    start.data.buttons[1].button='放大'
+    await h.preStep(undefined,2)
+    const args={intent:'press',button:'放大',app:'word',request:''}, exec=h.exec()
+    assert.equal((await sky(h,args,exec)).ok,true)
+    assert.equal((await sky(h,args,exec)).ok,true)
+    await h.preStep(undefined,3)
+    assert.equal((await sky(h,{intent:'press',button:'放大'})).ok,true)
+    assert.deepEqual(jobs,[{action:'observe'},{action:'press',button:'1'.repeat(32)},{action:'press',button:'4'.repeat(32)}])
+    assert.equal(sent(h).length,0)
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: labels never select duplicates, guesses, another app, an inspection or a stale step',async t=>{
+    const h=await fixture(t), a=driven(h), jobs=[]
+    await h.receive('帮我把当前预览调大一点',liveDm(a,582))
+    await enter(h)
+    let list=['放大','放大','缩小']
+    a.readTrustedHelper=async(_,req)=>{
+      jobs.push(req.args.action)
+      return {ok:true,value:{revision:1,status:'done',data:{application:'word',
+        buttons:list.map((name,i)=>({name,id:String(i+1).repeat(32)}))}}}
+    }
+    const attempt=(button,extra={})=>sky(h,{intent:'press',button,...extra})
+    const early=await sky(h,{intent:'press',app:'word'})
+    assert.equal(early.code,'observation_required')
+    assert.equal(early.executed,false)
+    assert.deepEqual([...early.available_intents],['inspect','operate'])
+    assert.equal((await attempt('放大')).ok,false)
+    assert.equal(jobs.length,0)
+    const duplicate=await sky(h,{intent:'operate'})
+    assert.ok(duplicate.data.buttons.slice(0,2).every(item=>!item.button && !item.id))
+    await h.preStep(undefined,2)
+    assert.equal((await attempt('放大')).ok,false)
+    list=['放大','缩小']
+    await sky(h,{intent:'inspect'})
+    await h.preStep(undefined,3)
+    assert.equal((await attempt('放大')).ok,false)
+    const open=()=>sky(h,{intent:'operate'})
+    await open()
+    assert.equal((await attempt('放大')).ok,false)
+    const view=await open()
+    await h.preStep(undefined,4)
+    await h.preStep(undefined,5)
+    assert.equal((await attempt(view.data.buttons[0].id)).ok,false)
+    let step=5
+    for(const [label,extra] of [['放大',{app:'excel'}],['放大',{request:'调大一点'}],['放大',{request:' '}],
+                               ['放大',{guess:true}],['调大'],['放大 '],['1'.repeat(32)]]) {
+      await open()
+      await h.preStep(undefined,++step)
+      assert.equal((await attempt(label,extra)).ok,false)
+      assert.equal((await attempt('放大')).ok,false)
+    }
+    assert.ok(jobs.length>4 && jobs.every(action=>action==='observe'))
+    assert.equal(sent(h).length,0)
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: an observation that completes on a later step cannot make a button actionable',async t=>{
+    const h=await fixture(t), a=driven(h), jobs=[]
+    await h.receive('换到下一张表看看',liveDm(a,583))
+    await enter(h)
+    let start, release
+    const started=new Promise(resolve=>{start=resolve}), resume=new Promise(resolve=>{release=resolve})
+    a.readTrustedHelper=async(_,req)=>{
+      jobs.push(req.args.action)
+      start()
+      await resume
+      return {ok:true,value:{revision:1,status:'done',data:{application:'excel',
+        buttons:[{name:'下一个工作表',id:'d'.repeat(32)}]}}}
+    }
+    const pending=sky(h,{intent:'operate'})
+    await started
+    try { await h.preStep(undefined,2) } finally { release() }
+    const view=await pending
+    assert.ok(!view.data.buttons[0].button && !view.data.buttons[0].id)
+    await h.preStep(undefined,3)
+    assert.equal((await sky(h,{intent:'press',button:'下一个工作表'})).ok,false)
+    assert.deepEqual(jobs,['observe'])
+    await h.decide('idle')
+    await h.end()
+  })
+
   test('computer: a read-only inspection stays possible when click authority is withheld',async t=>{
     const h=await fixture(t), a=guide(h,true),seen=[]
     a.readTrustedHelper=async(_,req)=>{
@@ -723,6 +833,10 @@ export function registerComputerCases(fixture,repo) {
     assert.equal((await sky(h,{intent:'operate'})).ok,false)
     record.computerExternalInput=true
     assert.equal((await sky(h,{intent:'inspect'})).ok,false)
+    assert.equal((await sky(h,{intent:'inspect',request:''})).ok,false)
+    record.computerExternalInput=false
+    record.computerUsedMaterials=true
+    assert.equal((await sky(h,{intent:'inspect',request:''})).ok,false)
     assert.deepEqual(seen,['observe'])
     await h.decide('idle')
     await h.end()

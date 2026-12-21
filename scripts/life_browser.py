@@ -102,11 +102,30 @@ def recent_clips(lease, rows, now):
     return video_history({"activity": [r for r in rows if same_plan(lease, r)]}, now)
 
 
+def video_options(lease, rows, now):
+    clips = recent_clips(lease, rows, now)
+    for clip in clips:
+        clip["url"] = f"https://www.bilibili.com/video/{clip['bvid']}/?p={clip['page']}"
+    return clips
+
+
 def player_context(lease, result):
     """Previous playback can inform a choice, never change the live player or prove a new watch."""
     if (result.get("kind") != "web" or result.get("site") != "web:www.bilibili.com"
-            or not result.get("bvid") or not result.get("page") or not result.get("view")
-            or result.get("status") not in (None, "observed")):
+            or not result.get("view") or result.get("status") not in (None, "observed")):
+        return result
+    if not result.get("bvid"):
+        # Direct chats skip activity history. Only look up clips when the agent
+        # actually visits or inspects the public site, never on every message.
+        if lease.job["action"] in ("browse", "observe") and not result.get("played"):
+            try:
+                clips = video_options(lease, browser_records(lease), lease.store.now())
+            except sqlite3.Error:
+                return result
+            if clips:
+                return dict(result, recent_video_segments=clips)
+        return result
+    if not result.get("page"):
         return result
     items = result.get("items", [])
     players = [i for i in items if i.get("role") == "video"]
@@ -136,12 +155,7 @@ def player_context(lease, result):
     if not history or not 0 < history[0]["end_sec"] < player["duration"]:
         return current
     start, end = history[0]["start_sec"], history[0]["end_sec"]
-    info = dict(start_sec=start, end_sec=end)
-    if abs(end-player["seconds"]) > .25:
-        info["hint"] = (f"上次实际看了 {start} 到 {end} 秒。现在停在 {player['seconds']} 秒。"
-                        f"如果想接上次的位置，可以选 seek，item 填 {player['item']}，seconds 填 {end}。"
-                        "watch 从当前位置播放。跳转后要重新看画面。")
-    annotated["previous_segment"] = info
+    annotated["previous_segment"] = dict(start_sec=start, end_sec=end)
     return current
 
 
@@ -163,9 +177,7 @@ def when_closed(lease, code="no_active_view"):
                             highest=max(game["board"])))
         if len(options) == 3:
             break
-    videos = recent_clips(lease, rows, now)
-    for clip in videos:
-        clip["url"] = f"https://www.bilibili.com/video/{clip['bvid']}/?p={clip['page']}"
+    videos = video_options(lease, rows, now)
     hint = "当前没有打开的页面。重复查看空页面不会恢复进度。"
     if code != "no_active_view":
         hint += "上次的编号已不可用。"

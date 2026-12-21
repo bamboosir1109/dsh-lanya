@@ -182,6 +182,41 @@ class ContinuationTest(unittest.TestCase):
         self.now += 7 * 86400000
         self.assertEqual(view()["recent_video_segments"], [])
 
+    def test_live_chat_can_find_a_missing_video_after_opening_the_public_homepage(self):
+        self.watch("clip")
+        self.watch("bound", linked=True, bvid="BV9999999999")
+        self.watch("foreign", actor=self.actor("another"), bvid="BV0000000000")
+        with patch.object(self.store, "snapshot", side_effect=AssertionError("chat must not load history")):
+            menu = guide(self.store, full=False)
+        self.assertIn("observe", menu["revisit"])
+        self.assertNotIn("recent_video_segments", menu)
+        self.assertNotIn("BV1234567890", str(menu))
+        lease = self.operation("new", "browse")
+        fresh = dict(kind="web", view=key("home"), site="web:www.bilibili.com",
+                     available=["scroll","click"], items=[dict(role="link", item=3)])
+        for action in ("browse", "observe"):
+            lease.job["action"] = action
+            page = player_context(lease, fresh)
+            [video] = page["recent_video_segments"]
+            self.assertEqual(video["url"], "https://www.bilibili.com/video/BV1234567890/?p=2")
+            self.assertEqual(video["end_sec"], 3.2)
+            self.assertTrue(video["untrusted"])
+            self.assertNotIn("view", video)
+            self.assertNotIn("played", page)
+            self.assertEqual(page["items"], fresh["items"])
+            self.assertEqual(page["available"], fresh["available"])
+            self.assertNotIn("recent_video_segments", fresh)
+        for more in (dict(view=None), dict(status="blocked"), dict(site="web:search.bilibili.com"),
+                     dict(site="web:example.org"), dict(played={"frames":20})):
+            self.assertNotIn("recent_video_segments", player_context(lease, dict(fresh, **more)))
+        with patch("life_browser.browser_records", side_effect=AssertionError("not an entry point")):
+            for action in ("scroll","watch","type","seek","enter","finish"):
+                lease.job["action"] = action
+                self.assertIs(player_context(lease, fresh), fresh)
+        lease.job["action"] = "observe"
+        self.now += 7 * 86400000
+        self.assertIs(player_context(lease, fresh), fresh)
+
     def test_player_context_depends_on_exact_observation_and_not_menu_rank(self):
         self.watch("original")
         for i in range(4):
@@ -191,7 +226,9 @@ class ContinuationTest(unittest.TestCase):
         current = dict(kind="web", site="web:www.bilibili.com", view=key("new"), bvid="BV1234567890", page=2,
                        items=[dict(role="link", item=1), player], available=["watch","seek","finish"])
         shown = player_context(lease, current)
-        self.assertEqual(shown["items"][1]["previous_segment"]["end_sec"], 3.2)
+        segment = shown["items"][1]["previous_segment"]
+        self.assertEqual(segment, {"start_sec":2, "end_sec":3.2})
+        self.assertNotIn("start_sec", shown["items"][1]["controls"]["watch"])
         controls = shown["items"][1]["controls"]
         self.assertEqual(set(controls), {"watch","seek"})
         for action, form in controls.items():

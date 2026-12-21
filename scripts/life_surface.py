@@ -17,7 +17,7 @@ SECTIONS = re.compile(r"/v/popular(?:/(?:all|rank|weekly|history))?/?")
 SEARCH_TERMS = re.compile(r"[\u3400-\u9fffA-Za-z0-9 ·《》、，。！？（）\-.,!?]{1,64}")
 ACTIONS = {
     "browse": ("url",), "click": ("expected", "item"), "type": ("expected", "item", "text"),
-    "enter": ("expected", "item"), "watch": ("expected", "item", "seconds"),
+    "enter": ("expected", "item"), "watch": ("expected", "item", "seconds", "start_sec"),
     "seek": ("expected", "item", "seconds"), "back": ("expected",),
     "finish": ("expected",), "scroll": ("expected", "direction"),
 }
@@ -123,6 +123,9 @@ def check_action(job):
         secs = job.get("seconds")
         need(type(secs) in (float,int) and ((1<=secs<=10) if action=="watch" else (0<=secs<=86400)),
              "invalid_time")
+    if "start_sec" in job:
+        position = job["start_sec"]
+        need(action=="watch" and type(position) in (float,int) and 0<=position<=86400, "invalid_time")
     if action == "scroll":
         need(job.get("direction","down") in ("up","down"), "invalid_direction")
 
@@ -370,15 +373,24 @@ class WebSurface:
         element,before,_ = self.selected(job,"video")
         secs = job["seconds"]
         need(before.get("duration") and before["paused"] and before["ready"]>=2,"media_not_ready")
-        if job["action"]=="seek":
-            need(secs < before["duration"],"invalid_time")
+        positioning = job["action"] == "seek"
+        target = secs if positioning else job.get("start_sec")
+        if target is not None:
+            need(target < before["duration"], "invalid_time")
             lease.before()
-            element.evaluate("(v,t)=>{v.currentTime=t}",secs)
+            element.evaluate("(v,t)=>{v.currentTime=t}",target)
             self.page.wait_for_function("v=>!v.seeking && v.readyState>=2",arg=element,timeout=4200)
-            after = element.evaluate(INSPECT)
-            need(after and after["paused"] and abs(after["seconds"]-secs)<.4,"seek_unconfirmed")
-            lease.verified()
-            return None, []
+            self.check_page()
+            positioned = element.evaluate(INSPECT)
+            need(positioned and positioned["paused"] and positioned["ready"]>=2 and
+                 positioned["duration"]==before["duration"] and abs(positioned["seconds"]-target)<.4,
+                 "seek_unconfirmed")
+            if positioning:
+                lease.verified()
+                return None, []
+            # A jump contributes neither frames nor time. Check the lease
+            # again before playback in case the user stopped mid-seek.
+            before = positioned
         lease.before()
         start = time.monotonic()
         captions, sample_at = [], start

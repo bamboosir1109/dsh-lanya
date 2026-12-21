@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.324 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.325 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,11 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.324 开发预览** · 说清想要的结果即可。隔了一会儿想接着看视频或玩游戏，可以直接说「刚才那个还没看完」或「上次那局怎么样了」。她能[找回实际进度](docs/LEISURE.md#续玩与故障恢复)，根据新画面决定下一步。主模型结合上下文选择工具，每做一步都看最新结果，再决定继续、改做法或停下。交出 Word 窗口后说「这一页字太小了，帮我调大一点」，她可以从真实控件里选放大。看 B 站时，她自己挑片、搜索和控制播放。宿主帮她记住刚看到的页面，紧接着就能选上面的链接。控制台分开显示浏览过的页面与实测播放区间。本人私聊还可以请她把看过的片段[写成带来源的文档](docs/COMPUTER.md#从公开视频整理文档)。
+> **v1.4.0-dev.325 开发预览** · 直接说想做的事。主模型结合对话和最新画面选工具，每做一步都看结果，再决定继续、换做法或停下。
+>
+> 交出 Word 窗口后说「这页字太小了，帮我调大一点」，她可以从当前可用的按钮里选「放大」。如果只是讨论怎么翻译这句话，就应该直接聊。
+>
+> 看 B 站时，她自己挑片和控制播放。说「刚才那个还没看完」，她可以在打开浏览器后[找回上次的播放位置](docs/LEISURE.md#续玩与故障恢复)。控制台区分打开页面和实际播放。本人私聊还可以请她把看过的片段[整理成带来源的文档](docs/COMPUTER.md#从公开视频整理文档)。
 >
 > 在[电脑工具](docs/COMPUTER.md)里一键安装 OpenSky 的 Windows 组件和离线 Python 环境。主 QQ 可以私聊委托她整理资料、做实验、用 Excel 复核、写报告。[主屏截图](docs/COMPUTER.md#主屏截图)默认关闭。请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >

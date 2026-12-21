@@ -80,14 +80,36 @@ class BoundaryTest(unittest.TestCase):
         for bad in [job('click',selector='video'),job('click',item=-1),job('click',item=True),
                     job('watch',item=0,seconds=11),job('watch',item=0,seconds=False),
                     job('seek',item=0,seconds=float('nan')),job('type',item=1,text='https://other.test'),
+                    job('watch',item=0,start_sec=2),job('seek',item=0,seconds=1,start_sec=2),
+                    *(job('watch',item=0,seconds=2,start_sec=v) for v in
+                      [None,'1',True,-1,86401,float('nan'),float('inf')]),
                     job('type',item=1,text='password'),job('type',item=1,text='123456'),
                     job('type',item=1,text='词\n'),job('scroll',direction='left'),
                     job('play',steps=4,direction='right'),job('script',code='fixture')]:
             with self.subTest(job=bad), self.assertRaises(LifeError):
                 validate(bad)
         for good in [job('watch',item=1,seconds=1.5),job('type',item=0,text='山顶的云'),
+                     job('watch',item=0,seconds=2,start_sec=0),job('watch',item=4,seconds=1,start_sec=3.5),
                      job('scroll',direction='up'),job('finish'),job('back')]:
             validate(good)
+
+    def test_positioned_watch_rechecks_page_player_and_lease_before_playing(self):
+        initial=dict(seconds=0,frames=4,duration=10,paused=True,ready=3)
+        after=dict(initial,seconds=3,frames=20)
+        for reason in ('invalid_time','private_page','seek_unconfirmed','caller_left'):
+            with self.subTest(reason=reason):
+                web,lease,video=Mock(),Mock(),Mock()
+                web.selected.return_value=video,initial,None
+                lease.job=dict(action='watch',seconds=2,start_sec=10 if reason=='invalid_time' else 3)
+                if reason=='private_page':
+                    web.check_page.side_effect=LifeError(reason)
+                if reason=='caller_left':
+                    lease.before.side_effect=[None,LifeError(reason)]
+                video.evaluate.side_effect=[None,dict(after,duration=12) if reason=='seek_unconfirmed' else after]
+                with self.assertRaisesRegex(LifeError,reason):
+                    WebSurface.media(web,lease)
+                self.assertEqual(video.evaluate.call_count,dict(invalid_time=0,private_page=1).get(reason,2))
+                lease.verified.assert_not_called()
 
     def test_frames_and_elapsed_time_are_both_required(self):
         before=dict(duration=80,seconds=2,frames=5,paused=True)
@@ -271,8 +293,19 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(saved[0]['end_sec'],played['played']['end_sec'])
         self.assertTrue(saved[0]['untrusted'])
         self.assertNotIn('recent_video_segments',guide(self.store,full=False))
-        self.assertNotIn('played',self.call('observe'))
-        self.assertEqual(self.call('watch',seek,item=0,seconds=1)['code'],'stale_view')
+        observed=self.call('observe')
+        self.assertNotIn('played',observed)
+        again=self.call('watch',observed,item=0,start_sec=0.25,seconds=1)
+        self.assertEqual(again['status'],'observed',again.get('code'))
+        interval=again['played']
+        self.assertAlmostEqual(interval['start_sec'],0.25,delta=.15)
+        self.assertAlmostEqual(interval['end_sec'],1.25,delta=.3)
+        self.assertGreater(interval['frames'],0)
+        self.assertTrue(again['items'][0]['paused'])
+        self.assertEqual(again['progress'],[interval])
+        saved=guide(self.store,full=True)['recent_video_segments']
+        self.assertEqual(saved[0]['end_sec'],interval['end_sec'])
+        self.assertEqual(self.call('watch',seek,item=0,start_sec=0,seconds=1)['code'],'stale_view')
         self.store.now=lambda:12*3600000+120000
         later=guide(self.store,full=True)
         self.assertEqual(later['recent_video_segments'],saved)
