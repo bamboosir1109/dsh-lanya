@@ -15,7 +15,7 @@ from life_state import LifeError, Store, key
 from life_brief import guide
 from life_guard import Lease
 from life_reader import Article, fetch, public_url, public_addresses
-from life_browser import Browser, assets
+from life_browser import Browser, assets, player_context
 from life_board import choices, verify_move
 
 
@@ -66,6 +66,204 @@ class ReaderTest(unittest.TestCase):
             verify_move(old, "down", dict(moves=1, score=4, board=[4,2]+[0]*14))
         self.assertEqual(verify_move(old, "up", dict(moves=1, score=4, board=[4,2]+[0]*14))["moves"],1)
         self.assertEqual(choices([2,2,4,4]+[0]*12)["right"],dict(board=[0,0,4,8]+[0]*12,gained=12))
+
+
+class ContinuationTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        self.now = 12 * 3600000
+        self.store = self.actor("one")
+        self.browser = Browser(self.data)
+        self.addCleanup(self.browser.close)
+
+    def actor(self, name):
+        store = Store(self.data, key("owner", name), now=lambda: self.now)
+        store.manage(dict(action="switch", revision=0, feature="browser", enabled=True))
+        return store
+
+    def operation(self, episode, action, *, actor=None, linked=False):
+        store = actor or self.store
+        uid = os.urandom(16).hex()
+        store.begin(uid, "browser", action, key(episode), key("run", episode))
+        store.check(uid, True)
+        return Lease(store, uid, {"caller":os.getpid(), "job":{"action":action}, "linked":linked},
+                     parent_alive=lambda _:True, budget_check=lambda:None)
+
+    def save(self, episode, **options):
+        lease = self.operation(episode, "start_game", **options)
+        board, game = [2, 2]+[0]*14, key("board", episode)
+        proof = key(lease.store.actor, lease.uid, game, board, 0, 0)
+        lease.bind(target="2048", game=game, board=board, moves=0, score=0, save=proof)
+        return lease.run(lambda _: {})["receipt"]
+
+    def offered(self, episode="fresh", **options):
+        result = self.operation(episode, "observe", **options).run(self.browser.handle)
+        self.assertEqual(result["code"], "no_active_view")
+        self.assertEqual(result["status"], "unavailable")
+        self.assertIs(result["executed"], False)
+        self.assertEqual(result["progress"], [])
+        self.assertIsNone(self.browser.page)
+        self.assertIsNone(self.browser.driver)
+        for option in result["resume_options"]:
+            self.assertEqual(set(option), {"resume","moves","score","highest"})
+        return [option["resume"] for option in result["resume_options"]]
+
+    def test_empty_browser_offers_only_same_actor_and_same_plan(self):
+        self.assertEqual(self.offered(), [])
+        item = self.save("loose")
+        plan = self.save("a", linked=True)
+        self.save("b", linked=True)
+        self.save("foreign", actor=self.actor("two"))
+        self.assertEqual(self.offered(), [item])
+        self.assertEqual(self.offered("a", linked=True), [plan])
+        self.assertEqual(self.offered("unknown", linked=True), [])
+        self.now += 7 * 86400000
+        self.assertEqual(self.offered(), [])
+        self.assertEqual(self.offered("a", linked=True), [])
+
+    def test_finished_uncertain_corrupt_and_unclaimed_steps(self):
+        safe = self.save("safe")
+        held = self.operation("safe", "play")
+        self.store.finish(held.uid, "cancelled", "paused", {"unclaimed": True})
+        self.save("closed")
+        self.operation("closed", "finish").run(lambda _: {"closed":True})
+        self.save("in-flight")
+        self.operation("in-flight", "play")
+        self.store.interrupt(key("run", "in-flight"))
+        bad = self.save("damaged")
+        with self.store.connect(True) as db:
+            db.execute("UPDATE operations SET summary=json_set(summary,'$.moves',3) WHERE id=?", (bad,))
+        self.assertEqual(self.offered(), [safe])
+        self.assertEqual(self.offered(), [safe])
+
+    def watch(self, episode, *, bvid="BV1234567890", linked=False, seen=True, actor=None, frames=36):
+        recorded = self.operation(episode, "watch", actor=actor, linked=linked)
+        measured = dict(start_sec=2, end_sec=3.2, frames=frames)
+        recorded.bind(surface="web", target="web:www.bilibili.com", bvid=bvid, page=2,
+                      title="Video title", played=measured)
+        if seen:
+            recorded.verified(measured)
+        return recorded.run(lambda _: {})["receipt"]
+
+    def test_inactive_browser_separates_public_history_from_view_or_playback(self):
+        exact = self.watch("clip")
+        self.watch("only-seek", bvid="BV0000000002", seen=False)
+        self.watch("invalid", bvid="BV0000000003", frames=0)
+        self.watch("bad-site", bvid="https://example.org/")
+        self.watch("foreign", bvid="BV0000000004", actor=self.actor("other"))
+        self.watch("plan", bvid="BV0000000005", linked=True)
+
+        def view(plan=None, resume=None):
+            lease = self.operation(plan or "clip", "observe", linked=bool(plan))
+            lease.resume = resume
+            result = lease.run(self.browser.handle)
+            self.assertFalse(result["executed"])
+            self.assertFalse(result["progress"])
+            self.assertEqual(result["resume_options"], [])
+            for k in ("view", "file", "played", "controls"):
+                self.assertNotIn(k, result)
+            self.assertIsNone(self.browser.driver)
+            return result
+
+        blank = view()
+        self.assertEqual(blank["code"], "no_active_view")
+        [segment] = blank["recent_video_segments"]
+        self.assertEqual(segment["url"], "https://www.bilibili.com/video/BV1234567890/?p=2")
+        self.assertIs(segment["untrusted"], True)
+        self.assertEqual(segment["end_sec"], 3.2)
+        self.assertEqual(view("plan")["recent_video_segments"][0]["bvid"], "BV0000000005")
+        self.assertEqual(view("other-plan")["recent_video_segments"], [])
+        self.now += 120000
+        expired = view(resume=exact)
+        self.assertEqual(expired["code"], "save_unavailable")
+        self.assertEqual(expired["recent_video_segments"], [segment])
+        self.now += 7 * 86400000
+        self.assertEqual(view()["recent_video_segments"], [])
+
+    def test_player_context_depends_on_exact_observation_and_not_menu_rank(self):
+        self.watch("original")
+        for i in range(4):
+            self.watch("later"+str(i), bvid=f"BV000000000{i}")
+        lease = self.operation("new", "browse")
+        player = dict(role="video", item=3, seconds=0, duration=8, actions=["watch","seek"])
+        current = dict(kind="web", site="web:www.bilibili.com", view=key("new"), bvid="BV1234567890", page=2,
+                       items=[dict(role="link", item=1), player], available=["watch","seek","finish"])
+        shown = player_context(lease, current)
+        self.assertEqual(shown["items"][1]["previous_segment"]["end_sec"], 3.2)
+        controls = shown["items"][1]["controls"]
+        self.assertEqual(set(controls), {"watch","seek"})
+        for action, form in controls.items():
+            self.assertEqual(set(form), {"device","action","item","seconds"})
+            self.assertEqual((form["device"], form["action"], form["item"]), ("browser", action, 3))
+            self.assertIsInstance(form["seconds"], str)  # No duration chosen by the tool.
+        self.assertNotIn("last_action", shown["items"][1])
+        self.assertNotIn("previous_segment", player)
+        self.assertNotIn("played", shown)
+        self.assertEqual(shown["available"], current["available"])
+        for changes in (dict(status="blocked"), dict(page=1), dict(bvid="BV0987654321"),
+                        dict(site="web:example.org"), dict(view=None), dict(items=[player, player]),
+                        dict(items=[dict(player, duration=3)]), dict(items=[dict(player, actions=[])]),
+                        dict(played={"end_sec":3})):
+            test = dict(current, **changes)
+            self.assertTrue(all("previous_segment" not in i for i in player_context(lease, test)["items"]))
+        for action in ("seek", "watch"):
+            lease.job["action"] = action
+            visible = player_context(lease, current)["items"][1]
+            self.assertEqual(visible["controls"], controls)
+            if action == "seek":
+                self.assertEqual(visible["last_action"]["played_sec"], 0)
+            else:
+                self.assertNotIn("last_action", visible)
+            self.assertNotIn("previous_segment", visible)
+        lease.job["action"] = "observe"
+        self.now += 7 * 86400000
+        self.assertNotIn("previous_segment", player_context(lease, current)["items"][1])
+
+    def test_playback_hint_cannot_cross_plans_or_destroy_current_view(self):
+        import sqlite3
+        self.watch("plan", linked=True)
+        current = dict(kind="web", site="web:www.bilibili.com", view=key("now"), bvid="BV1234567890", page=2,
+                       items=[dict(role="video", item=0, seconds=3.2, duration=6, actions=["watch","seek"])])
+        for episode, linked in (("other",False), ("other",True), ("plan",True)):
+            lease = self.operation(episode, "observe", linked=linked)
+            shown = player_context(lease, current)
+            segment = shown["items"][0].get("previous_segment")
+            self.assertEqual(segment, {"start_sec":2, "end_sec":3.2} if episode == "plan" else None)
+            with patch("life_browser.browser_records", side_effect=sqlite3.OperationalError):
+                observation = player_context(lease, current)
+            self.assertEqual(observation["view"], current["view"])
+            self.assertNotIn("previous_segment", observation["items"][0])
+            self.assertEqual(observation["items"][0]["item"], 0)
+            lease.run(lambda _: {})
+
+    def test_unreadable_row_does_not_revive_a_save_or_hide_other_games(self):
+        other = self.save("keep")
+        self.save("damaged")
+        recent = self.save("damaged")
+        with self.store.connect(True) as db:
+            db.execute("UPDATE operations SET summary=? WHERE id=?", ("{", recent))
+        self.assertEqual(self.offered(), [other])
+
+    def test_repeated_empty_observations_cannot_bury_the_saved_board(self):
+        saved = self.save("keep")
+        with self.store.connect(True) as db:
+            for i in range(70):
+                db.execute("INSERT INTO operations SELECT ?,actor,device,'observe',revision,started,expires,"
+                           "'unavailable','no_active_view','{}',finished,?,run FROM operations WHERE id=?",
+                           (key("unavailable",i), key("idle",i), saved))
+        self.assertEqual(self.offered(), [saved])
+
+    def test_choices_are_recent_first_and_not_a_default_or_authorization(self):
+        items = [self.save(str(i)) for i in range(4)]
+        self.assertEqual(self.offered(), items[-1:-4:-1])
+        self.operation("3", "finish").run(lambda _: {"closed":True})
+        request = self.operation("3", "observe")
+        request.resume = items[-1]
+        self.assertEqual(request.run(self.browser.handle)["code"], "resume_not_current")
+        self.assertEqual(self.offered(), items[-2::-1])
+        self.assertIsNone(self.browser.driver)
 
 
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "Requires local Playwright Chromium")
@@ -229,6 +427,29 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(result["code"], "device_error")
         grab.assert_called_once()
         self.assertIsNone(self.browser.view)
+
+    def test_same_live_board_in_a_later_turn_supersedes_original_even_after_finish(self):
+        first = self.choose(self.start())
+        later = self.call("observe", episode="later")
+        self.assertEqual(first["board"], later["board"])
+        active = self.call("play", episode="later", expected=later["view"], direction=later["legal"][0])
+        self.assertEqual(active["moves"], 2)
+        self.browser.close()
+
+        def offered():
+            return [n["resume"] for n in guide(self.store, full=True)["recent"] if "resume" in n]
+        self.assertEqual(offered(), [active["receipt"]])
+        blank = self.call("observe", episode="new")
+        self.assertEqual([x["resume"] for x in blank["resume_options"]], [active["receipt"]])
+        self.assertEqual(self.call("observe", resume=first["receipt"])["code"], "resume_not_current")
+        fresh = self.call("observe", episode="later", resume=active["receipt"])
+        self.assertTrue(fresh.get("restored"), fresh.get("code"))
+        for k in ("game","board","moves","score"):
+            self.assertEqual(fresh[k], active[k])
+        self.assertTrue(self.call("finish", episode="later", expected=fresh["view"])["closed"])
+        self.assertEqual(offered(), [])
+        self.assertEqual(self.call("observe", episode="new")["resume_options"], [])
+        self.assertEqual(self.call("observe", resume=first["receipt"])["code"], "resume_not_current")
 
     def test_restore_rehydrates_real_cells_without_counting_moves_or_replaying_inputs(self):
         start = self.start()

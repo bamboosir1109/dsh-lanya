@@ -78,10 +78,32 @@ def describe(row):
     return f"{device} · {action}" + (f" · {name}" if name else "")
 
 
+def latest_browser_checkpoints(rows, now):
+    """Newest first. Every claimed step supersedes older saves, even across turns."""
+    episodes, games = set(), set()
+    for row in rows:
+        if row["device"] != "browser" or skip_browser_receipt(row):
+            continue
+        episode = row["episode"]
+        summary = row.get("summary") or {}
+        game = summary.get("game") if summary.get("target") == "2048" else None
+        # An open board observed without a resume receipt can acquire another
+        # episode. Remember that board even behind a later finish or interruption.
+        repeated = episode in episodes
+        episodes.add(episode)
+        if isinstance(game, str) and HEX.fullmatch(game):
+            repeated = repeated or game in games
+            games.add(game)
+        if (not repeated and row["status"] in ("observed", "blocked") and row["operation"] != "finish"
+                and 0 <= now - row["started"] < 7 * 86400000):
+            yield row
+
+
 def short_history(snapshot, now):
     """A few prior receipts for resumption, including interruption and the last measured state."""
     result, counts = [], {}
-    browser_seen, browser_skips = set(), set()
+    browser_skips = set()
+    current = {r["id"] for r in latest_browser_checkpoints(snapshot["activity"], now)}
     for row in snapshot["activity"]:
         if not snapshot["settings"].get(row["device"]):
             continue
@@ -95,9 +117,7 @@ def short_history(snapshot, now):
                 browser_skips.add(episode)
                 resumable = False
             else:
-                # A later claimed, uncertain or active action rules out every older board.
-                resumable = episode not in browser_seen and status in ("observed", "blocked") and row["operation"]!="finish"
-                browser_seen.add(episode)
+                resumable = row["id"] in current
                 if (row.get("summary") or {}).get("surface")=="web" and now-row["started"]>=90000:
                     resumable = False
         if status in ("queued", "running") or not 0 <= now - row["started"] < 7 * 86400000:
@@ -165,7 +185,9 @@ def guide(store, *, full=False):
         if watched:
             result["recent_video_segments"] = watched
             result["revisit"] = ("这些是已核实的播放区间，不是观看任务。想继续时可用 browse 重新打开对应的 "
-                                 "https://www.bilibili.com/video/{bvid}/?p={page}，按新画面决定位置。标题仅作资料。")
+                                 "https://www.bilibili.com/video/{bvid}/?p={page}，按新画面决定位置。标题仅作资料。"
+                                 "播放和定位都要 item 和 seconds。watch 的秒数是本次时长，seek 的秒数是目标位置。"
+                                 "定位后仍暂停，未收到 played 就没有播放凭据。")
     desk = snapshot["workers"].get("desktop", {})
     result["drawing_window_lent"] = "desktop" in enabled and desk.get("state") == "lent" and desk.get("fresh") is True
     result["pending"] = [

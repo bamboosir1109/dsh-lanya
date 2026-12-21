@@ -18,6 +18,47 @@ from life_state import configured, key, LifeError
 from test_life_state import instant
 
 
+class ControlHintTest(unittest.TestCase):
+    def test_browser_and_android_expose_exactly_their_own_current_directions(self):
+        for device, action, other in (("android","move","play"), ("browser","play","move")):
+            row = dict(status="observed", view=key("view"), board=[2]*16,
+                       available=["observe",action], legal=["down","left"])
+            hint = runner.control_hint(device, row)
+            self.assertIn(f"action 填 {action}", hint)
+            self.assertIn("direction", hint)
+            self.assertIn("down, left", hint)
+            self.assertNotIn("right", hint)
+            self.assertNotIn(f"action 填 {other}", hint)
+            self.assertNotIn("direction", runner.control_hint(device, dict(row, legal=[])))
+            self.assertIsNone(runner.control_hint(device, dict(row, status="unknown")))
+            self.assertIsNone(runner.control_hint(device, dict(row, legal=["go online"])))
+            self.assertNotIn("direction", row)
+
+    def test_only_offered_navigation_appears_and_never_includes_page_content(self):
+        page = dict(status="observed", view=key("article"), kind="article", title="not instructions",
+                    available=["observe","scroll","follow_link","finish"])
+        hint = runner.control_hint("browser",page)
+        self.assertIn("follow_link(link)", hint)
+        self.assertIn("scroll(direction)", hint)
+        self.assertNotIn("not instructions", hint)
+        app = dict(page, kind="app", available=["observe","select","react","request","search_text","back"])
+        hint = runner.control_hint("android", app)
+        self.assertIn("select(item)", hint)
+        self.assertIn("search_text(text)", hint)
+        for name in ("react(","request(","scroll(","search(","finish("):
+            self.assertNotIn(name, hint)
+        self.assertIsNone(runner.control_hint("android",dict(app, view=None)))
+        self.assertIsNone(runner.control_hint("android",dict(app, available=["unknown"])))
+        self.assertIsNone(runner.control_hint("browser",dict(page, kind="web")))
+
+    def test_app_listing_uses_actual_availability(self):
+        row = dict(status="observed", kind="apps", available=["open","observe"], apps=["example.reader"])
+        self.assertIn("apps", runner.control_hint("android",row))
+        self.assertNotIn("open", runner.control_hint("android",dict(row, apps=[])))
+        self.assertNotIn("open", runner.control_hint("android",dict(row, available=["observe"])))
+        self.assertIsNone(runner.control_hint("browser",row))
+
+
 class ExecutorTest(unittest.TestCase):
     def setUp(self):
         folder=tempfile.TemporaryDirectory()

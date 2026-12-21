@@ -2,11 +2,13 @@
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import time
 
+from life_brief import latest_browser_checkpoints, video_history
 from life_guard import frame, new_view, require_view
 from life_board import choices, valid_board, verify_move
-from life_state import HEX, LifeError, key, need, ordinary, site, skip_browser_receipt
+from life_state import HEX, LifeError, key, need, ordinary, site
 from life_reader import Article, fetch
 from life_surface import WebSurface
 
@@ -41,23 +43,46 @@ def assets(directory):
 
 
 
+def browser_records(lease, receipt=None):
+    """Read a bounded menu, or check a specific receipt against all later actions."""
+    store = lease.store
+    sql = ("SELECT id,device,episode,operation,status,started,summary FROM operations "
+           "WHERE actor=? AND device='browser' AND id<>? "
+           "AND NOT (operation='observe' AND status='unavailable') ")
+    params = [store.actor, lease.uid]
+    if receipt is not None:
+        sql += ("AND rowid >= (SELECT rowid FROM operations WHERE id=? AND actor=? "
+                "AND device='browser' AND episode=?) ")
+        params.extend([receipt, store.actor, lease.row["episode"]])
+    sql += "ORDER BY rowid DESC" + (" LIMIT 64" if receipt is None else "")
+    with store.connect() as db:
+        for row in db.execute(sql, params):
+            try:
+                summary = json.loads(row["summary"])
+            except (ValueError, TypeError):
+                summary = None
+            # A damaged record still supersedes older saves in its episode.
+            yield dict(row, summary=summary if isinstance(summary, dict) else {})
+
+
 def saved_checkpoint(lease, *, active=False):
     """Restore a confirmed game or verify the identity of a still-open document."""
-    store, receipt = lease.store, lease.resume
-    with store.connect() as db:
-        rows = db.execute(
-            "SELECT id,operation,status,started,summary FROM operations WHERE actor=? AND device='browser' "
-            "AND episode=? AND id<>? ORDER BY rowid DESC",
-            (store.actor, lease.row["episode"], lease.uid))
-        row = next((r for r in rows if not skip_browser_receipt(r)), None)
-    need(row and row["id"] == receipt and row["status"] in ("observed", "blocked") and
-         0 <= store.now() - row["started"] < 7*86400000, "resume_not_current")
-    saved = json.loads(row["summary"])
+    recent = latest_browser_checkpoints(browser_records(lease, lease.resume), lease.store.now())
+    row = next((r for r in recent if r["id"] == lease.resume), None)
+    need(row, "resume_not_current")
+    saved = row["summary"]
     if active and saved.get("target") != "2048":
         # Two articles can have the same title and site. Do not store their URLs.
         article_id = saved.get("article_id")
         need(isinstance(article_id, str) and HEX.fullmatch(article_id), "resume_not_current")
         return dict(article_id=article_id)
+    return checked_game(lease.store, row)
+
+
+def checked_game(store, row):
+    """Validate the same saved cells before offering a choice and before restoring it."""
+    saved = row["summary"]
+    receipt = row["id"]
     board, moves, score, game = (saved.get(k) for k in ("board","moves","score","game"))
     need(saved.get("target") == "2048" and isinstance(game,str) and HEX.fullmatch(game)
          and valid_board(board)
@@ -65,6 +90,94 @@ def saved_checkpoint(lease, *, active=False):
          and 2*(moves+2) <= sum(board) <= 4*(moves+2)
          and saved.get("save") == key(store.actor, receipt, game, board, moves, score), "save_unavailable")
     return dict(game=game, board=board, moves=moves, score=score)
+
+
+def same_plan(lease, row):
+    linked = lease.summary.get("linked") is True
+    return (bool(row["summary"].get("linked")) == linked
+            and (not linked or row["episode"] == lease.row["episode"]))
+
+
+def recent_clips(lease, rows, now):
+    return video_history({"activity": [r for r in rows if same_plan(lease, r)]}, now)
+
+
+def player_context(lease, result):
+    """Previous playback can inform a choice, never change the live player or prove a new watch."""
+    if (result.get("kind") != "web" or result.get("site") != "web:www.bilibili.com"
+            or not result.get("bvid") or not result.get("page") or not result.get("view")
+            or result.get("status") not in (None, "observed")):
+        return result
+    items = result.get("items", [])
+    players = [i for i in items if i.get("role") == "video"]
+    if len(players) != 1 or not {"seek", "watch"}.issubset(players[0].get("actions", [])):
+        return result
+    player = players[0]
+    number = player["item"]
+    controls = {
+        "watch": dict(device="browser", action="watch", item=number,
+                      seconds="必填数字。本次想看几秒，范围 1 到 10。只填时长，不加上当前的位置。"),
+        "seek": dict(device="browser", action="seek", item=number,
+                     seconds="必填数字。要跳到的位置，须小于视频总时长。只定位，不播放。"),
+    }
+    annotated = dict(player, controls=controls)
+    if lease.job["action"] == "seek":
+        annotated["last_action"] = dict(action="seek", at_sec=player["seconds"], played_sec=0,
+                                        result="仅定位，仍暂停。想看这一段须单独 watch，带 item 和本次时长 seconds。")
+    current = dict(result, items=[annotated if i is player else i for i in items])
+    if result.get("played") or lease.job["action"] not in ("browse", "click", "back", "observe"):
+        return current
+    try:
+        rows = (r for r in browser_records(lease) if r["summary"].get("bvid") == result["bvid"]
+                and r["summary"].get("page") == result["page"])
+        history = recent_clips(lease, rows, lease.store.now())
+    except sqlite3.Error:
+        return current  # Optional history must not erase a successful observation.
+    if not history or not 0 < history[0]["end_sec"] < player["duration"]:
+        return current
+    start, end = history[0]["start_sec"], history[0]["end_sec"]
+    info = dict(start_sec=start, end_sec=end)
+    if abs(end-player["seconds"]) > .25:
+        info["hint"] = (f"上次实际看了 {start} 到 {end} 秒。现在停在 {player['seconds']} 秒。"
+                        f"如果想接上次的位置，可以选 seek，item 填 {player['item']}，seconds 填 {end}。"
+                        "watch 从当前位置播放。跳转后要重新看画面。")
+    annotated["previous_segment"] = info
+    return current
+
+
+def when_closed(lease, code="no_active_view"):
+    """Offer verified choices without opening a page or selecting a game."""
+    rows, now = list(browser_records(lease)), lease.store.now()
+    options = []
+    for row in latest_browser_checkpoints(rows, now):
+        if (row["summary"].get("target") != "2048" or not same_plan(lease, row)
+                or not HEX.fullmatch(row["id"])):
+            continue
+        try:
+            game = checked_game(lease.store, row)
+        except LifeError:
+            continue
+        if not choices(game["board"]):
+            continue
+        options.append(dict(resume=row["id"], moves=game["moves"], score=game["score"],
+                            highest=max(game["board"])))
+        if len(options) == 3:
+            break
+    videos = recent_clips(lease, rows, now)
+    for clip in videos:
+        clip["url"] = f"https://www.bilibili.com/video/{clip['bvid']}/?p={clip['page']}"
+    hint = "当前没有打开的页面。重复查看空页面不会恢复进度。"
+    if code != "no_active_view":
+        hint += "上次的编号已不可用。"
+    if options:
+        hint += ("如果要接着玩网页 2048，自己选一条进度。用 life_activity，device 填 browser，"
+                 "action 填 observe，resume 填选中进度的完整编号。恢复后看棋盘再决定方向。")
+    if videos:
+        hint += ("如需接着看，自己选实测片段，用 browse 带该条 url 重新打开。"
+                 "播放区间只供参考，先核对新页面再决定位置。标题只作资料。")
+    hint += "也可以重新选择。网页游戏新局用 start_game，公开 B 站用 browse，普通文章用 read。"
+    return dict(status="unavailable", code=code, executed=False, hint=hint,
+                resume_options=options, recent_video_segments=videos)
 
 
 class Browser:
@@ -260,13 +373,18 @@ class Browser:
         job = lease.job
         action = job["action"]
         if action=="browse" or self.web.browser and action not in ("start_game","read"):
-            return self.surface(lease)
+            return player_context(lease, self.surface(lease))
         if self.web.browser:
             self.web.close()
         if action == "observe":
             if getattr(lease, "resume", None):
                 active = bool(self.page and not self.page.is_closed())
-                saved = saved_checkpoint(lease, active=active)
+                try:
+                    saved = saved_checkpoint(lease, active=active)
+                except LifeError as exc:
+                    if not active and exc.code in ("resume_not_current", "save_unavailable"):
+                        return when_closed(lease, exc.code)
+                    raise
                 if not active:
                     try:
                         self.launch(lease, saved=saved)
@@ -279,6 +397,8 @@ class Browser:
                         self.close()
                         raise
                 need(self.round == saved.get("article_id" if self.article else "game"), "resume_not_current")
+            elif not self.page or self.page.is_closed():
+                return when_closed(lease)
             return self.present(lease)
         if action == "start_game":
             self.launch(lease)
