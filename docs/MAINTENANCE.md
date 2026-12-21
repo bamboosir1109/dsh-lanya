@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.327 窗口读数与操作结果
+
+从 dev.326 升级前先收回交接，等任务空闲，再备份和停用相关进程。同步 `computer_display.py`、`computer_sky.py`、`computer_sky.mjs`、`computer_tasks.py`、控制台 HTML 和从同版源码生成的 OneBot 适配器。正常重载宿主与两处面板，确认电脑工具返回 `readout_supported`。读数使用已校验的组件包和系统的 UI Automation，无需重新安装模型或 Office。
+
+安装检查包括不带读数的交接、主动收回、窗口更换、缺少读数、同一目标重复观察、过冲与目标达到。查看电脑任务结果与控制台历史，确认没有存入实际数字。需要回退时，收回窗口后按同一顺序停服，恢复原文件和适配器，移出本轮新加的读数模块，重新核对面板与宿主。不沿用已结束的交接，不补按按钮。
+
 ## v1.4.0-dev.326 合并 B 站活动入口
 
 从 dev.325 升级时，备份并依次同步 `autonomy_observers.py`、`bili_onerun.py`、`mind.py` 和 `lanya-supervisor.ps1`。常驻调度器下次正常启动时移除独立选片项。在此之前，重复调用也只返回 `managed_by_main_agent`。已经导入建议模块的面板应在空闲时重载。QQ 与主模型适配器无需重启。使用外部 PowerShell 调度的安装不再单独安排选片，独立通知读取仍保留。

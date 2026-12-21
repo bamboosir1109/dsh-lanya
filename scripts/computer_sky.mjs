@@ -54,7 +54,7 @@ async function main({root, hashes, action, app, target}) {
     const view = await adapter.snapshot({named: true});
     if (!view || !await ask()) throw Error();
     if (action === 'observe') return {view};
-    if (target.window !== view.window ||
+    if (view.truncated || target.window !== view.window ||
         !view.controls.some(c => c.role === 'button' && JSON.stringify(c) === JSON.stringify(target.control)))
       return {pressed: false};
     // OpenSky performs a point-bound re-read and asks for one last grant before Invoke.

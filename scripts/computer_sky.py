@@ -7,6 +7,7 @@ from pathlib import Path
 from queue import Queue, Empty
 import re
 import subprocess
+import sys
 import threading
 import time
 
@@ -123,7 +124,7 @@ def foreground():
         kernel.CloseHandle(wintypes.HANDLE(proc))
 
 
-def lend(store, app, revision, *, current=foreground, delay=6):
+def lend(store, app, revision, *, current=foreground, delay=6, readout=False):
     """Only a local panel gesture may arm a specific foreground application."""
     need(app in BUTTONS, "unsupported_application")
     require(store, revision)
@@ -132,7 +133,8 @@ def lend(store, app, revision, *, current=foreground, delay=6):
     record = base / "window.json"
     with locked(base, "control"):
         require(store, revision)
-        start = dict(nonce=nonce, app=app, revision=revision, status="selecting", expires=time.time()+delay+4)
+        start = dict(nonce=nonce, app=app, revision=revision, status="selecting", expires=time.time()+delay+4,
+                     readout=readout is True)
         save(record, start)
     def bind():
         try:
@@ -195,6 +197,23 @@ def handoff(store, revision, *, current=foreground):
     return {"status": "ended"}
 
 
+def reading(root, grant, guard):
+    """An old panel or handoff never enables new data. Revocation is not optional."""
+    if grant.get("readout") is not True:
+        return
+    helper = Path(__file__).with_name("computer_display.py")
+    identity = {k:grant["identity"][k] for k in ("hwnd", "pid", "last")}
+    guard()
+    try:
+        ordinary(helper)
+        return process([sys.executable, "-I", "-S", "-B", helper],
+                       dict(root=str(root), identity=identity, app=grant["app"]), guard, 2.5)
+    except (OSError, LifeError, ValueError):
+        return
+    finally:
+        guard()
+
+
 def operate(store, revision, action, button, check, *, app=None):
     grant = handoff(store, revision)
     need(grant["status"] == "lent", "handoff_required", 403)
@@ -207,6 +226,8 @@ def operate(store, revision, action, button, check, *, app=None):
     def observe():
         guard()
         view = sky(runtime(store), "observe", guard)["view"]
+        need(not view.get("truncated"), "incomplete_controls")
+        value = reading(runtime(store), grant, guard)
         # The same window can expose the same button after a click. An earlier
         # reference must not authorize it again, even for an identical snapshot.
         generation = os.urandom(16).hex()
@@ -214,8 +235,14 @@ def operate(store, revision, action, button, check, *, app=None):
                     if c["role"] == "button" and re.fullmatch(BUTTONS[grant["app"]], c["name"], re.I)}
         guard()
         save(file, dict(window=view["window"], controls=controls))
-        return dict(application=grant["app"], buttons=[dict(id=i, name=c["name"]) for i,c in controls.items()])
+        result = dict(application=grant["app"], buttons=[dict(id=i, name=c["name"]) for i,c in controls.items()])
+        if value:
+            result["reading"] = value
+        return result
     if action == "observe":
+        # A failed refresh must not leave a previous button usable on disk.
+        if file.exists():
+            save(file, {})
         return observe()
     need(action == "press" and isinstance(button, str) and file.is_file(), "observation_required")
     view = load(file)
@@ -234,4 +261,4 @@ def operate(store, revision, action, button, check, *, app=None):
         refreshed = observe()
     except Exception:
         return dict(completed, observe_again=True)
-    return dict(completed, buttons=refreshed["buttons"], observed_after=True)
+    return dict(refreshed, invoked=completed["invoked"], observed_after=True)

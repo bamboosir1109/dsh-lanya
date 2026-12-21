@@ -15,6 +15,7 @@ const skyParams = {
   app:{...text,enum:['calculator','word','excel'],description:'明确指定了程序时填写。必须与交出的窗口一致。'},
   request:{...request,description:'可省略，系统已绑定这条委托。接触外部资料后必须摘录本人原话。'},
   button:{...text,description:'只在 press 时填写。按目标选择刚看到的按钮，逐字填写它的 button 或 id。'},
+  stop_at:{type:'number',description:'可选。仅当这次观察提供了停止条件时，用 operate 指定对方希望达到的数值。其他情况省略。'},
 }
 const skyDescription = '只用于主人明确委托你现在查看或操作交出的 Windows 前台程序。先按上下文理解他想改变什么，再选一个动作。询问工具用途、讨论、翻译和取消操作就用 qq_decide 回复。未交接时说明限制。'
 const params = {
@@ -117,6 +118,7 @@ const help = new Map([
   ['computer_busy','电脑还有任务在跑，这一步没能开始。'],
   ['unsupported_application','现在只能点计算器、Word 和 Excel 里部分按钮。'],
   ['application_failed','没能读取程序的操作结果。'],
+  ['incomplete_controls','窗口的按钮没读全，我先不点了。'],
   ['task_interrupted_check_results','没拿到操作结果，先在「电脑工具」里看下近期任务。'],
 ])
 function failure(code) {
@@ -155,6 +157,31 @@ const frameClaim = /(?:我|已经|刚才|刚刚?|给你|帮你|^).{0,6}(?:截图
 
 // Keep an observation, a program invocation and a picture separate. No
 // inference from user quotes or a tool name counts as successful input.
+function currentReading({application,reading}) {
+  if (!reading || typeof reading!=='object' || Array.isArray(reading) || Object.keys(reading).length!==1) return
+  if (application==='calculator') {
+    const n=reading.number
+    if (typeof n==='string' && n.length<=48 && /^-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?$/.test(n))
+      return {number:n}
+  } else if (application==='word' || application==='excel') {
+    const z=reading.zoom_percent
+    if (Number.isInteger(z) && z>=10 && z<=(application==='excel'?400:500)) return {zoom_percent:z}
+  }
+}
+
+// The model can declare a numeric postcondition. Compare evidence only.
+// No text extraction, button lookup or autonomous correction here.
+function zoomProgress(target, reading, previous) {
+  if (target===undefined || target===0) return
+  const current=reading?.zoom_percent
+  if (current===undefined) return {target,state:'unavailable'}
+  const gap=target-current
+  const state=gap===0 ? 'reached'
+    : previous!==undefined && (gap*(target-previous)<0 || Math.abs(gap)>=Math.abs(target-previous))
+      ? 'stopped' : 'pending'
+  return {target,current,gap,state}
+}
+
 function windowEvidence(args, result) {
   if (!['status','observe','press'].includes(args.action)) return
   if (!result.ok) return {error:result.code}
@@ -482,34 +509,64 @@ export class ComputerTools {
         return {ok:false,code:'observation_required',next:'还没有按键。窗口还没观察，这一步只支持查看。目标明确就选 operate 获取现在的按钮，再根据结果决定要不要操作。',
           executed:false,available_intents:['inspect','operate']}
       }
+      // Optional fields repeated by a model must not change the instruction or goal.
+      const echoed = request==='' || (request===record.binding.directRequest && !directive(record,request,'operate'))
       if (!previous || typeof button !== 'string' ||
-          Object.keys(args).some(k=>!['intent','button','app'].includes(k) && !(k==='request' && request==='')) ||
+          Object.keys(args).some(k=>!['intent','button','app'].includes(k) && !(k==='request' && echoed) &&
+            !(k==='stop_at' && previous.target!==undefined && args.stop_at===previous.target)) ||
           (app!==undefined && app!==previous.app) ||
           (previous.step!=null && previous.step+1!==record.leisureStep)) return failure('observation_required')
       const id = previous.refs.get(button)
       return id ? {action:'press',button:id} : failure('observation_required')
     }
-    if (!['inspect','operate'].includes(intent) || Object.keys(args).some(k=>!['intent','app','request'].includes(k)) ||
+    if (args.stop_at!==undefined && (intent!=='operate' || app==='calculator' ||
+        !Number.isInteger(args.stop_at) || (args.stop_at!==0 && args.stop_at<10) || args.stop_at>(app==='excel'?400:500)))
+      return {ok:false,code:'invalid_zoom_goal',executed:false,next:'尚未操作。仅在查看 Office 窗口后用 operate 提交 stop_at。单步操作填 0，有明确比例才填目标百分数。'}
+    if (!['inspect','operate'].includes(intent) || Object.keys(args).some(k=>!['intent','app','request','stop_at'].includes(k)) ||
         (app!==undefined && !skyParams.app.enum.includes(app))) return failure('unsupported_application')
     // A transport can serialize an omitted optional string as "". Rely on
     // the bound owner event only until the model reads external material.
-    const implicit = (request===undefined || request==='') && !record.computerExternalInput && !record.computerUsedMaterials
+    const bound = !record.computerExternalInput && !record.computerUsedMaterials
+    const implicit = (request===undefined || request==='') && bound
     const reason = directive(record,implicit ? record.binding.directRequest : request,intent)
+    if (bound && !implicit && reason==='ungrounded' && !directive(record,record.binding.directRequest,intent))
+      return {ok:false,code:'fresh_window_request_required',executed:false,
+        next:'尚未执行。request 不是本人原话。若本人确实委托了这一步，直接省略 request 再观察一次，系统会核对本条消息。不要改写，别让对方重说。'}
     if (reason) return refusal(reason,'fresh_window_request_required')
     return {action:'observe',...(app && {app})}
   }
 
-  skyResult(record, intent, result, issuedStep) {
+  skyResult(record, intent, result, issuedStep, goalInput, prior) {
     if (!result.ok || result.status!=='done') return result
     const pressed = intent==='press'
     if (pressed && result.data?.observed_after!==true)
-      return {...result,next:'有按键回执，未核实界面变化。需要看当前控件时用 inspect 或 operate，不要重复刚才的按键。'}
+      return {...result,data:{invoked:result.data?.invoked,observe_again:true},
+        next:'有按键回执，未核实界面变化。需要看当前控件时用 inspect 或 operate，不要重复刚才的按键。'}
     const buttons = result.data?.buttons
     if (!Array.isArray(buttons) || buttons.some(b=>typeof b?.name!=='string' || !b.name.trim() ||
         !/^[a-f0-9]{32}$/.test(b.id)) || new Set(buttons.map(b=>b.id)).size!==buttons.length)
       return failure('application_failed')
     const adjacent = record.binding.drive && Number.isSafeInteger(issuedStep) && issuedStep>0 && issuedStep===record.leisureStep
-    const choose = (intent==='operate' || pressed) && (!record.binding.drive || adjacent)
+    const reading=currentReading(result.data)
+    // Preserve the model's goal across re-observations. A goal is scoped to
+    // this turn and app, never a credential for the next control.
+    const app=result.data.application
+    if (pressed && prior?.app!==app) return failure('press_unconfirmed_no_retry')
+    const goalBefore=record.skyGoal?.app===app ? record.skyGoal : undefined
+    const target=pressed ? prior?.target : intent==='operate' ? goalInput ?? goalBefore?.target : undefined
+    if (target!==undefined && (!['word','excel'].includes(app) || (app==='excel' && target>400)))
+      return {ok:false,code:'invalid_zoom_goal',executed:false,next:'没有按键，填写的停止条件不适用于当前程序。'}
+    if (target===0) delete record.skyGoal
+    const zoom=zoomProgress(target,reading,pressed ? prior?.previous : undefined)
+    if (zoom) {
+      if (goalBefore?.target===target && goalBefore.stopped && zoom.state==='pending') zoom.state='stopped'
+      record.skyGoal={app,target,stopped:zoom.state==='stopped'}
+    }
+    const needGoal=intent==='operate' && target===undefined && reading?.zoom_percent!==undefined
+    if (needGoal) return {...result,data:{application:app,buttons:[],available:'zoom_percent'},
+      next:'窗口已交出，还没点击。用 qq_opensky，intent 填 operate，先指定什么时候停。翻页、切表、调一档等单步操作填 stop_at:0。只有对方明确说过目标比例时，才把目标百分数填入 stop_at。不要猜测数字。工具会重新读取实际比例并返回可选按钮。'}
+    const single=target===0
+    const choose = (intent==='operate' || (pressed && !single)) && (!record.binding.drive || adjacent) && (!zoom || zoom.state==='pending')
     const view = hash(record.binding.messageId,record.computerCalls.size,result.step).slice(0,6)
     const refs = new Map()
     const counts = new Map()
@@ -522,14 +579,31 @@ export class ComputerTools {
       refs.set(name,id)
       return {button:name,id:ref}
     })
-    if (refs.size) record.skyButtons = {refs,app:result.data.application,step:adjacent ? issuedStep : null}
-    return {...result,data:{application:result.data.application,buttons:shown,
+    if (refs.size) record.skyButtons = {refs,app:result.data.application,step:adjacent ? issuedStep : null,
+      target,previous:reading?.zoom_percent}
+    const plain=refs.size ? (adjacent
+      ? '对照目标选择一个确实可用的按钮，intent 填 press，button 填上面唯一对应的按钮名称，需完全一致。没有合适的或目标不明确就停。'
+      : '按目标选择唯一对应的按钮，press 只填刚返回的按钮 id。')
+      : intent==='inspect' ? '只查看，没有点击。' : '当前没有可以直接按下的唯一控件。'
+    const goal=zoom?.state==='reached' ? '已达到你设定的目标，本步结束。用 qq_decide 告诉对方实测结果。'
+      : zoom?.state==='stopped' ? '已越过目标或没有接近，已停下。说明实测值，不要来回点。'
+      : zoom?.state==='unavailable' ? '无法核对目标比例，不能据此操作或声称已完成。'
+      : zoom ? '目标 '+target+'%，当前比目标'+(zoom.gap>0?'低':'高')+Math.abs(zoom.gap)+' 个百分点。' : ''
+    const display=reading && (reading.number!==undefined ? '计算器当前显示 '+reading.number : '当前缩放比例为 '+reading.zoom_percent+'%')
+    const guidance=single && pressed
+      ? '本次只按了一次，未授予下一次点击。'+(display ? display+'。' : '无法核对当前读数。')+'按委托核对结果，不要重复刚才的按键。'
+      : single || (!reading && !zoom && !pressed) ? plain
+      : (display ? '已核对，'+display+'。' : pressed
+          ? '有按键回执，没有可核对的读数。不要声称看到了数值或文档内容，不要为核对再按一次。'
+          : '没有读到数值。') +
+        goal + (!refs.size ? (intent==='inspect' ? '只查看，没有点击。' : '没有可直接操作的唯一控件。')
+          : '先比较当前状态和对方要的结果。已经达到就用 qq_decide 回复并结束。' +
+            '还没达到才考虑 qq_opensky 的 press，button 填当前唯一' + (adjacent?'按钮名称或 id。':'按钮 id。') +
+            (reading?.zoom_percent ? '当前低于目标才放大，高于目标才缩小，相等不点。每次看最新比例再决定。' : ''))
+    return {...result,data:{application:result.data.application,
+        ...(reading && {reading}),...(zoom && {zoom}),buttons:shown,
         ...(pressed && {invoked:result.data.invoked,observed_after:true})},
-      next:(pressed ? '已按下一个按钮并刷新控件。不能据此声称看到了计算结果或文档内容。' : '') +
-        (refs.size ? (adjacent
-          ? '对照目标选择一个确实可用的按钮，intent 填 press，button 填上面唯一对应的按钮名称，需完全一致。没有合适的或目标不明确就停。'
-          : '按目标选择唯一对应的按钮，press 只填刚返回的按钮 id。')
-          : intent==='inspect' ? '只查看，没有点击。' : '当前没有可以直接按下的唯一控件。')}
+      next:guidance}
   }
 
   async execute(tool, args, exec) {
@@ -572,6 +646,16 @@ export class ComputerTools {
     if (!step) return failure('task_before_decision_required')
     if (step.ok === false) return step
     if (!local && wentPrivate(record)) return failure('public_search_before_materials_only')
+    const prior=sky && args.intent==='press' ? record.skyButtons : undefined
+    // Some model transports quote JSON numbers. Parse only a canonical goal
+    // in this explicit field, never prose. An empty value is not a single step.
+    if (sky && typeof args.stop_at==='string') {
+      if (args.stop_at==='' && args.intent==='operate') {
+        args={...args}
+        delete args.stop_at
+      } else if (/^[1-9][0-9]{1,2}$/.test(args.stop_at)) args={...args,stop_at:Number(args.stop_at)}
+    }
+    const goalInput=sky ? args.stop_at : undefined
     if (sky) {
       step = this.skyStep(record,args)
       if (step.ok===false) return step
@@ -591,7 +675,7 @@ export class ComputerTools {
     record.computerBusy = true
     const issuedStep = record.leisureStep
     const promise = this.invoke(local ? 'qq_computer' : tool,step,exec,record,local)
-      .then(result=>sky ? this.skyResult(record,args.intent,result,issuedStep) : result)
+      .then(result=>sky ? this.skyResult(record,args.intent,result,issuedStep,goalInput,prior) : result)
       .catch(() => failure(step.action==='press' ? 'press_unconfirmed_no_retry' : 'task_interrupted_check_results'))
       .then(result=>{
         const evidence = local && windowEvidence(step,result)

@@ -395,6 +395,41 @@ class ComputerTest(unittest.TestCase):
             self.assertNotIn("buttons",final)
             self.assertEqual(provider.call_count,5)
 
+    def test_only_disclosed_lend_can_enable_live_readings(self):
+        body=dict(action="computer_lend", revision=1, app="calculator")
+        with patch.object(sky, "lend") as lend:
+            ct.control(self.store, body)
+            lend.assert_called_once_with(self.store,"calculator",1,readout=False)
+            ct.control(self.store, dict(body,readout=True))
+            lend.assert_called_with(self.store,"calculator",1,readout=True)
+            with self.assertRaises(LifeError):
+                ct.control(self.store, dict(body, readout=1))
+            self.assertEqual(lend.call_count,2)
+        with self.assertRaises(LifeError):
+            self.call("observe", readout=True)
+
+    def test_window_readings_are_live_only_and_never_replayed_from_task_results(self):
+        grant=dict(app="calculator",status="lent",nonce="b"*32,revision=1,expires=time.time()+120,readout=True)
+        view=dict(window="a"*64,controls=[dict(role="button",name="3")])
+        with patch.object(sky,"handoff",return_value=grant),patch.object(sky,"sky",
+                side_effect=[{"view":view},{"pressed":True},{"view":view},{"view":dict(view,truncated=True)}]), \
+                patch.object(sky,"reading",side_effect=[{"number":"42"},{"number":"423"}]) as readings:
+            initial=self.call("observe",app="calculator")
+            self.assertEqual(initial["data"]["reading"],dict(number="42"))
+            updated=self.call("press",button=initial["data"]["buttons"][0]["id"])
+            self.assertEqual(updated["data"]["reading"],dict(number="423"))
+            self.assertTrue(updated["data"]["observed_after"])
+            for entry in [initial,updated]:
+                self.assertNotIn("reading",self.call("results",step=entry["step"])["text"])
+                saved=ct.latest(self.store,entry["job"],entry["step"])[0]
+                self.assertNotIn("reading",(saved/"receipt.json").read_text("utf8"))
+            self.assertNotIn("reading",json.dumps(ct.active_state(self.store)))
+            with self.assertRaisesRegex(LifeError,"incomplete_controls"):
+                self.call("observe")
+            with self.assertRaisesRegex(LifeError,"observe_again"):
+                self.call("press",button=updated["data"]["buttons"][0]["id"])
+            self.assertEqual(readings.call_count,2)
+
     def test_window_changes_and_old_leases_are_refused(self):
         record=self.base/"window.json"
         kit.save(record,dict(status="lent",nonce="a"*32,identity={"last":0},revision=1,expires=time.time()+120))

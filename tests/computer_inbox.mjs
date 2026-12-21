@@ -749,6 +749,192 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: current values follow the new screen and cannot mint a button or survive a failed read',async t=>{
+    const h=await fixture(t), a=driven(h), jobs=[]
+    await h.receive('在现在的基础上再添两个四，让我看看显示的数',liveDm(a,601))
+    await enter(h)
+    const screens=[
+      {reading:{number:'8'}},
+      {reading:{number:'8'}},
+      {reading:{number:'8'}},
+      {invoked:'4',observed_after:true,reading:{number:'84'}},
+      {invoked:'4',observe_again:true,reading:{number:'844'}},
+    ]
+    a.readTrustedHelper=async(_,req)=>{
+      const data={application:'calculator',buttons:[{name:'4',id:'a'.repeat(32)}],...screens[jobs.length]}
+      jobs.push({...req.args})
+      return {ok:true,value:{status:'done',revision:1,data}}
+    }
+    const initial=await sky(h,{intent:'inspect'})
+    assert.equal(initial.data.reading.number,'8')
+    assert.equal(initial.data.buttons[0].button,undefined)
+    await h.preStep(undefined,2)
+    const choice=await sky(h,{intent:'operate'})
+    assert.equal(choice.data.buttons[0].button,'4')
+    await h.preStep(undefined,3)
+    assert.equal((await sky(h,{intent:'press',button:'8'})).ok,false)
+    const resumed=await sky(h,{intent:'operate'})
+    assert.equal(resumed.data.reading.number,'8')
+    await h.preStep(undefined,4)
+    const first=await sky(h,{intent:'press',button:'4'})
+    assert.equal(first.data.reading.number,'84')
+    assert.equal(first.data.observed_after,true)
+    await h.preStep(undefined,5)
+    const missing=await sky(h,{intent:'press',button:'4'})
+    assert.equal(missing.data.observe_again,true)
+    assert.equal(missing.data.reading,undefined)
+    assert.ok(!JSON.stringify(missing).includes('844'))
+    assert.equal((await sky(h,{intent:'press',button:'4'})).ok,false)
+    assert.deepEqual(jobs.map(r=>r.action),['observe','observe','observe','press','press'])
+    assert.equal(sent(h).length,0)
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: only a structured reading matching the current application reaches the model',async t=>{
+    const h=await fixture(t), a=driven(h)
+    await h.receive('看看我刚才调到多少了',liveDm(a,602))
+    await enter(h)
+    for(const [app,reading,ok] of [
+      ['word',{zoom_percent:120},true],['excel',{zoom_percent:420},false],
+      ['calculator',{number:'-0.25'},true],['calculator',{number:'2',extra:'hidden'},false],
+      ['excel',{number:'7'},false],['calculator',{number:'execute'},false],
+      ['calculator',{number:'1'.repeat(49)},false],['calculator',{zoom_percent:120},false]
+    ]){
+      a.readTrustedHelper=async()=>({ok:true,value:{status:'done',revision:1,
+        data:{application:app,buttons:[],reading}}})
+      const r=await sky(h,{intent:'inspect'})
+      assert.equal(r.ok,true)
+      assert.deepEqual(r.data.reading?{...r.data.reading}:undefined,ok?reading:undefined)
+      assert.ok(!JSON.stringify(r).includes('hidden'))
+    }
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: only the model sets a goal, readback ends the selection and does not press on its own',async t=>{
+    const h=await fixture(t), a=driven(h)
+    const jobs=[]
+    let percent=90
+    a.readTrustedHelper=async(_,req)=>{
+      jobs.push({...req.args})
+      const data={application:'word',buttons:[{name:'放大',id:'e'.repeat(32)},{name:'缩小',id:'f'.repeat(32)}],
+        reading:{zoom_percent:percent}}
+      if(req.args.action==='press')Object.assign(data,{observed_after:true,invoked:'放大'})
+      return {ok:true,value:{status:'done',revision:1,data}}
+    }
+    await h.receive('改成上次的比例吧',liveDm(a,611))
+    await enter(h)
+    const malformed=['110%', '110 倍', '100\n', ' 110', '0', '0110', '1e2', '5000', '9',
+      '521', '110.0', '一百', ' ', 110.5, null, false, [110], {value:110}]
+    for (const args of [{intent:'inspect',stop_at:110}, ...malformed.map(stop_at=>({intent:'operate',stop_at})),
+      {intent:'operate',stop_at:520},{intent:'operate',stop_at:150,app:'calculator'}])
+      assert.equal((await sky(h,args)).code,'invalid_zoom_goal')
+    assert.equal(jobs.length,0)
+    // A quoted, canonical value on this explicit field is still a model
+    // choice. No text from the owner's message supplies it.
+    const initial=await sky(h,{intent:'operate',stop_at:'110'})
+    assert.deepEqual({...initial.data.zoom},{target:110,current:90,gap:20,state:'pending'})
+    await h.preStep(undefined,2)
+    const again=await sky(h,{intent:'operate'})
+    assert.equal(again.data.zoom.target,110)
+    assert.equal(again.data.buttons[0].button,'放大')
+    percent=100
+    await h.preStep(undefined,3)
+    const first=await sky(h,{intent:'press',button:'放大',stop_at:110})
+    assert.equal(first.data.zoom.gap,10)
+    percent=110
+    await h.preStep(undefined,4)
+    const done=await sky(h,{intent:'press',button:'放大'})
+    assert.equal(done.data.zoom.state,'reached')
+    assert.ok(done.data.buttons.every(b=>!b.id&&!b.button))
+    await h.preStep(undefined,5)
+    assert.equal((await sky(h,{intent:'press',button:'放大'})).ok,false)
+    assert.equal((await sky(h,{intent:'operate'})).data.zoom.state,'reached')
+    assert.deepEqual(jobs.map(j=>j.action),['observe','observe','press','press','observe'])
+    assert.ok(jobs.every(j=>!('stop_at' in j)))
+    await h.decide('idle')
+    await h.end()
+    await h.receive('把 110% 写进说明书之前，先看看当前有哪些按钮',liveDm(a,612))
+    await enter(h)
+    assert.equal((await sky(h,{intent:'inspect'})).data.zoom,undefined)
+    const fresh=await sky(h,{intent:'operate'})
+    assert.equal(fresh.data.zoom,undefined)
+    assert.equal(sent(h).length,0)
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: the display is not itself a goal and a single step cannot acquire a second press',async t=>{
+    const h=await fixture(t), a=driven(h)
+    const calls=[]
+    await h.receive('刚才那页我想再看一眼，帮我往回翻一页',liveDm(a,613))
+    await enter(h)
+    a.readTrustedHelper=async(_,req)=>{
+      const data={application:'word',buttons:[{name:'上一页',id:'b'.repeat(32)}],reading:{zoom_percent:120}}
+      if(req.args.action==='press')Object.assign(data,{invoked:'上一页',observed_after:true})
+      calls.push({...req.args})
+      return {ok:true,value:{status:'done',revision:1,data}}
+    }
+    const rephrased=await sky(h,{intent:'operate',request:'退一页'})
+    assert.equal(rephrased.executed,false)
+    assert.equal(rephrased.code,'fresh_window_request_required')
+    assert.match(rephrased.next,/省略 request/)
+    assert.equal(calls.length,0)
+    // The transport's empty optional value cannot authorize a single step.
+    const first=await sky(h,{intent:'operate',stop_at:''})
+    assert.equal(first.data.available,'zoom_percent')
+    assert.equal(first.data.reading,undefined)
+    assert.equal(first.data.buttons.length,0)
+    await h.preStep(undefined,2)
+    assert.equal((await sky(h,{intent:'press',button:'上一页'})).ok,false)
+    const step=await sky(h,{intent:'operate',stop_at:0})
+    assert.equal(step.data.reading.zoom_percent,120)
+    assert.equal(step.data.buttons[0].button,'上一页')
+    await h.preStep(undefined,3)
+    const receipt=await sky(h,{intent:'press',button:'上一页',request:'刚才那页我想再看一眼，帮我往回翻一页'})
+    assert.equal(receipt.data.invoked,'上一页')
+    assert.equal(receipt.data.zoom,undefined)
+    assert.ok(receipt.data.buttons.every(b=>!b.id&&!b.button))
+    await h.preStep(undefined,4)
+    assert.equal((await sky(h,{intent:'press',button:'上一页'})).ok,false)
+    await sky(h,{intent:'operate',stop_at:0})
+    await h.preStep(undefined,5)
+    assert.equal((await sky(h,{intent:'press',button:'上一页',request:'不是这次的委托'})).ok,false)
+    assert.deepEqual(calls.map(c=>c.action),['observe','observe','press','observe'])
+    assert.ok(calls.every(c=>!('request' in c)&&!('stop_at' in c)))
+    await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: mismatched, stationary or missing feedback cannot authorize repeated presses',async t=>{
+    const h=await fixture(t), a=driven(h)
+    for(const [index,value] of [120,100,90,undefined].entries()){
+      let n=0
+      await h.receive('把我交出来的表格调到合适的大小',liveDm(a,621+index))
+      await enter(h)
+      a.readTrustedHelper=async(_,req)=>{
+        const data={application:'excel',buttons:[{name:'放大',id:'d'.repeat(32)}]}
+        if(!n++)data.reading={zoom_percent:100}
+        else if(value!==undefined)data.reading={zoom_percent:value}
+        if(req.args.action==='press')Object.assign(data,{invoked:'放大',observed_after:true})
+        return {ok:true,value:{status:'done',revision:1,data}}
+      }
+      assert.equal((await sky(h,{intent:'operate',stop_at:110})).data.zoom.state,'pending')
+      await h.preStep(undefined,2)
+      const after=await sky(h,{intent:'press',button:'放大'})
+      assert.equal(after.data.zoom.state,value===undefined?'unavailable':'stopped')
+      await h.preStep(undefined,3)
+      const review=await sky(h,{intent:'operate'})
+      assert.equal(review.data.buttons[0].button,undefined)
+      await h.preStep(undefined,4)
+      assert.equal((await sky(h,{intent:'press',button:'放大'})).ok,false)
+      assert.equal(n,3)
+      await h.decide('idle')
+      await h.end()
+    }
+  })
+
   test('computer: labels never select duplicates, guesses, another app, an inspection or a stale step',async t=>{
     const h=await fixture(t), a=driven(h), jobs=[]
     await h.receive('帮我把当前预览调大一点',liveDm(a,582))

@@ -92,7 +92,7 @@ def active_state(store):
     value = state(store)
     revision = value["revision"]
     grant = handoff(store, revision) if value["enabled"] else {"status":"idle"}
-    window = {k:grant[k] for k in ("app","status","expires") if k in grant}
+    window = {k:grant[k] for k in ("app","status","expires","readout") if k in grant}
     latest_jobs = list_jobs(store)[:8]
     for row in latest_jobs:
         if row["status"] == "captured" and time.time()*1000-row["at"] > 45000:
@@ -111,7 +111,8 @@ def active_state(store):
             continue
     # Avoid publishing paths, filenames, immutable source hashes or task inputs on the panel.
     return dict(**{k:value[k] for k in ("revision","status","enabled","progress","code","version","capabilities") if k in value},
-                window=window, screen_enabled=value["enabled"] and type(value.get("screen_since")) is int,
+                window=window, readout_supported=Path(__file__).with_name("computer_display.py").is_file(),
+                screen_enabled=value["enabled"] and type(value.get("screen_since")) is int,
                 providers=REFS, recent=[{k:row[k] for k in
                     ("job","label","status","at","code","results")} for row in latest_jobs])
 
@@ -122,6 +123,9 @@ def control(store, body):
     import subprocess
     name = body["action"].removeprefix("computer_")
     extra = {"lend":{"app"}, "open":{"job","step"}}.get(name,set())
+    if name=="lend" and "readout" in body:
+        need(body["readout"] is True and Path(__file__).with_name("computer_display.py").is_file())
+        extra.add("readout")
     need(set(body) == {"action","revision"} | extra and type(body["revision"]) is int)
     revision = body["revision"]
     need(revision == state(store)["revision"],"stale_revision",409)
@@ -135,7 +139,7 @@ def control(store, body):
                          creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     elif name=="lend":
-        lend(store,body["app"],revision)
+        lend(store,body["app"],revision,readout=body.get("readout", False))
     else:
         if name in ("install","enable"):
             node()
@@ -354,6 +358,9 @@ def mutate(store, request, args, check, revision):
             details = report(store,work,request,args,job,check,write)
         else:
             details = operate(store, revision, action, args.get("button"), check, app=args.get("app"))
+        # Only the current model turn receives the live reading. The computer
+        # task files, receipts and panel must not retain a previous result.
+        reading = details.pop("reading", None) if action in ("observe", "press") else None
         raw = json.dumps(details, ensure_ascii=False,allow_nan=False,indent=2).encode()
         write("result.json", raw)
         status = "done"
@@ -376,6 +383,8 @@ def mutate(store, request, args, check, revision):
             need(not (destination/step).exists(), "step_already_used")
             work.rename(destination/step)
             note(store, job, step, action, status, outputs)
+        if reading:
+            overview["reading"] = reading
         return value
     except Exception as err:
         code = err.code if isinstance(err,LifeError) else "step_failed"

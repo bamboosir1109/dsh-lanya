@@ -189,6 +189,24 @@ class ComputerPanelTest(unittest.TestCase):
         self.assertEqual(self.posts,[dict(action="computer_open",job=rows[-1]["job"],
                                           step=rows[-1]["results"][-1]["step"],revision=12)])
 
+    def test_new_disclosure_is_bound_to_the_handoff_and_skipped_on_earlier_servers(self):
+        p = self.page
+        self.open(sample())
+        p.locator("#kitWindow summary").click()
+        self.assertTrue(p.locator("#kitReading").is_hidden())
+        p.get_by_role("button",name="交出 Word",exact=True).click()
+        p.wait_for_function("document.querySelector('#kitMessage').textContent === ''")
+        self.assertEqual(self.posts,[dict(action="computer_lend",revision=12,app="word")])
+        self.refresh(sample(readout_supported=True))
+        p.locator("#kitReading").wait_for()
+        self.assertIn("计算器当前数字",p.locator("#kitReading").inner_text())
+        p.get_by_role("button",name="交出 计算器",exact=True).click()
+        p.wait_for_function("document.querySelector('#kitMessage').textContent === ''")
+        self.assertEqual(self.posts[-1],dict(action="computer_lend",revision=12,app="calculator",readout=True))
+        self.refresh(sample(readout_supported=True,window=dict(status="lent",app="excel")))
+        p.get_by_text("立即收回", exact=True).wait_for()
+        self.assertTrue(p.locator("#kitReading").is_hidden())
+
     def test_unavailable_clears_controls_and_recovers_without_replaying_posts(self):
         p = self.page
         self.open(sample())

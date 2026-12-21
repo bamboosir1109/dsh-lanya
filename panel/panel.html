@@ -1350,6 +1350,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
         <summary>临时交出一个前台窗口</summary>
         <p>仅在需要她点按钮时使用。先打开程序，点下方对应按钮，再于 6 秒内切到目标窗口。随后用手机 QQ 私聊交代操作。</p>
         <p>支持计算器运算、Word 翻页和缩放、Excel 切表和缩放。只交出这一个窗口，最多 3 分钟。切走窗口、移动鼠标或按键即可收回。</p>
+        <p id="kitReading" hidden>交出后，她可以核对计算器当前数字或 Office 缩放比例。读数交给当前会话模型，不存入电脑任务记录。</p>
         <div class="kit-controls" id="kitApps"></div>
         <p id="kitWindowState" role="status"></p>
       </details>
@@ -3141,6 +3142,8 @@ const loadLeisure = (() => {
     mode.textContent=status;
     bar.hidden=!installing;$('kitSignals').hidden=!on;
     $('kitWindow').hidden=!on||caps.opensky!==true;
+    const canRead=c?.readout_supported===true;
+    $('kitReading').hidden=!on||!canRead||(lent&&c.window?.readout!==true);
     const windowText=hand==='selecting'?'请立即切换到'+app:hand==='lent'?app+' 窗口已交出':hand==='wrong_window'?'未识别到目标窗口':'未交出窗口';
     const info=running?running+' 项执行中':rows.length?'最近 · '+rows[0].label+' · '+(kitStatuses[rows[0].status]?.[0]||'待确认'):'等待私聊委托';
     setText('kitBrief',on?[status,windowText,info].join(' · '):installing?'正在安装 · '+c.progress+'%':status);
@@ -3179,7 +3182,7 @@ const loadLeisure = (() => {
       else manage.append(stop());
       manage.append(kitButton('停用电脑工具','disable'));
       if(lent)apps.append(kitButton('立即收回','stop',{},'sm dan'));
-      else for(const [key,name] of Object.entries(kitApps))apps.append(kitButton('交出 '+name,'lend',{app:key}));
+      else for(const [key,name] of Object.entries(kitApps))apps.append(kitButton('交出 '+name,'lend',canRead?{app:key,readout:true}:{app:key}));
       setText('kitWindowState',hand==='ended'?'交接已结束。':windowText+'。');
     }else if(ready){
       setText('kitIntro','当前不接受新任务。已安装组件、原件和任务结果都留在本机。');
