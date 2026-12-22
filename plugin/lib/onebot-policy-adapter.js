@@ -2518,11 +2518,14 @@ export class OneBotDecisionAdapter {
         record.leisureStep = request.step
       }
       const text = this.nativeCapabilityContext(request.agent)
-      if (!text || text === record.admittedRuntimeContext) return decision
+      if (!text) return decision
+      const review = this.computer.takeReportReview(record)
+      const update = (text === record.admittedRuntimeContext ? '' : text) + review
+      if (!update) return decision
       record.admittedRuntimeContext = text
       return { ...decision, messages: [...(decision.messages || []), {
         id: randomUUID(), role: 'user', source: { kind: 'plugin:dsh-lanya-turn-context' },
-        content: [{ type: 'text', text }],
+        content: [{ type: 'text', text:update }],
       }] }
     })
     ctx.on('agent/turn-stopping', request => this.remindUndecidedTurn(request))

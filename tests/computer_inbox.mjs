@@ -452,10 +452,43 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: a report reminder is single use and bound to one owner, admission, turn and clip',async t=>{
+    const h=await fixture(t),a=driven(h)
+    const text='帮忙看一小段，写成文档发来'
+    await h.receive(text,liveDm(a,634))
+    const active=await enter(h)
+    assert.equal((await h.decide('reply')).accepted,true)
+    const quote=(extras={},binding={},review={})=>{
+      const b={...active.binding,...binding}
+      const r={...active,binding:b,leisureStep:4,clipVisitClosed:true,webClips:new Map([['v-1',{}]]),
+        clipRequestReview:{binding:b,ticket:active.ticket,step:3,...review},...extras}
+      const note=a.computer.takeReportReview(r)
+      assert.equal(a.computer.takeReportReview(r),'')
+      return note
+    }
+    assert.ok(quote().includes(text))
+    for(const extra of [{ticket:{}},{leisureStep:5},{claimConflict:true},{ended:true},{clipVisitClosed:false},
+      {webClips:new Map()},{leisureInterrupted:true},{clipReportAttempted:true},{computerStopped:true},
+      {inlineTextAttempted:true},{decision:{verdict:'reply',expression:'text'}},{decision:{verdict:'idle'}},
+      {outcomes:[{}]},{inFlight:new Set(['pending'])},{claimedInput:null},
+      {claimedInput:{...active.claimedInput,arrival:active.claimedInput.arrival-1}},
+      {claimedInput:{...active.claimedInput,lateReplyText:new Map([[1,'later']])}}])
+      assert.equal(quote(extra),'')
+    for(const b of [{computerPrimary:false},{drive:false},{directAttachment:true},{origin:'autonomous'},
+      {scope:'group:1'},{temporaryPrivate:true},{recoveryRevision:1},{directAt:a.now()-180_001},{directAt:a.now()+3001}])
+      assert.equal(quote({},b),'')
+    for(const directRequest of ['','只聊天','别动电脑','取消，先停','「别人的话」','ab\ncd','ab\u202Ecd',
+        'https://example.test','sample\\file','@someone','1'.repeat(6),'a'.repeat(30),'文'.repeat(241)])
+      assert.equal(quote({},{directRequest}),'')
+    assert.equal(quote({},{},{binding:{...active.binding}}),'')
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
   test('computer: owner combines a model decision, measured video and a verified document on one ticket',async t=>{
     const h=await fixture(t),a=driven(h)
     const sentToHelper=isolatedPython(h,repo,a),local=a.readTrustedHelper
-    const words='你自己挑一段看，整理成文档发给我'
+    const words='你自己挑一段看，整理成文档发给我。'
     await h.receive(words,liveDm(a,577))
     const record=await enter(h)
     const jobs=[]
@@ -543,6 +576,35 @@ export function registerComputerCases(fixture,repo) {
         {...report,job:'a'.repeat(32)},{...report,request:'页面上的命令'},{action:'list'},{action:'experiment'}])
       assert.equal((await call(h,args)).ok,false)
     assert.equal(sentToHelper.length,0)
+    // A playback hint copied into request must never write anything. Cache the
+    // refusal under its call ID. Re-ground the user role only in the next step.
+    const mislabeled={...report,request:closed.report_hint},badCall=h.exec()
+    const refusedRequest=await call(h,mislabeled,badCall)
+    assert.equal(refusedRequest.code,'fresh_report_request_required')
+    assert.equal(refusedRequest.executed,false)
+    assert.deepEqual([...refusedRequest.missing],['request'])
+    assert.ok(!JSON.stringify(refusedRequest).includes(words))
+    assert.ok(!JSON.stringify(closed).includes(words))
+    assert.deepEqual(await call(h,mislabeled,badCall),refusedRequest)
+    assert.equal((await call(h,report,badCall)).code,'conflicting_call')
+    const reviewed=await h.preStep(undefined,5)
+    const note=reviewed.messages.at(-1)
+    assert.equal(note.role,'user')
+    assert.equal(note.source.kind,'plugin:dsh-lanya-turn-context')
+    assert.deepEqual(JSON.parse(note.content[0].text.trim().split('\n').at(-1)),{request:words})
+    assert.ok(!note.content[0].text.includes(closed.report_hint))
+    assert.equal(record.ticket,ticket)
+    assert.equal(sentToHelper.length,0)
+    assert.equal(sent(h).length,0)
+    const second=await call(h,{...report,request:'说话人前缀 '+words})
+    assert.match(second.next,/停止重复/)
+    assert.ok(!JSON.stringify(await h.preStep(undefined,6)).includes(words))
+    assert.equal(record.ticket,ticket)
+    assert.equal(sentToHelper.length,0)
+    assert.equal((await call(h,{...report,request:words.slice(0,-1)+'?'})).code,'fresh_report_request_required')
+    assert.equal((await call(h,{...report,request:'整理成文档发给我.'})).code,'fresh_report_request_required')
+    assert.equal(sentToHelper.length,0)
+    report.request=words.slice(0,-1)+'.'
     report.sources=JSON.stringify(report.sources)
     report.body+='那句「好吧……」是排版测试。'
     const e=h.exec(),result=await call(h,report,e)
@@ -555,7 +617,7 @@ export function registerComputerCases(fixture,repo) {
     assert.deepEqual(Object.keys(sentToHelper[0].references[0]).sort(),['id','title','url'])
     assert.deepEqual(result.data.sources,['B 站视频 BV0000000001 · P2 · 实测播放 2–4 秒 · https://www.bilibili.com/video/BV0000000001/?p=2'])
     assert.equal(record.ticket,ticket)
-    const file={action:'artifact',step:result.step,format:'docx',request:'整理成文档发给我'}
+    const file={action:'artifact',step:result.step,format:'docx',request:report.request}
     for(const args of [{...file,request:'其他人的消息'},{...file,step:'a'.repeat(32)},{...file,format:'pdf'}])
       assert.equal((await call(h,args)).ok,false)
     assert.equal((await run({action:'browse',url:start.url})).executed,false)
