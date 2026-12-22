@@ -3244,7 +3244,7 @@ export class OneBotDecisionAdapter {
     }
     const { resume, intent_id, verdict, ...job } = structuredClone(args)
     const notify = job.action === 'remind'
-    const begin = Object.hasOwn(args,'verdict')
+    const declared = Object.hasOwn(args,'verdict')
     const first = ['observe','browse','read','start_game','apps','open'].includes(job.action)
     if (notify && (resume != null || intent_id != null || !opportunity || record.ticket || record.decision || record.androidHelpDelivery ||
         Object.keys(job).some(k => !['id','action'].includes(k)) || !/^[a-f0-9]{32}$/.test(job.id))) {
@@ -3259,10 +3259,20 @@ export class OneBotDecisionAdapter {
     }
     if (this.computer.activityConflict(record)) return {status:'unavailable',code:'public_search_before_materials_only',
       executed:false,hint:'本轮已进入本机任务。需要联网时请在下一轮先查看公开资料，避免把本机内容带出去。'}
-    if (begin) {
+    const begin = declared && !record.decision && !record.ticket
+    if (declared) {
       const entry = job.action === 'observe' || job.device === 'browser' && ['browse','read','start_game'].includes(job.action) ||
         job.device === 'android' && ['apps','open'].includes(job.action)
-      if (!entry || !binding.drive || exec.parent || record.decision || record.ticket || record.screenAttempted ||
+      // Some clients repeat the already accepted decision in the next tool
+      // form. This can never create, renew or change a ticket. Only admit
+      // the first opening or a choice from the immediately preceding view.
+      const echo = !begin && origin === 'live' && binding.computerPrimary === true &&
+        record.ticket && record.decision?.verdict === verdict && record.decision.expression === undefined &&
+        !record.inlineTextAttempted && !record.outcomes.length && !record.inFlight.size &&
+        !binding.recoveryRevision && !record.claimedInput?.lateReplyText?.size &&
+        resume === undefined && intent_id === undefined && ['browser','android'].includes(job.device) &&
+        (first ? entry && !record.leisureRun : matchesOfferedView(record,job,exec))
+      if (!(begin ? entry : echo) || !binding.drive || exec.parent || record.screenAttempted ||
           !(verdict === 'tool_action' || verdict === 'reply' && origin === 'live') ||
           this.computer.guard({...exec,name:'life_activity',arguments:args},record)) {
         throw new PolicyDeliveryError('suppressed','activity_initial_decision_required')
@@ -3451,6 +3461,8 @@ export class OneBotDecisionAdapter {
         // Only render a choice for a verified player with a distinct prior
         // position. No job arguments are inferred from the playback history.
         if (value.available.includes('player')) value.hint += '想看视频内容可以先选 player 填视频卡片的 item，不带 seconds。'
+        if (value.available.includes('seek') && !value.available.includes('watch'))
+          value.hint += '已接近片尾。要结束选 finish，想重看再选 seek 定位。'
         if (value.played) {
           value.hint += (value.sample_frames?.length
             ? '播放中的画面按 sample_frames 的秒数排列，最后是暂停后的页面。只用真正看清的内容，弹幕不代表解说。'
@@ -3469,7 +3481,7 @@ export class OneBotDecisionAdapter {
         }
       }
       if (dispatched && !exec.parent) this.computer.observeActivity(record,job,value)
-      if (begin && record.ticket && record.decision?.verdict === verdict) value.decision = verdict
+      if (declared && record.ticket && record.decision?.verdict === verdict) value.decision = verdict
       return value
     }).finally(() => {
       record.leisureBusy = false

@@ -349,6 +349,109 @@ export function registerComputerCases(fixture,repo) {
     }
     return a
   }
+  test('computer: repeating the accepted owner choice does not resubmit it, refresh it or replay any input',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('自己挑个短片看一段，把笔记发我',liveDm(a,630))
+    const record=await enter(h),jobs=[]
+    assert.equal((await h.decide('reply')).accepted,true)
+    const {decisionId,ticket}=record
+    const request=(args,e=h.exec())=>h.tools.get('life_activity')
+      .execute({device:'browser',verdict:'reply',...args},e)
+    a.readTrustedHelper=async(_,{job,call,conversation_key})=>{
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call,site:'web:player.bilibili.com'}
+      if(job.action==='finish')return {...base,closed:true}
+      const [role,action]=job.action==='browse'?['link','player']:['video',job.action==='player'?'watch':'seek']
+      const played={start_sec:0,end_sec:4,frames:95}
+      return {...base,view:call,available:[action,'finish'],items:[{role,item:3,actions:[action]}],
+        ...(role==='video'?{bvid:'BV0000000001',page:1}:{}),
+        ...(job.action==='watch'?{played,progress:[played]}:{})}
+    }
+    const start={action:'browse',url:'https://www.bilibili.com/'}
+    await h.preStep(undefined,2)
+    const first=h.exec(),page=await request(start,first)
+    assert.equal(page.decision,'reply')
+    assert.equal((await request(start,first)).view,page.view)
+    await assert.rejects(request({...start,verdict:'tool_action'},first))
+    await assert.rejects(request(start),{reason:'activity_initial_decision_required'})
+    await h.preStep(undefined,3)
+    const pick={action:'player',item:3}
+    for(const wrong of [{item:8},{action:'click'},{verdict:'tool_action'},{intent_id:'not-a-plan'}])
+      await assert.rejects(request({...pick,...wrong}),{reason:'activity_initial_decision_required'})
+    await assert.rejects(request(pick,{...h.exec(),parent:{}}))
+    await assert.rejects(request({...pick,expected:'0'.repeat(32)}),{reason:'activity_current_view_required'})
+    const player=await request(pick)
+    assert.equal(jobs[1].expected,page.view)
+    await h.preStep(undefined,4)
+    const watch={action:'watch',item:3,seconds:4}
+    const viewed=await request(watch)
+    assert.equal(jobs[2].expected,player.view)
+    assert.match(viewed.hint,/片尾/)
+    await h.preStep(undefined,5)
+    await assert.rejects(request(watch))
+    const result=await request({action:'finish'})
+    assert.equal(jobs[3].expected,viewed.view)
+    assert.equal(result.report_sources.length,1)
+    assert.equal(record.decisionId,decisionId)
+    assert.equal(record.ticket,ticket)
+    assert.deepEqual(jobs.map(j=>j.action),['browse','player','watch','finish'])
+    assert.ok(jobs.every(j=>!Object.hasOwn(j,'verdict')))
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
+  test('computer: a repeated decision cannot change a silent task, bypass budget or use a stale app control',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('帮我看看能用什么应用，先不用发消息',liveDm(a,631))
+    const record=await enter(h)
+    assert.equal((await h.decide('tool_action')).accepted,true)
+    const ticket=record.ticket
+    let calls=0
+    a.readTrustedHelper=async(_,{job,call,conversation_key})=>{
+      calls++
+      assert.equal(job.action,'apps')
+      return {schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'apps',status:'observed',receipt:call,view:call,available:['select'],items:[{item:2}]}
+    }
+    const run=args=>h.tools.get('life_activity').execute({device:'android',action:'apps',verdict:'tool_action',...args},h.exec())
+    await assert.rejects(run({verdict:'reply'}))
+    await assert.rejects(run({action:'request'}))
+    await assert.rejects(run({action:'react'}))
+    const check=a.checkBudget.bind(a)
+    a.checkBudget=async()=>({allowed:false,reason:'budget_limit'})
+    assert.equal((await run({})).code,'budget_limit')
+    assert.equal(calls,0)
+    a.checkBudget=check
+    await h.preStep(undefined,2)
+    await assert.rejects(run({verdict:undefined}),{reason:'activity_initial_decision_required'})
+    const page=await h.tools.get('life_activity').execute({device:'android',action:'apps'},h.exec())
+    assert.equal(page.status,'observed')
+    await h.preStep(undefined,3)
+    await h.preStep(undefined,4)
+    await assert.rejects(run({action:'select',item:2,expected:page.view}),{reason:'activity_initial_decision_required'})
+    assert.equal(record.ticket,ticket)
+    assert.equal(record.decision.verdict,'tool_action')
+    assert.equal(calls,1)
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
+  test('computer: a repeated reply choice cannot expand a text-only response into an activity',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('你觉得这种视频怎么样？',liveDm(a,632))
+    const record=await enter(h)
+    assert.equal((await h.decide('reply',{expression:'text'})).accepted,true)
+    let calls=0
+    a.readTrustedHelper=async()=>{calls++;throw Error('unexpected invocation')}
+    const args={device:'browser',action:'browse',url:'https://www.bilibili.com/',verdict:'reply'}
+    await assert.rejects(h.tools.get('life_activity').execute(args,h.exec()),{reason:'activity_initial_decision_required'})
+    assert.equal(record.decision.expression,'text')
+    assert.equal(calls,0)
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
   test('computer: owner combines a model decision, measured video and a verified document on one ticket',async t=>{
     const h=await fixture(t),a=driven(h)
     const sentToHelper=isolatedPython(h,repo,a),local=a.readTrustedHelper
