@@ -287,6 +287,21 @@ function matchesOfferedView(record, job, exec) {
   return true
 }
 
+// Only an empty optional field on an opening request means "no prior
+// observation". Never discard a stale view on a click, a watch or an app.
+function checkBrowserForm(job) {
+  if (job.device !== 'browser') return
+  if (job.action === 'browse') {
+    if (job.expected === '') delete job.expected
+    if (typeof job.url !== 'string' || !job.url.trim() ||
+        Object.keys(job).some(k => !['device','action','url'].includes(k)))
+      return '打开页面只填 device、action、url。url 必填，B 站首页是 https://www.bilibili.com/ 。不要带 expected、item 或 seconds。'
+  }
+  if (['player','click'].includes(job.action) &&
+      (Object.hasOwn(job,'seconds') || Object.hasOwn(job,'start_sec')))
+    return '打开卡片和播放是两步。打开卡片只填 device、action 和 item，不填 seconds 或 start_sec。看到播放器后再决定是否 watch。'
+}
+
 function boardFormMistake(job, resume) {
   if (!['move','play'].includes(job.action)) return false
   const hasDirection = Object.hasOwn(job, 'direction')
@@ -3183,9 +3198,9 @@ export class OneBotDecisionAdapter {
         resume: { type: 'string', description: 'Optional prior receipt for the same activity. Re-observe before continuing.' },
         intent_id: { type: 'string', description: 'Optional recent active qq_intent in this primary conversation. Keep the same goal for a resumed activity.' },
         direction: { type: 'string', enum: ['up', 'left', 'down', 'right'] },
-        seconds: { type:'number', description:'watch 播放时长或 seek 目标位置。跳转不算播放。' },
+        seconds: { type:'number', description:'仅 watch 播放时长或 seek 目标位置。player 和 click 不填。跳转不算播放。' },
         start_sec: { type:'number', description:'仅 watch 可选。根据当前分集选择从哪一秒开始，省略则从播放器当前位置开始。' },
-        url: { type: 'string', description:'browse 可用 https://www.bilibili.com/ 或实际公开视频地址，不传追踪参数。read 其他公开文章。' },
+        url: { type: 'string', description:'browse 必须填写 url，使用 https://www.bilibili.com/ 或实际公开视频地址，不带 expected 或追踪参数。read 其他公开文章。' },
         link: { type: 'number' }, app: { type: 'string' },
         item: { type: 'number', description:'最新 items 中的编号。player 选视频卡片，click 选 link，type 和 enter 选 searchbox，watch 和 seek 选 video。' },
         text: { type: 'string' }, interaction: { type: 'string', enum: ['like','follow'] },
@@ -3276,6 +3291,20 @@ export class OneBotDecisionAdapter {
       if (!views.get(job.device) || job.expected !== views.get(job.device)) {
         throw new PolicyDeliveryError('suppressed', 'activity_current_view_required')
       }
+    }
+    const correction = binding.drive && checkBrowserForm(job)
+    if (correction) {
+      // One fresh, validated card may be offered once more for a corrected
+      // call. Do not choose a card or initiate a retry on behalf of the model.
+      const frame = record.leisureFrame
+      const sameCard = !first && !frame?.corrected && matchesOfferedView(record,job,exec)
+      if (sameCard) record.leisureFrame = {...frame,step:record.leisureStep,corrected:true,
+        allowed:new Set([job.action]),targets:new Map([[job.item,new Set([job.action])]])}
+      const promise = Promise.resolve({status:'unavailable',code:'browser_arguments_required',executed:false,
+        hint:'尚未操作。' + correction + (begin ? '本次决定也未提交。' :
+          first ? '沿用已有决定。' : sameCard ? '下一步可选同一项。' : '先 observe 确认当前页面。')})
+      calls.set(exec.callId,{signature,promise})
+      return promise
     }
     // Nothing has been dispatched. Preserve only this turn's current view
     // for a corrected command with a new call ID. The device revalidates it.

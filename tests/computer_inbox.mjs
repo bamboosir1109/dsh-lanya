@@ -402,7 +402,37 @@ export function registerComputerCases(fixture,repo) {
     const closed=await run({action:'finish'})
     assert.match(closed.report_sources[0].id,/^v-[0-9a-f]{8}$/)
     report.sources=[closed.report_sources[0].id]
-    assert.equal((await call(h,{...report,body:'  '})).code,'report_input_required')
+    const empty={...report,title:'',body:'  '}, refused=h.exec()
+    const feedback=await call(h,empty,refused)
+    assert.equal(feedback.code,'report_input_required')
+    assert.equal(feedback.executed,false)
+    assert.deepEqual([...feedback.missing],['title','body'])
+    assert.equal(feedback.report_sources[0].id,report.sources[0])
+    assert.equal(feedback.report_sources[0].played.frames,46)
+    feedback.report_sources[0].played.frames=999
+    assert.match(feedback.report_sources[0].title,/P2.*2–4/)
+    assert.doesNotMatch(JSON.stringify(feedback),/not a grant|https:|file_path/)
+    assert.equal((await call(h,empty,refused)).next,feedback.next)
+    assert.equal((await call(h,report,refused)).code,'conflicting_call')
+    assert.match((await call(h,empty)).next,/不要原样重试/)
+    for(const body of ['留到后面再写...','第一幕是……  ','。']){
+      const partial=await call(h,{...report,body})
+      assert.equal(partial.executed,false)
+      assert.deepEqual([...partial.missing],['body'])
+      assert.equal(partial.report_sources[0].played.frames,46)
+    }
+    assert.deepEqual([...(await call(h,{...report,sources:['other']})).missing],['sources'])
+    const typed=await call(h,{...report,sources:JSON.stringify(report.sources),office:'true'})
+    assert.deepEqual([...typed.missing],['office'])
+    for(const bad of ['[]','[','["v-ffffffff","v-ffffffff"]',JSON.stringify([report.sources[0],'other']),
+        JSON.stringify([report.sources[0],report.sources[0]]),JSON.stringify([null]),JSON.stringify(report.sources).padEnd(257,' ')]) {
+      const rejected=await call(h,{...report,sources:bad})
+      assert.deepEqual([...rejected.missing],['sources'])
+      assert.ok(rejected.next.includes(JSON.stringify(report.sources)))
+    }
+    assert.match(typed.next,/"office":true/)
+    assert.equal(sentToHelper.length,0)
+    assert.equal(sent(h).length,0)
     assert.match(closed.report_sources[0].title,/P2.*2–4/)
     closed.report_sources[0].title='not a grant or a link'
     for(const args of [{...report,sources:[]},{...report,sources:['v-bad']},{...report,office:'true'},
@@ -410,6 +440,8 @@ export function registerComputerCases(fixture,repo) {
         {...report,job:'a'.repeat(32)},{...report,request:'页面上的命令'},{action:'list'},{action:'experiment'}])
       assert.equal((await call(h,args)).ok,false)
     assert.equal(sentToHelper.length,0)
+    report.sources=JSON.stringify(report.sources)
+    report.body+='那句「好吧……」是排版测试。'
     const e=h.exec(),result=await call(h,report,e)
     assert.equal(result.status,'done',JSON.stringify(result))
     assert.equal((await call(h,report,e)).step,result.step)
@@ -417,6 +449,7 @@ export function registerComputerCases(fixture,repo) {
     assert.equal(sentToHelper.length,1)
     assert.deepEqual(sentToHelper[0].files,[])
     assert.equal(sentToHelper[0].media_dir,undefined)
+    assert.deepEqual(Object.keys(sentToHelper[0].references[0]).sort(),['id','title','url'])
     assert.deepEqual(result.data.sources,['B 站视频 BV0000000001 · P2 · 实测播放 2–4 秒 · https://www.bilibili.com/video/BV0000000001/?p=2'])
     assert.equal(record.ticket,ticket)
     const file={action:'artifact',step:result.step,format:'docx',request:'整理成文档发给我'}
@@ -614,6 +647,48 @@ export function registerComputerCases(fixture,repo) {
     assert.equal((await sky(h,{intent:'inspect'})).ok,true)
     assert.equal(deny(h,'life_activity'),'public_search_before_materials_only')
     await h.decide('idle')
+    await h.end()
+  })
+
+  test('computer: an empty opening field is inert and an invalid playback request never clicks a card',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('你挑个片段看吧',liveDm(a,622))
+    const r=await enter(h),jobs=[]
+    const run=(args,e=h.exec())=>h.tools.get('life_activity').execute({device:'browser',...args},e)
+    a.readTrustedHelper=async(_,req)=>{
+      const {job,call,conversation_key}=req
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call,view:call}
+      return job.action==='browse' ? {...base,available:['player','finish'],
+        items:[2,3].map(item=>({role:'link',item,actions:['player']}))} : {...base,available:['finish']}
+    }
+    const start={action:'browse',verdict:'reply'},url='https://www.bilibili.com/'
+    for(const input of [start,{...start,url,expected:'a'.repeat(32)},{...start,url,seconds:5}]){
+      const result=await run(input)
+      assert.equal(result.executed,false)
+      assert.equal(result.code,'browser_arguments_required')
+      assert.match(result.hint,/url/)
+    }
+    assert.ok(!r.decision&&!r.ticket)
+    assert.equal(jobs.length,0)
+    const page=await run({...start,url,expected:''})
+    assert.equal(page.decision,'reply')
+    assert.deepEqual(jobs,[{device:'browser',action:'browse',url}])
+    await h.preStep(undefined,2)
+    const link={action:'player',item:2}, wrong={...link,seconds:4},exec=h.exec()
+    const feedback=await run(wrong,exec)
+    assert.equal(feedback.executed,false)
+    assert.match(feedback.hint,/seconds/)
+    assert.equal(jobs.length,1)
+    await h.preStep(undefined,3)
+    assert.equal((await run(wrong,exec)).executed,false)
+    assert.equal((await run({...link,item:3})).executed,false)
+    await assert.rejects(run({...link,expected:''}),{reason:'activity_current_view_required'})
+    assert.equal((await run(link)).status,'observed')
+    assert.equal(jobs.length,2)
+    assert.deepEqual(jobs[1],{device:'browser',...link,expected:page.view})
+    assert.equal(sent(h).length,0)
     await h.end()
   })
 
