@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.334 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.335 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.334 开发预览** · 直接说想做的事。主模型结合对话和最新画面选工具，每做一步都看结果，再决定继续、换做法或停下。
+> **v1.4.0-dev.335 开发预览** · 直接说想做的事。主模型结合对话和最新画面选工具，每做一步都看结果，再决定继续、换做法或停下。
 >
 > **从选片到交稿** · 在主 QQ 私聊说想看什么，或让她自己挑。她可以从公开视频卡片打开 [B 站官方播放器](https://player.bilibili.com/)，对照播放中的画面写下具体观察，再用本机 Word 核对排版。你明确要文件时，她可以把 [观看笔记](docs/COMPUTER.md#从公开视频整理文档) 发回原私聊。需开启独立浏览器和电脑工具，核对排版需安装桌面版 Word。
 >

@@ -238,6 +238,44 @@ class SurfaceTest(unittest.TestCase):
         self.assertTrue(player['items'][0]['paused'])
         self.assertEqual(self.call('back',player)['site'],'web:www.bilibili.com')
 
+    def test_detail_page_waits_for_metadata_and_requires_an_exact_video_to_settle(self):
+        # A paused HTML fixture needs no media bytes or network. Its first
+        # duration is an estimate until the final range becomes available.
+        html=CLIP+"""<script>
+        const v=document.querySelector('video')
+        let ready=0,total=30,pos=5,end=10,count=16
+        Object.defineProperties(v,{
+          currentSrc:{get:()=>'fixture-stream'},duration:{get:()=>total},currentTime:{get:()=>pos},
+          readyState:{get:()=>ready},buffered:{get:()=>({length:1,end:()=>end})}})
+        v.getVideoPlaybackQuality=()=>({totalVideoFrames:count,droppedVideoFrames:0})
+        v.settle=()=>{total=end=29.63;pos=8;count=88}
+        setTimeout(()=>{ready=4},1250)
+        </script>"""
+        with patch.dict(globals(),CLIP=html):
+            view=self.call("browse",url=VIDEO+"?p=2")
+        self.assertEqual(view.get("status"),"observed",view.get("code"))
+        self.assertIn("watch",view["items"][0]["actions"])
+        self.assertNotIn("played",view)
+        page=self.browser.web.page
+        video=page.locator('video')
+        before=video.evaluate(INSPECT)
+        self.assertFalse(before['tail'])
+        video.evaluate("v=>v.settle()")
+        after=video.evaluate(INSPECT)
+        self.assertTrue(after['tail'])
+        self.assertEqual(evidence(before,after,3,3),dict(start_sec=5,end_sec=8,frames=72))
+        for url in (HOME,HOME+'v/popular',HOME+'video/invalid/',VIDEO+'?p=0',VIDEO+'?p=1&x=1',VIDEO+'#other'):
+            page.evaluate("u=>history.replaceState(null,'',u)",url)
+            invalid=video.evaluate(INSPECT)
+            self.assertFalse(invalid['tail'],url)
+            with self.assertRaises(LifeError):
+                evidence(before,invalid,3,3)
+        page.evaluate("u=>history.replaceState(null,'',u)",VIDEO)
+        self.assertTrue(video.evaluate(INSPECT)['tail'])
+        video.evaluate("v=>v.dispatchEvent(new Event('loadstart'))")
+        with self.assertRaises(LifeError):
+            evidence(before,video.evaluate(INSPECT),3,3)
+
     def test_player_tracks_source_replacement_without_exporting_stream_data(self):
         self.call('player',self.open(),item=1)
         video=self.browser.web.page.locator('video')

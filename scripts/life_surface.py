@@ -52,7 +52,7 @@ INSPECT = r"""el => {
     return null
 }"""
 # Public video must stay paused outside an explicit, bounded play operation.
-MUTED = """(() => {
+MUTED = r"""(() => {
     // Keep source addresses inside the page, including temporary signed URLs.
     // A reload of the same URL is still a new stream.
     const streams=new WeakMap()
@@ -67,7 +67,12 @@ MUTED = """(() => {
             streams.set(v,entry)
         }
         const ranges=v.buffered
-        const tail=location.hostname==='player.bilibili.com' && !!ranges.length &&
+        // A detail page can carry the same public player. Do not infer a
+        // verified end from a preview, recommendation feed or search page.
+        const detail=location.origin==='https://www.bilibili.com' && !location.hash &&
+            /^\/video\/BV[A-Za-z0-9]{10}\/?$/.test(location.pathname) &&
+            (!location.search || /^\?p=[1-9][0-9]{0,2}$/.test(location.search))
+        const tail=(location.origin==='https://player.bilibili.com' || detail) && !!ranges.length &&
             Math.abs(ranges.end(ranges.length-1)-v.duration)<=.05
         return {stream:src && !v.srcObject ? entry.id : null,tail}
     }})
@@ -166,7 +171,7 @@ def check_action(job):
 
 
 def same_media(before, after):
-    """The official player can replace an integer estimate when the final chunk arrives."""
+    """A verified Bilibili stream can revise its estimate as the final chunk arrives."""
     duration, final = before["duration"], after["duration"]
     stream = before.get("stream")
     if not duration or not final or stream != after.get("stream"):
@@ -311,7 +316,7 @@ class WebSurface:
         self.page.wait_for_timeout(700)
         lease.check()
         self.check_page()
-        if self.expected[0] == PLAYER:
+        if self.expected[0] in (HOME,PLAYER) and self.expected[2]:
             # Wait only for metadata on this paused player. Never start it
             # during navigation, and never read a covered page.
             until = time.monotonic()+2.8
