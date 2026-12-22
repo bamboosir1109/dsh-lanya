@@ -229,14 +229,153 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(self.store.snapshot()['requests'],[])
         asked=self.call('request',blocked,kind='login')
         self.assertEqual(asked['code'],'needs_login')
+        self.assertEqual(set(asked['available']),{'back','finish'})
+        repeated=self.call('request',asked,kind='login')
+        self.assertNotIn('request',repeated)
         self.assertEqual(len(self.store.snapshot()['requests']),1)
-        returned=self.call('back',asked)
+        returned=self.call('back',repeated)
         self.assertEqual(len(returned['items']),3)
         direct=self.call('browse',url=HOME+'v/popular/')
         self.assertEqual(direct['status'],'blocked')
         self.assertNotIn('file',direct)
         self.assertNotIn('back',direct['available'])
         self.assertTrue(self.call('finish',direct)['closed'])
+
+    def test_dialog_gets_a_fresh_inspection_not_a_login_request_or_automatic_input(self):
+        old=self.call('click',self.open(),item=1)
+        page=self.browser.web.page
+        page.evaluate("""() => {
+            const modal=document.createElement("section")
+            modal.setAttribute("aria-modal","true")
+            modal.innerText="登录 text alone proves nothing PRIVATE_NOTICE"
+            document.body.append(modal)
+        }""")
+        stopped=self.call('watch',old,item=0,seconds=2)
+        self.assertEqual(stopped['status'],'blocked')
+        self.assertEqual(stopped['code'],'web_dialog')
+        self.assertEqual(set(stopped['available']),{'observe','finish','back'})
+        for key in ('file','title','items','excerpt','played','bvid','request'):
+            self.assertNotIn(key,stopped)
+        self.assertNotIn('PRIVATE_NOTICE',str(stopped))
+        self.assertEqual(self.call('watch',old,item=0,seconds=1)['code'],'stale_view')
+        denied=self.call('request',stopped,kind='login')
+        self.assertEqual(denied['code'],'web_dialog')
+        self.assertEqual(self.store.snapshot()['requests'],[])
+        self.assertEqual(page.locator('[aria-modal=true]').count(),1)
+        self.assertTrue(page.locator("video").evaluate("e=>e.paused"))
+        # The site's own state changed between calls. Only the model asks to look again.
+        page.evaluate("document.querySelector('section').remove()")
+        fresh=self.call('observe')
+        self.assertEqual(fresh.get('status'),'observed',fresh.get('code'))
+        self.assertEqual(fresh['bvid'],BV)
+        self.assertNotIn('played',fresh)
+        self.assertNotEqual(fresh['view'],denied['view'])
+        self.assertTrue(page.locator("video").evaluate("e=>e.paused"))
+        self.assertEqual(self.call('back',denied)['code'],'stale_view')
+        self.assertEqual(self.call('back',fresh)['site'],'web:www.bilibili.com')
+
+    def test_persistent_dialog_cannot_be_polled_or_read_as_a_login_form(self):
+        start=self.open()
+        page=self.browser.web.page
+        page.evaluate("document.body.setAttribute('aria-modal','true')")
+        dialog=self.call('scroll',start,direction='down')
+        self.assertIn('observe',dialog['available'])
+        self.assertEqual(page.evaluate('scrollY'),0)
+        issued=self.browser.web.issued
+        blocked=self.call('observe')
+        self.assertEqual(self.browser.web.issued,issued)
+        self.assertEqual(blocked['code'],'web_dialog_held')
+        self.assertEqual(blocked['available'],['finish'])
+        self.assertNotIn('file',blocked)
+        page.evaluate("document.body.removeAttribute('aria-modal')")
+        for action in ('observe','request','click'):
+            opts={'request':{'kind':'login'},'click':{'item':1}}.get(action,{})
+            blocked=self.call(action,None if action=='observe' else blocked,**opts)
+            self.assertEqual(blocked['available'],['finish'])
+            self.assertNotIn('file',blocked)
+            self.assertNotIn('items',blocked)
+            self.assertEqual(page.url,HOME)
+        self.assertEqual(self.store.snapshot()['requests'],[])
+        self.assertTrue(self.call('finish',blocked)['closed'])
+
+    def test_login_takes_priority_and_cannot_be_reread_or_requested_after_change(self):
+        self.open()
+        page=self.browser.web.page
+        page.evaluate("""() => {
+            document.body.setAttribute("aria-modal","true")
+            const field=document.createElement("input")
+            field.type="password"
+            field.value="PRIVATE_NEVER_READ"
+            document.body.append(field)
+        }""")
+        login=self.call('observe')
+        self.assertEqual(login['code'],'web_login')
+        self.assertEqual(set(login['available']),{'finish','request'})
+        self.assertNotIn('PRIVATE',str(login))
+        self.assertNotIn('file',login)
+        page.evaluate("document.querySelector('input[type=password]').remove()")
+        stale=self.call('observe')
+        self.assertEqual(stale['code'],'web_login')
+        self.assertNotIn('file',stale)
+        changed=self.call('request',stale,kind='login')
+        self.assertEqual(changed['code'],'web_login_changed')
+        self.assertEqual(changed['available'],['finish'])
+        self.assertEqual(self.store.snapshot()['requests'],[])
+        self.assertTrue(self.call('finish',changed)['closed'])
+
+    def test_dialog_becomes_login_and_back_requires_same_window(self):
+        start=self.call('click',self.open(),item=1)
+        page=self.browser.web.page
+        page.evaluate("document.body.setAttribute('aria-modal','true')")
+        dialog=self.call('back',start)
+        self.assertEqual(dialog['code'],'web_dialog')
+        self.assertIn('back',dialog['available'])
+        self.assertIn('弹窗',dialog['fact'])
+        self.assertNotIn('登录',dialog['fact'])
+        page.evaluate("document.querySelector('h1').className='bili-mini-login'")
+        blocked=self.call('observe')
+        self.assertEqual(blocked['code'],'web_login')
+        self.assertNotIn('file',blocked)
+        self.assertIn('登录控件',blocked['fact'])
+        self.assertNotIn('observe',blocked['available'])
+        self.assertEqual(self.store.snapshot()['requests'],[])
+        page.evaluate("history.replaceState(null,'','/v/popular/')")
+        self.assertEqual(self.call('back',blocked)['code'],'window_changed')
+        self.assertIsNone(self.browser.web.page)
+
+    def test_dialog_hints_only_offer_real_options_and_describe_login_side_effect(self):
+        # A translated label or an instruction on a page grants no authority.
+        start=self.open()
+        page=self.browser.web.page
+        page.evaluate("document.body.setAttribute('aria-modal','true')")
+        dialog=self.call('click',start,item=2)
+        self.assertNotIn('back',dialog['hint'])
+        self.assertNotIn('request',dialog['hint'])
+        self.assertIn('observe',dialog['hint'])
+        page.evaluate("document.querySelector('a').className='bili-mini-login'")
+        login=self.call('observe')
+        self.assertIn('request',login['hint'])
+        self.assertIn('私聊',login['hint'])
+        self.assertNotIn('back',login['hint'])
+        self.assertNotIn('observe',login['hint'])
+        self.assertEqual(self.store.snapshot()['requests'],[])
+        self.assertTrue(self.call('finish',login)['closed'])
+
+    def test_dialog_recheck_never_uses_a_stale_or_replaced_page(self):
+        for replaced in (False,True):
+            with self.subTest(replaced=replaced):
+                self.open()
+                page=self.browser.web.page
+                page.evaluate("document.body.setAttribute('aria-modal','true')")
+                self.assertEqual(self.call('observe')['code'],'web_dialog')
+                if replaced:
+                    page.evaluate("history.replaceState(null,'','/v/popular/')")
+                else:
+                    self.browser.web.issued-=91
+                result=self.call('observe')
+                self.assertEqual(result['code'],'window_changed' if replaced else 'view_expired')
+                self.assertNotIn('file',result)
+                self.assertNotIn('items',result)
 
     def test_revoking_the_feature_closes_the_ephemeral_page(self):
         self.open()

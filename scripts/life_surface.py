@@ -159,7 +159,7 @@ class WebSurface:
         self.data = data
         self.browser = self.context = self.page = self.view = self.expected = None
         self.state = self.revision = self.token = self.typed = None
-        self.restricted = False
+        self.restricted = None
         self.issued = 0
         self.nodes = None
         self.items = []
@@ -228,11 +228,25 @@ class WebSurface:
         self.revision = lease.revision
         return self.handle(lease, opening=True)
 
-    def check_page(self):
+    def check_window(self):
         need(self.page and not self.page.is_closed() and len(self.context.pages)==1 and
              destination(self.page.url,link=True)==self.expected, "window_changed")
-        need(not self.page.locator('input[type=password]:visible,iframe[src*="passport."]:visible,'
-                                   '.bili-mini-login:visible,[aria-modal=true]:visible').count(), "private_page")
+
+    def barrier(self):
+        self.check_window()
+        # A modal by itself is not evidence of a login. Never inspect its text
+        # or send it to the model, and do not dismiss it on behalf of the user.
+        if self.page.locator('input[type=password]:visible,iframe[src*="passport."]:visible,'
+                             '.bili-mini-login:visible').count():
+            return "web_login"
+        if self.page.locator('[aria-modal=true]:visible').count():
+            return "web_dialog"
+        return None
+
+    def check_page(self):
+        reason = self.barrier()
+        if reason:
+            raise LifeError(reason)
         return self.page
 
     def loaded(self,lease):
@@ -314,6 +328,7 @@ class WebSurface:
         lease.check()
         self.view = None
         result,items = self.observe()
+        self.check_page()
         png = self.page.screenshot(type="png",timeout=2700)
         self.check_page()
         lease.check()
@@ -430,19 +445,40 @@ class WebSurface:
                 return self.present(lease)
             return self.step(lease)
         except LifeError as exc:
-            if exc.code!="private_page":
+            if exc.code not in ("web_login", "web_dialog"):
                 raise
-            # A user or model decides whether to turn back. No QR/password
-            # form, blocked page image, link targets or account details leave.
-            lease.verified()
-            self.items = []
-            self.nodes = self.typed = self.state = None
-            self.restricted = True
-            self.token,self.view,self.issued = new_view(),new_view(),time.monotonic()
-            lease.bind(target="web:"+self.expected[0],article_id=self.token,surface="web")
-            return dict(status="blocked",kind="web",code="private_page",view=self.view,
-                        hint="当前是登录或受限界面，不能播放或点击。可退回时用 back，也可 finish 结束，确有必要才 request 协助。",
-                        available=["finish","request"]+(["back"] if self.history else []))
+            return self.blocked(lease, exc.code)
+
+    def blocked(self, lease, code):
+        """Keep the same deadline and disclose only the kind of obstacle, never its contents."""
+        lease.verified()
+        if not self.restricted:
+            self.issued = time.monotonic()
+        elif self.restricted == code == "web_dialog" and lease.job["action"] == "observe":
+            code = "web_dialog_held"
+        self.restricted = code
+        self.items = []
+        self.nodes = self.typed = self.state = None
+        self.token, self.view = new_view(), new_view()
+        lease.bind(target="web:" + self.expected[0], article_id=self.token, surface="web")
+        choices = ["finish"]
+        if self.history:
+            choices.append("back")
+        back = "希望换个内容可以 back 返回上一页。" if self.history else ""
+        if code == "web_dialog":
+            choices.append("observe")
+            hint = ("页面有弹窗，无法判断是否需要登录。要停下时直接 finish 结束。" + back
+                    + "若仍想看，可选 observe 再看一次弹窗是否自行消失。未核实播放。")
+        elif code == "web_login":
+            choices.append("request")
+            hint = ("独立浏览器不能登录。若本人没有要求提醒，直接 finish 结束。" + back
+                    + "只有需要主人介入且符合本次意愿时才可以 request 登记登录求助，之后可能私聊本人。未核实播放。")
+        else:
+            hint = {"web_dialog_held": "弹窗仍在，不再刷新。",
+                    "web_login_changed": "登录控件已变化，没有申请协助。",
+                    "needs_login": "已记录登录求助。"}[code]
+            hint += back + "finish 结束。未核实播放。"
+        return dict(status="blocked", kind="web", code=code, view=self.view, hint=hint, available=choices)
 
     def step(self, lease):
         job = lease.job
@@ -450,8 +486,15 @@ class WebSurface:
         check_action(job)
         need(lease.revision==self.revision,"control_changed")
         if action=="observe":
-            need(not self.restricted,"private_page")
-            return self.present(lease)
+            if self.restricted:
+                need(self.view and 0 <= time.monotonic()-self.issued <= 90, "view_expired")
+                if self.restricted != "web_dialog":
+                    return self.blocked(lease, self.restricted)
+            # Looking again is a separate choice. It cannot replay an
+            # interrupted input or turn a login form into readable data.
+            result = self.present(lease)
+            self.restricted = None
+            return result
         require_view(job.get("expected"),self.view)
         need(0 <= time.monotonic()-self.issued <= 90,"view_expired")
         self.view = None
@@ -460,8 +503,15 @@ class WebSurface:
             self.close()
             lease.verified()
             return {"kind":"web","closed":True}
+        if self.restricted and action != "back":
+            if self.restricted != "web_login" or action != "request" or job.get("kind") != "login":
+                return self.blocked(lease, self.restricted)
+            if self.barrier() != "web_login":
+                return self.blocked(lease, "web_login_changed")
+            asked = lease.ask("web:"+self.expected[0], "login", "页面显示登录控件，想继续浏览")
+            return dict(self.blocked(lease, asked["code"]), request=asked["request"])
         if self.restricted:
-            need(action in ("back","request"),"private_page")
+            self.check_window()  # Back still requires the same single page.
         else:
             self.check_page()
         played, captions = None, []
@@ -494,7 +544,7 @@ class WebSurface:
                 return dict(self.present(lease),status="blocked",code="end_of_page")
         elif action=="back":
             need(self.history,"history_empty")
-            self.restricted = False
+            self.restricted = None
             self.expected = self.history.pop()
             lease.before()
             response = self.page.goto(public_page(self.expected),wait_until="domcontentloaded",timeout=9000)
@@ -503,11 +553,7 @@ class WebSurface:
         elif action in ("watch","seek"):
             played, captions = self.media(lease)
         elif action=="request" and job.get("kind")=="login":
-            need(self.restricted, "no_login_barrier")
-            asked = lease.ask("web:"+self.expected[0],"login","页面要求登录，想继续浏览")
-            self.view,self.issued = new_view(),time.monotonic()
-            lease.bind(article_id=self.token,surface="web")
-            return dict(asked,kind="web",view=self.view,available=["finish"]+(["back"] if self.history else []))
+            raise LifeError("no_login_barrier")
         else:
             raise LifeError("unsupported_action")
         result = self.present(lease,played)

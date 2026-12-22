@@ -1,5 +1,11 @@
 # 维护与发布
 
+## v1.4.0-dev.328 网页弹窗与登录求助
+
+从 dev.327 升级时，等待当前轮次结束、独立浏览器退出后，备份并同步 `life_surface.py` 和 `life_brief.py`。如果常驻面板已载入活动摘要，空闲时依次重载面板，确认主机和两处面板健康。无需重装浏览器、切换 QQ 或重新授权桌面。
+
+运行 `python -B -m unittest discover -s tests -p test_life_surface.py -v`。检查弹窗持续、自然消失、转为登录、页面变化和请求去重。回退时同样等待空闲，恢复这两个文件，再重载已导入摘要的面板。不重放输入，也不清理已有活动。
+
 ## v1.4.0-dev.327 窗口读数与操作结果
 
 从 dev.326 升级前先收回交接，等任务空闲，再备份和停用相关进程。同步 `computer_display.py`、`computer_sky.py`、`computer_sky.mjs`、`computer_tasks.py`、控制台 HTML 和从同版源码生成的 OneBot 适配器。正常重载宿主与两处面板，确认电脑工具返回 `readout_supported`。读数使用已校验的组件包和系统的 UI Automation，无需重新安装模型或 Office。
