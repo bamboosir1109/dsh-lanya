@@ -93,6 +93,21 @@ class BoundaryTest(unittest.TestCase):
                      job('scroll',direction='up'),job('finish'),job('back')]:
             validate(good)
 
+    def test_official_player_uses_only_the_chosen_card_and_fixed_options(self):
+        url='https://player.bilibili.com/player.html?bvid='+BV+'&p=3&autoplay=0&muted=1&danmaku=0'
+        player=('player.bilibili.com',BV,3)
+        self.assertEqual(destination(url,link=True),player)
+        self.assertTrue(permits('GET',url,'document',player))
+        self.assertFalse(permits('GET',url,'document',destination(VIDEO)))
+        for other in [url+'#abc',url+'&extra=1',url.replace('muted=1','muted=0'),
+                      url.replace('p=3','p=2'),url.replace('autoplay=0','autoplay=1')]:
+            self.assertFalse(permits('GET',other,'document',player))
+        for params in (dict(action='browse',url=url),
+                       dict(action='player',item=1,expected='a'*32,url=url),
+                       dict(action='player',item=1),dict(action='player',expected='b'*32,item=-1)):
+            with self.assertRaises(LifeError):
+                validate(dict(device='browser',**params))
+
     def test_positioned_watch_rechecks_page_player_and_lease_before_playing(self):
         initial=dict(seconds=0,frames=4,duration=10,paused=True,ready=3)
         after=dict(initial,seconds=3,frames=20)
@@ -194,6 +209,22 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(Path(view['file']).read_bytes()).hexdigest(),view['sha256'])
         self.assertTrue(view['untrusted'])
         return view
+
+    def test_model_selects_official_player_on_a_fresh_card_without_starting_playback(self):
+        first=self.open()
+        self.assertIn('player',first['items'][1]['actions'])
+        self.assertNotIn('player',first['items'][2]['actions'])
+        self.assertEqual(self.call('player',first,item=2)['code'],'video_card_required')
+        current=self.call('observe')
+        self.assertEqual(self.call('player',first,item=1)['code'],'stale_view')
+        player=self.call('player',current,item=1)
+        self.assertEqual(player['site'],'web:player.bilibili.com')
+        self.assertEqual(player['bvid'],BV)
+        self.assertEqual(player['title'],'Cloud video')
+        self.assertNotIn('played',player)
+        self.assertEqual(player['progress'],[])
+        self.assertTrue(player['items'][0]['paused'])
+        self.assertEqual(self.call('back',player)['site'],'web:www.bilibili.com')
 
     def test_fresh_element_only_no_retarget_or_reuse(self):
         first=self.open()
@@ -501,11 +532,18 @@ class SurfaceTest(unittest.TestCase):
         view=self.call('observe')
         seek=self.call('seek',view,item=0,seconds=0)
         self.assertNotIn('played',seek)
+        self.assertNotIn('samples',seek)
         self.assertFalse(seek['progress'])
         played=self.call('watch',seek,item=0,seconds=1.2)
         self.assertEqual(played['status'],'observed',played.get('code'))
         self.assertGreater(played['played']['frames'],0)
         self.assertEqual(played['progress'],[played['played']])
+        sample, = played['samples']
+        self.assertTrue(played['played']['start_sec'] < sample['at'] < played['played']['end_sec'])
+        self.assertNotEqual(sample['view'],played['view'])
+        png=Path(sample['file']).read_bytes()
+        self.assertEqual(hashlib.sha256(png).hexdigest(),sample['sha256'])
+        self.assertLess(sample['width'],played['width'])
         self.assertEqual([entry['text'] for entry in played['visible_captions']],['On screen'])
         self.assertNotIn('On screen',str(self.store.snapshot()['activity']))
         self.assertTrue(played['items'][0]['paused'])
@@ -517,6 +555,7 @@ class SurfaceTest(unittest.TestCase):
         self.assertNotIn('recent_video_segments',guide(self.store,full=False))
         observed=self.call('observe')
         self.assertNotIn('played',observed)
+        self.assertNotIn('samples',observed)
         again=self.call('watch',observed,item=0,start_sec=0.25,seconds=1)
         self.assertEqual(again['status'],'observed',again.get('code'))
         interval=again['played']

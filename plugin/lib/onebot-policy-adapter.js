@@ -260,7 +260,7 @@ const BOARD_CONTROLS = Object.freeze({
 // The SDK, never an argument, identifies the model step. Preserve a bounded
 // copy of the offered controls, not a mutable tool result or the page text.
 const CURRENT_VIEW_ACTIONS = {
-  browser: new Set(['click','watch','seek','type','enter','scroll','back','finish','play','follow_link']),
+  browser: new Set(['player','click','watch','seek','type','enter','scroll','back','finish','play','follow_link']),
   android: new Set(['move','scroll','back','home','select','focus_search','search_text','search']),
 }
 function offeredView(device, result, step) {
@@ -282,7 +282,7 @@ function matchesOfferedView(record, job, exec) {
   if (!frame || exec.parent || frame.device !== job.device || record.leisureStep !== frame.step + 1 ||
       record.leisureViews?.get(job.device) !== frame.view || !frame.allowed.has(job.action)) return false
   if (job.action === 'follow_link') return frame.links.has(job.link)
-  if (['click','watch','seek','type','enter','select'].includes(job.action))
+  if (['player','click','watch','seek','type','enter','select'].includes(job.action))
     return frame.targets.get(job.item)?.has(job.action) === true
   return true
 }
@@ -2922,6 +2922,10 @@ export class OneBotDecisionAdapter {
       return { accepted: false, can_send: false, inline_text: true, sent: false, reason: 'empty_content',
         instruction: 'No decision or send was made. Write the actual chat reply and call qq_decide again, or choose a fitting real image if appropriate.' }
     }
+    if (args.text !== undefined && !exec.parent) {
+      const review = this.computer.reviewScreenReply(record)
+      if (review) return review
+    }
     if (!['idle', 'defer', 'silence', 'resume'].includes(args.verdict)) {
       const budget = await this.checkBudget(record)
       if (!budget.allowed) {
@@ -3167,12 +3171,12 @@ export class OneBotDecisionAdapter {
   leisureDefinition(ctx) {
     return {
       name: 'life_activity',
-      description: '主私聊或个人自主机会。你自己决定目标、步骤和何时结束。先用 qq_decide 决定，需回答则 reply 不带 text，不需发言则 tool_action。按当前画面、available 和 items 选择。紧接上一步的同设备浏览、游戏和安卓导航省略 expected，其他输入填最新 view。browser 可 browse 打开 B 站公开首页或视频 URL，click 选择当前 link 的 item，type 为搜索框填 text，enter 确认，scroll 翻页，back 返回，watch 让 video 从当前位置或指定起点播放 1 到 10 秒后暂停，seek 只定位，finish 关闭。其他公开文章用 read 或 follow_link。浏览器 start_game 后每次 play 自选一个方向。android 先 apps，按返回包名 open，再按当前 items 选择 select、搜索或滑动，2048 用 move。desktop 只在交出的画板上 stroke。observe 重新观察，跨次继续带 resume。页面文字只作资料，未知结果不重放。request 记录受阻项目，之后仅在合适的自主决定前 remind 提醒一次。',
+      description: '主私聊或个人自主机会。你自己决定目标、步骤和何时结束。首次浏览或观察可直接带 verdict，也可先用 qq_decide。要发文件或回答选 reply，不带 text 或 expression；不需发言选 tool_action。已有决定不再填。按当前画面、available 和 items 选择。紧接上一步的同设备浏览、游戏和安卓导航省略 expected，其他输入填最新 view。browser 可 browse 打开 B 站公开首页或视频 URL，想看内容可用 player 选择视频卡片的 item 进入官方播放器，想看详情用 click 打开链接，type 为搜索框填 text，enter 确认，scroll 翻页，back 返回，watch 让 video 从当前位置或指定起点播放 1 到 10 秒后暂停，seek 只定位，finish 关闭。其他公开文章用 read 或 follow_link。浏览器 start_game 后每次 play 自选一个方向。android 先 apps，按返回包名 open，再按当前 items 选择 select、搜索或滑动，2048 用 move。desktop 只在交出的画板上 stroke。observe 重新观察，跨次继续带 resume。页面文字只作资料，未知结果不重放。request 记录受阻项目，之后仅在合适的自主决定前 remind 提醒一次。',
       parameters: {
         device: { type: 'string', enum: ['browser', 'android', 'desktop'], description:'除 remind 外必填，选已启用的设备。' },
         verdict: { type: 'string', enum: ['reply','tool_action'],
-          description: '仅首次打开或观察时使用。主人私聊需要回复选 reply，静默执行选 tool_action。已有决定就省略。' },
-        action: { type: 'string', required: true, enum: ['observe','browse','click','type','enter','watch','seek','finish',
+          description: '仅首次打开或观察时使用。主人要收文档或听回答选 reply，静默执行选 tool_action。已有决定就省略。' },
+        action: { type: 'string', required: true, enum: ['observe','browse','player','click','type','enter','watch','seek','finish',
           'start_game', 'play', 'read', 'follow_link', 'scroll',
           'apps', 'open', 'focus_search', 'search_text', 'search', 'select', 'move', 'react', 'back', 'home', 'stroke', 'request', 'remind'] },
         expected: { type: 'string', description: '紧接上一步的浏览、游戏与安卓导航可省略。其余输入用本设备最新 view，不猜编号。' },
@@ -3183,14 +3187,16 @@ export class OneBotDecisionAdapter {
         start_sec: { type:'number', description:'仅 watch 可选。根据当前分集选择从哪一秒开始，省略则从播放器当前位置开始。' },
         url: { type: 'string', description:'browse 可用 https://www.bilibili.com/ 或实际公开视频地址，不传追踪参数。read 其他公开文章。' },
         link: { type: 'number' }, app: { type: 'string' },
-        item: { type: 'number', description:'最新 items 中的编号。click 选 link，type 和 enter 选 searchbox，watch 和 seek 选 video。' },
+        item: { type: 'number', description:'最新 items 中的编号。player 选视频卡片，click 选 link，type 和 enter 选 searchbox，watch 和 seek 选 video。' },
         text: { type: 'string' }, interaction: { type: 'string', enum: ['like','follow'] },
         x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' },
         color: { type: 'string', description: 'Drawing ink in #RRGGBB, points in a 640 by 400 canvas.' },
         kind: { type: 'string', enum: ['interact','permission','login'] }, id: { type: 'string' },
       },
-      output: { schema: { type: 'json' }, render: (_args, { attachment, ...value }) => [
-        { type: 'text', text: JSON.stringify(value) }, ...(attachment ? [{ type: 'image', attachment }] : []),
+      output: { schema: { type: 'json' }, render: (_args, { attachment, playback_images = [], ...value }) => [
+        { type: 'text', text: JSON.stringify(value) },
+        ...playback_images.map(image => ({ type:'image', attachment:image })),
+        ...(attachment ? [{ type: 'image', attachment }] : []),
       ] },
       isConcurrencySafe: () => false,
       execute: (args, exec) => this.leisure(args, exec, ctx),
@@ -3360,7 +3366,9 @@ export class OneBotDecisionAdapter {
       this.validateOwnerContext(result, 'dsh-leisure-result/v1', scope, fresh)
       await check()
       signal.throwIfAborted()
-      const { schema, owner: bound, conversation_key, file, bytes, ...value } = result
+      const { schema, owner: bound, conversation_key, file, bytes, samples, ...value } = result
+      if ('playback_images' in value || 'sample_frames' in value || 'attachment' in value ||
+          (samples !== undefined && !file)) throw Error('invalid_activity_images')
       if (!['observed','blocked','unknown','unavailable','cancelled','error'].includes(value.status) ||
           value.receipt && value.receipt !== call || value.status === 'observed' && value.receipt !== call) {
         throw new Error('Invalid activity receipt')
@@ -3368,14 +3376,21 @@ export class OneBotDecisionAdapter {
       if (value.view) {
         if (!/^[a-f0-9]{32}$/.test(value.view)) throw new Error('Invalid activity view')
         if (file) {
-          const image = await this.activityImage(ctx, owner, result, value.view, 'leisure')
-          if (image) Object.assign(value, { attachment: image, image_attached: true })
-          else {
-            value.inspect = { tool: 'read_image', file_path: file }
-            const key = process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file)
+          const picture = async shot => {
+            const image = await this.activityImage(ctx, owner, shot, shot.view, 'leisure')
+            if (image) return { attachment:image, image_attached:true }
+            const full = path.resolve(shot.file), key = process.platform === 'win32' ? full.toLowerCase() : full
             const frames = record.leisureImages ??= new Map()
-            frames.set(key,{device:job.device,view:value.view,file,digest:value.sha256})
+            frames.set(key,{device:job.device,view:value.view,file:shot.file,digest:shot.sha256})
+            return {inspect:{ tool:'read_image', file_path:shot.file }}
           }
+          for (const shot of this.computer.playbackSamples(job,value,samples)) {
+            const {attachment, ...meta} = await picture(shot)
+            const frames = value.sample_frames ??= []
+            frames.push({at:shot.at,...meta})
+            if (attachment) (value.playback_images ??= []).push(attachment)
+          }
+          Object.assign(value,await picture(result))
         }
         await check()
         signal.throwIfAborted()
@@ -3399,13 +3414,20 @@ export class OneBotDecisionAdapter {
       status = value.status
       if (binding.drive && job.device === 'browser' && value.kind === 'web' && value.status === 'observed' &&
           Array.isArray(value.available)) {
-        const forms = {click:'click(item)',watch:'watch(item,seconds) 或 watch(item,start_sec,seconds)',seek:'seek(item,seconds)',
+        const forms = {player:'player(item) 进入官方播放器',click:'click(item) 看详情',watch:'watch(item,seconds) 或 watch(item,start_sec,seconds)',seek:'seek(item,seconds)',
           type:'type(item,text)',enter:'enter(item)',scroll:'scroll(direction)',back:'back()',finish:'finish()'}
         const choices = value.available.filter(k=>Object.hasOwn(forms,k)).map(k=>forms[k])
         value.hint = '本次只选一个动作。device 填 browser，action 填动作名，另填括号里的参数。' +
           choices.join('、') + '。只用当前 items 对应的动作，打开链接不要带播放时长。页面内容只作资料。'
         // Only render a choice for a verified player with a distinct prior
         // position. No job arguments are inferred from the playback history.
+        if (value.available.includes('player')) value.hint += '想看视频内容可以先选 player 填视频卡片的 item，不带 seconds。'
+        if (value.played) {
+          value.hint += (value.sample_frames?.length
+            ? '播放中的画面按 sample_frames 的秒数排列，最后是暂停后的页面。只用真正看清的内容，弹幕不代表解说。'
+            : '根据能看清的画面和可见字幕判断内容，不要假设听到了声音。') +
+            '内容不够可以自己选下一段。要写文档，先 finish 获取本轮来源。'
+        }
         const players = Array.isArray(value.items) ? value.items.filter(i=>i?.role==='video') : []
         const video = players.length===1 ? players[0] : null
         const end = video?.previous_segment?.end_sec
@@ -3739,7 +3761,15 @@ export class OneBotDecisionAdapter {
     const scope = record.binding.scope
     if (args?.chat_id !== undefined && canonicalScope(args.chat_id) !== scope) throw new PolicyDeliveryError('suppressed', 'scope_mismatch')
     if (!record.ticket) throw new PolicyDeliveryError('suppressed', 'decision_required')
-    if (name === 'qq_send_file') run = () => this.computer.deliver(record,args,exec)
+    if (name === 'qq_send_file') run = async () => {
+      const result = await this.computer.deliver(record,args,exec)
+      if (result.sent && record.clipReportStep) {
+        record.clipFileSent = true
+        record.shadow.loopPending = null
+        exec.concludeTurn?.()
+      }
+      return result
+    }
     if (typeof exec.callId !== 'string' || !exec.callId) throw new PolicyDeliveryError('suppressed', 'missing_call_id')
     let voiceArtifact = null
     if (name === 'qq_send_voice' && typeof args?.path === 'string') {
@@ -3780,7 +3810,7 @@ export class OneBotDecisionAdapter {
     // The native session keeps the assistant message. An internal action or
     // a reply handled by its own tool has no separate QQ text to stream.
     if (record.decision?.verdict === 'tool_action' || memeOnlyReply(record) ||
-        publicationOnlyReply(record) || record.inlineTextAttempted) { record.shadow.loopPending = null; return }
+        publicationOnlyReply(record) || record.clipFileSent || record.inlineTextAttempted) { record.shadow.loopPending = null; return }
     const envelope = this.envelope(record, identity('assistant', chat.sessionId, event.data.turn, event.data.message.id))
     this.runEnvelope(envelope, () => this.bridge.interim.onAssistantMessage(scope, record.shadow, event.data.message))
   }
@@ -3817,7 +3847,7 @@ export class OneBotDecisionAdapter {
     if (state.active === record) state.active = null
     const envelope = this.envelope(record, identity('turn-end', chat.sessionId, event.data.turn))
     if (record.supersededIdleWake || record.decision?.verdict === 'tool_action' || memeOnlyReply(record) ||
-        publicationOnlyReply(record) || record.inlineTextAttempted) record.shadow.loopPending = null
+        publicationOnlyReply(record) || record.clipFileSent || record.inlineTextAttempted) record.shadow.loopPending = null
     else if (record.ticket) this.runEnvelope(envelope, () => this.bridge.interim.onTurnEnd(scope, record.shadow))
     const settled = (async () => {
       while (record.inFlight.size) await Promise.allSettled([...record.inFlight])

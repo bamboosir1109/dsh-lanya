@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from computer_runtime import PINNED, checked, folder, locked, mkdir, require, runtime, save, load
+from computer_runtime import PINNED, checked, folder, locked, mkdir, require, runtime, save, load, state
 from life_state import LifeError, key, need, ordinary
 
 OFFICE = {"word": "WINWORD.EXE", "excel": "EXCEL.EXE"}
@@ -90,6 +90,65 @@ def sky(root, action, check, **kw):
         checked(root / name, digest=digest)
     return process([node(), Path(__file__).with_suffix(".mjs")],
                    dict(root=str(root), hashes=hashes, action=action, **kw), check, 24)
+
+
+class SurfaceMap:
+    """OpenSky target resolution for an isolated viewport, without a desktop grant.
+
+    A standalone installation without the optional kit retains its original
+    device controls. A verified binding cannot change or downgrade mid-view.
+    No model-supplied coordinates ever reach this class.
+    """
+    @staticmethod
+    def binding(store):
+        config = state(store)
+        if config.get("enabled") is not True:
+            return None
+        need(config.get("status") == "ready" and config.get("capabilities", {}).get("opensky") is True,
+             "opensky_unavailable")
+        return store.actor, config["revision"]
+
+    def __init__(self, lease, size, boxes):
+        self.boxes = tuple(tuple(row) for row in boxes)
+        self.identity = self.binding(lease.store)
+        self.points = {}
+        if self.identity is None or not boxes:
+            return
+
+        def validate():
+            lease.check()
+            self.check(lease)
+        result = sky(runtime(lease.store), "map", validate, target=dict(size=size, boxes=self.boxes))
+        validate()
+        for index, x, y in result["points"]:
+            need(all(type(n) is int for n in (index,x,y)) and 0 <= index < len(boxes)
+                 and index not in self.points, "opensky_unavailable")
+            _, left, top, width, height = self.boxes[index]
+            need(0 <= left < x < left+width <= size[0] and 0 <= top < y < top+height <= size[1],
+                 "opensky_unavailable")
+            self.points[index] = x, y
+
+    def check(self, lease):
+        need(self.binding(lease.store) == self.identity, "control_changed")
+
+    def available(self, index):
+        return self.identity is None or index in self.points
+
+    def annotate(self, result):
+        if self.identity is not None:
+            result["opensky"] = dict(available=len(self.points), observed=len(self.boxes))
+
+    def resolve(self, lease, index, current):
+        self.check(lease)
+        if self.identity is None:
+            return None
+        need(type(index) is int and index in self.points, "ambiguous_control")
+        _, *prior = self.boxes[index]
+        need(len(current)==4 and all(abs(a-b)<=1 for a,b in zip(current,prior)), "view_changed")
+        left, top, w, h = current
+        x,y = self.points[index]
+        need(left < x < left+w and top < y < top+h, "view_changed")
+        return x,y
 
 
 def locate(root, app, check):

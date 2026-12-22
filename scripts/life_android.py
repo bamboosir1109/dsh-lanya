@@ -9,6 +9,7 @@ import time
 from xml.etree.ElementTree import fromstring, ParseError
 
 from androidd import AndroidError, FOCUSED_PACKAGE, OPERATOR_ONLY_APPS, agent_emulator_target, verify_png
+from computer_sky import SurfaceMap
 from life_guard import frame, new_view, require_view
 from life_board import choices, valid_board, verify_move
 from life_state import configured, key, LifeError, need, ordinary, PACKAGE
@@ -100,13 +101,18 @@ def safe_query(text):
             not re.search(r"\d{5}|[a-z0-9]\.[a-z]{2,}|验证码|密码|口令|密钥|令牌|支付|转账|银行卡|token|password|secret",text,re.I))
 
 
-def bounds(node, size):
+def rectangle(node, size):
     rect = SCREEN.fullmatch(node.get("bounds",""))
     need(rect, "android_item_unavailable")
     x,y,r,b = map(int, rect.groups())
     need(0 <= x < r <= size[0] and 0 <= y < b <= size[1] and r-x > 6 and b-y > 6,
          "android_item_offscreen")
-    return (x+r)//2, (y+b)//2
+    return x,y,r-x,b-y
+
+
+def bounds(node, size):
+    x,y,w,h = rectangle(node, size)
+    return x+w//2,y+h//2
 
 
 def search_field(nodes, target, focused=True):
@@ -185,10 +191,10 @@ def navigation(nodes, target, size):
         if (node.get("package") == target and node.get("enabled") == node.get("clickable") == "true"
                 and NAV_ID.fullmatch(rid) and NAV_LABEL.fullmatch(label)):
             try:
-                x,y = bounds(node,size)
+                box = rectangle(node,size)
             except LifeError:
                 continue
-            items.append(dict(label=label,x=x,y=y))
+            items.append(dict(label=label,box=box))
     return items[:16]
 
 
@@ -221,8 +227,7 @@ def social_targets(nodes, target, size):
                     node.get("package") == target and node.get("clickable") == node.get("enabled") == "true" and
                     node.get("checked") == node.get("selected") == "false" and
                     (node.get("text") or node.get("content-desc")) in (action.title(),label)):
-                x,y = bounds(node,size)
-                buttons.append(dict(action=action,item=item,x=x,y=y))
+                buttons.append(dict(action=action,item=item,box=rectangle(node,size)))
     return "android:" + target + "#" + account, buttons
 
 
@@ -246,6 +251,7 @@ class Android:
         self.invalidate()
 
     def invalidate(self):
+        self.controls = None
         self.reader_ready = False
         self.view = self.target = self.snapshot = self.size = self.boot = None
         self.measured_at = 0
@@ -296,7 +302,11 @@ class Android:
             available.append("scroll")
         lease.bind(target="android:"+target)
         share = False
+        keys = {}
         if target == GAME:
+            boards = [n for n in nodes if n.get("package")==GAME and n.get("content-desc","").startswith("2048 board")]
+            if len(boards)==1:
+                keys["move",0] = rectangle(boards[0],self.size)
             progress = game_progress(nodes)
             result.update(progress, legal=list(choices(progress["board"])))
             if result["legal"]:
@@ -318,10 +328,13 @@ class Android:
             lease.bind(title=result["title"])
         else:
             # Unclassified apps expose navigation labels, not the raw UI tree or a full screenshot.
-            result["items"] = [dict(item=i, label=item["label"]) for i,item in enumerate(navigation(nodes,target,self.size))]
+            buttons = navigation(nodes,target,self.size)
+            keys.update({("select",i):item["box"] for i,item in enumerate(buttons)})
+            result["items"] = [dict(item=i, label=item["label"]) for i,item in enumerate(buttons)]
             if result["items"]:
                 available.append("select")
             _, actions = social_targets(nodes,target,self.size)
+            keys.update({("react",i):item["box"] for i,item in enumerate(actions)})
             result["interactions"] = [dict(item=i,interaction=v["action"]) for i,v in enumerate(actions)]
             if actions:
                 available.extend(("request","react"))
@@ -334,9 +347,25 @@ class Android:
                     if safe_query(field.get("text")):
                         available.append("search")
                 else:
+                    keys["focus_search",0] = rectangle(field,self.size)
                     available.append("focus_search")
             except LifeError:
                 result["search_available"] = False
+        self.control_ids = {k:i for i,k in enumerate(keys)}
+        self.controls = SurfaceMap(lease,self.size,[("button", *box) for box in keys.values()])
+        self.controls.annotate(result)
+        if self.controls.identity is not None:
+            for action,name in (("select","items"),("react","interactions")):
+                if action in available:
+                    result[name] = [row for row in result[name]
+                                    if self.controls.available(self.control_ids[action,row["item"]])]
+                    if not result[name]:
+                        available.remove(action)
+                        if action=="react":
+                            available.remove("request")
+            for action in ("move","focus_search"):
+                if target!=READER and action in available and not self.controls.available(self.control_ids.get((action,0))):
+                    available.remove(action)
         if share:
             raw = w.adb("exec-out","screencap","-p",timeout=5)
             self.guard()
@@ -411,7 +440,17 @@ class Android:
         action = job["action"]
         width,height = self.size
         x,y = width//2, height//2
+        def point(box, index=0):
+            key = self.control_ids.get((action,index))
+            need(key is not None,"android_item_unavailable")
+            pos = self.controls.resolve(lease,key,box)
+            if pos:
+                return pos
+            left,top,width,height = box
+            return left+width//2,top+height//2
+
         def before():
+            self.controls.check(lease)
             self.guard()
             lease.before()
             w.current_shot = None
@@ -436,8 +475,9 @@ class Android:
             if not self.store.can(account,verb,lease.revision):
                 return lease.ask(account,"interact","申请使用这个账号的点赞或关注功能")
             item = actions[index]
+            position = point(item["box"],index)
             self.store.claim_interaction(lease.uid,account,verb,item["item"])
-            tap(item["x"],item["y"])
+            tap(*position)
             updated = tree(w)
             need(package(w)==target and social_targets(updated,target,self.size)[0]==account and
                  has_confirmed_change(updated,target,verb,item["item"]), "interaction_unconfirmed")
@@ -455,7 +495,7 @@ class Android:
                 need(not any(n.get("resource-id")==READER_FIELD for n in nodes), "search_already_focused")
                 submit("keycombination","KEYCODE_CTRL_LEFT","KEYCODE_F")
             else:
-                tap(*bounds(search_field(nodes,target,False),self.size))
+                tap(*point(rectangle(search_field(nodes,target,False),self.size)))
         elif action=="search":
             need(target!=READER and safe_query(search_field(nodes,target).get("text")), "ordinary_search_only")
             submit("keyevent","KEYCODE_ENTER")
@@ -469,13 +509,13 @@ class Android:
             index = job.get("item")
             items = navigation(nodes,target,self.size)
             need(target not in (READER,GAME) and type(index) is int and 0<=index<len(items), "navigation_required")
-            tap(items[index]["x"],items[index]["y"])
+            tap(*point(items[index]["box"],index))
         elif action=="move":
             need(target==GAME, "android_game_required")
             initial = game_progress(nodes)
             board = next((n for n in nodes if n.get("content-desc","").startswith("2048 board")),None)
             need(board, "android_board_unavailable")
-            x,y = bounds(board,self.size)
+            x,y = point(rectangle(board,self.size))
             delta = min(width,height)//5
             directions = dict(up=(0,-delta),down=(0,delta),left=(-delta,0),right=(delta,0))
             need(job.get("direction") in directions, "direction_required")

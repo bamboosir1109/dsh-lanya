@@ -111,7 +111,7 @@ def video_options(lease, rows, now):
 
 def player_context(lease, result):
     """Previous playback can inform a choice, never change the live player or prove a new watch."""
-    if (result.get("kind") != "web" or result.get("site") != "web:www.bilibili.com"
+    if (result.get("kind") != "web" or result.get("site") not in ("web:www.bilibili.com","web:player.bilibili.com")
             or not result.get("view") or result.get("status") not in (None, "observed")):
         return result
     if not result.get("bvid"):
@@ -144,7 +144,7 @@ def player_context(lease, result):
         annotated["last_action"] = dict(action="seek", at_sec=player["seconds"], played_sec=0,
                                         result="仅定位，仍暂停。想看这一段须单独 watch，带 item 和本次时长 seconds。")
     current = dict(result, items=[annotated if i is player else i for i in items])
-    if result.get("played") or lease.job["action"] not in ("browse", "click", "back", "observe"):
+    if result.get("played") or lease.job["action"] not in ("browse", "click", "player", "back", "observe"):
         return current
     try:
         rows = (r for r in browser_records(lease) if r["summary"].get("bvid") == result["bvid"]

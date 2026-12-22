@@ -77,6 +77,41 @@ class AndroidCase(unittest.TestCase):
         lease=Lease(self.store,uid,dict(caller=os.getpid(),job=dict(action=action,**opts)),budget_check=lambda:None)
         return lease.run(self.device.handle)
 
+    def test_opensky_maps_observed_controls_and_never_retargets_a_stale_grant(self):
+        config=dict(enabled=True,status='ready',revision=5,capabilities=dict(opensky=True))
+        original=self.worker.shell
+
+        def device(*args,**kwargs):
+            if args[:2]==('input','tap'):
+                self.nodes[0]['selected']='true'
+            return original(*args,**kwargs)
+
+        self.worker.shell=device
+        with patch('computer_sky.state',return_value=config), patch('computer_sky.sky',return_value={'points':[[0,129,131]]}) as mapped:
+            view=self.call()
+            self.assertEqual(view['opensky'],dict(available=1,observed=1))
+            self.assertEqual(mapped.call_args.kwargs['target'],dict(size=(720,1280),boxes=(('button',20,70,220,120),)))
+            self.assertEqual(self.worker.inputs,[])
+            moved=self.call('select',expected=view['view'],item=0)
+            self.assertEqual(moved['status'],'observed',moved.get('code'))
+            self.assertEqual(self.worker.inputs,[('input','tap',129,131)])
+            config['enabled']=False
+            self.assertEqual(self.call('select',expected=moved['view'],item=0)['code'],'control_changed')
+            self.assertEqual(self.worker.inputs,[('input','tap',129,131)])
+
+    def test_opensky_ambiguous_or_unavailable_never_falls_back_to_an_unverified_tap(self):
+        config=dict(enabled=True,status='ready',revision=5,capabilities=dict(opensky=True))
+        with patch('computer_sky.state',return_value=config), patch('computer_sky.sky',return_value={'points':[]}) as mapped:
+            view=self.call()
+            self.assertNotIn('select',view['available'])
+            self.assertEqual(view['items'],[])
+            self.assertEqual(self.call('select',expected=view['view'],item=0)['code'],'ambiguous_control')
+            mapped.return_value={'points':[[0,500,112]]}
+            self.assertEqual(self.call()['code'],'opensky_unavailable')
+            config['capabilities']={}
+            self.assertEqual(self.call()['code'],'opensky_unavailable')
+            self.assertEqual(self.worker.inputs,[])
+
     def test_agent_decides_to_scroll_up_or_down_on_current_surface(self):
         self.nodes[0]["scrollable"]="true"
         original=self.worker.shell

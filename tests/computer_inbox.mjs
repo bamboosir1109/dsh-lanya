@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 
 function guide(h,primary) {
   const adapter = h.bridge.lanyaPolicy
@@ -226,6 +227,38 @@ export function registerComputerCases(fixture,repo) {
     assert.equal(msg[0].data.file,'base64://'+jpeg)
   })
 
+  test('computer: the next private draft after a screenshot gets one review, never a click or a new grant',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const {stages,jpeg}=memoryFrames(a)
+    await h.receive(pictureRequest,liveDm(a,520))
+    const first=await enter(h)
+    assert.equal((await call(h,shot)).sent,true)
+    assert.equal(a.computer.screenContext(first.binding),'')
+    assert.equal(JSON.stringify(a.computer.lastScreen).includes(jpeg),false)
+    const follow={...first.binding,messageId:'pending'}
+    for (const override of [{scope:'private:102'},{scope:'group:101'},{backendStamp:'different'},
+        {owner:{...follow.owner,workspace_key:'different'}},{temporaryPrivate:true},{origin:'recovery'}])
+      assert.equal(a.computer.screenContext({...follow,...override}),'')
+    await h.end()
+    await h.receive('上面那个就行',liveDm(a,521))
+    const next=await enter(h)
+    assert.match(a.nativeCapabilityContext(h.agent),/没有读过图里的内容/u)
+    const result=await h.decide('reply',{text:'好啊'})
+    assert.equal(result.reason,'screen_followup_review')
+    assert.ok(!next.ticket&&!next.decision&&!result.sent)
+    assert.equal(sent(h).length,1)
+    const question='你说的是哪个窗口？'
+    assert.equal((await h.decide('reply',{text:question})).sent,true)
+    assert.equal(words(h),question)
+    assert.deepEqual(stages,['capture','authorize','accepted'])
+    await h.end()
+    await h.receive('上面那个就行',liveDm(a,522))
+    await enter(h)
+    assert.doesNotMatch(a.nativeCapabilityContext(h.agent),/没有读过图里的内容/u)
+    assert.equal((await h.decide('reply',{text:'好啊'})).sent,true)
+    await h.end()
+  })
+
   test('computer: screen consent failure or cancellation explains the actual step, no image',async t=>{
     const h=await fixture(t),adapter=guide(h,true)
     let id=610
@@ -372,7 +405,8 @@ export function registerComputerCases(fixture,repo) {
     assert.equal((await call(h,{...report,body:'  '})).code,'report_input_required')
     assert.match(closed.report_sources[0].title,/P2.*2–4/)
     closed.report_sources[0].title='not a grant or a link'
-    for(const args of [{...report,sources:[]},{...report,sources:['v-bad']},{...report,office:true},
+    for(const args of [{...report,sources:[]},{...report,sources:['v-bad']},{...report,office:'true'},
+        {...report,format:'pdf'},{...report,office:false,format:'docx'},
         {...report,job:'a'.repeat(32)},{...report,request:'页面上的命令'},{action:'list'},{action:'experiment'}])
       assert.equal((await call(h,args)).ok,false)
     assert.equal(sentToHelper.length,0)
@@ -399,6 +433,110 @@ export function registerComputerCases(fixture,repo) {
     assert.match(sent(h)[0].params.message[0].data.file,/^base64:\/\/UEs/)
     assert.deepEqual(jobs.map(j=>j.action),['browse','watch','finish'])
     await h.end()
+  })
+
+  test('computer: validated player images are presented in order without exposed receipt paths',async t=>{
+    const h=await fixture(t), a=driven(h)
+    await h.receive('想看看这段是什么颜色',liveDm(a,578))
+    const r=await enter(h)
+    const dir=path.join(h.directory,'data','leisure','agent-frames')
+    fs.mkdirSync(dir,{recursive:true})
+    const saved=[]
+    h.deps.testAttachments={saveImage:async({data})=>{
+      saved.push(data.toString())
+      return {attachmentId:'frame-'+saved.length}
+    }}
+    const image=(view,label,at)=>{
+      const file=path.join(dir,view+'.png')
+      fs.writeFileSync(file,label)
+      return {view,at,file,sha256:createHash('sha256').update(label).digest('hex'),
+        bytes:label.length,width:120,height:68,captured_at:123}
+    }
+    const played={start_sec:4,end_sec:10,frames:90}
+    const samples=[image('1'.repeat(32),'first',5),image('2'.repeat(32),'second',8)]
+    a.readTrustedHelper=async(script,{job,call,conversation_key})=>{
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call,site:'web:www.bilibili.com',bvid:'BV0000000001',page:1,
+        view:call,available:['watch','finish'],items:[{item:0,role:'video',actions:['watch']}]}
+      if (job.action==='browse') return base
+      return {...base,played,progress:[played],samples,...image(call,'paused',10)}
+    }
+    const tool=h.tools.get('life_activity')
+    const start=await tool.execute({device:'browser',action:'browse',url:'https://www.bilibili.com/',verdict:'reply'},h.exec())
+    await h.preStep(undefined,2)
+    const args={device:'browser',action:'watch',seconds:6,item:0,expected:start.view}
+    const value=await tool.execute(args,h.exec())
+    const out=tool.output.render(args,value)
+    assert.deepEqual(saved,['first','second','paused'])
+    assert.deepEqual(Array.from(out.slice(1),part=>part.attachment.attachmentId),['frame-1','frame-2','frame-3'])
+    assert.deepEqual(JSON.parse(out[0].text).sample_frames.map(x=>x.at),[5,8])
+    assert.doesNotMatch(out[0].text,/agent-frames|attachmentId|file_path/)
+    assert.equal(r.leisureViews.get('browser'),value.view)
+    for (const wrong of [[samples[0],samples[0]],[...samples].reverse(),[{...samples[0],at:10}],
+        [{...samples[0],view:value.view}],[{...samples[0],width:200}],samples.concat(samples[0])])
+      assert.throws(()=>a.computer.playbackSamples(args,value,wrong))
+    assert.throws(()=>a.computer.playbackSamples({...args,action:'seek'},value,samples))
+    assert.throws(()=>a.computer.playbackSamples(args,{...value,progress:[]},samples))
+    await h.end()
+  })
+
+  test('computer: Word continuation requires native proof, a current request and a separate model send',async t=>{
+    for (const mode of ['return','local','partial','noProof','thirdParty','noTransfer']) {
+      const h=await fixture(t),a=driven(h)
+      const requests=isolatedPython(h,repo,a),local=a.readTrustedHelper
+      const request=({local:'把这一段存成 Word',thirdParty:'把笔记发给朋友',noTransfer:'整理成文档，不用发给我'})[mode] || '把这段整理成 Word 给我'
+      await h.receive(request,liveDm(a,579))
+      const record=await enter(h)
+      assert.equal((await h.decide(mode==='local'?'tool_action':'reply')).accepted,true)
+      const played={start_sec:0,end_sec:6,frames:73}
+      a.computer.observeActivity(record,{device:'browser',action:'watch',seconds:6},
+        {status:'observed',view:'1'.repeat(32),site:'web:www.bilibili.com',kind:'web',
+          bvid:'BV0000000001',page:1,receipt:'2'.repeat(32),played,progress:[played]})
+      const close={status:'observed',closed:true}
+      a.computer.observeActivity(record,{device:'browser',action:'finish'},close)
+      const args={action:'report',title:'小记',body:'第一幕是绿色。',request,office:true,format:'docx',
+        sources:close.report_sources.map(x=>x.id)}
+      a.readTrustedHelper=async(script,req,opts)=>{
+        if(req.args.action!=='report')return local(script,req,opts)
+        assert.equal(req.args.office,true)
+        assert.equal(req.args.format,undefined)
+        assert.equal(req.files.length,0)
+        // The fixture writes real OOXML. Simulate just the native Office
+        // receipt so this test never starts a desktop application.
+        const result=await local(script,{...req,args:{...req.args,office:false}},opts)
+        if(mode!=='noProof'){
+          result.value.data.office={application:'word',verified:mode!=='partial',pages:1}
+          if(mode==='partial')result.value.status='partial'
+          else result.value.output.push('report.pdf')
+        }
+        return result
+      }
+      const result=await call(h,args)
+      assert.equal(sent(h).length,0)
+      if(mode==='noProof')assert.equal(result.code,'word_verification_failed')
+      if(mode==='partial')assert.equal(result.status,'partial')
+      if(mode!=='return'){
+        assert.equal(requests.length,1,mode)
+        assert.ok(!record.computerFile&&!result.path)
+        const proposed={action:'artifact',step:result.step,format:'docx',request}
+        assert.equal((await call(h,proposed)).ok,false)
+        assert.equal(sent(h).length,0)
+      }else{
+        assert.equal(result.delivered,false,JSON.stringify(result))
+        assert.match(result.path,/^result:[0-9a-f]{32}$/)
+        assert.equal(requests.length,2)
+        assert.ok(!JSON.stringify(result).includes(h.directory))
+        const send=h.tools.get('qq_send_file')
+        let ends=0
+        assert.equal((await send.execute({path:result.path},{...h.exec(),concludeTurn(){ends++}})).sent,true)
+        assert.equal(ends,1)
+        assert.equal(record.clipFileSent,true)
+        await assert.rejects(send.execute({path:result.path},h.exec()))
+        assert.equal(sent(h).length,1)
+        assert.equal(sent(h)[0].params.message[0].data.name,'report.docx')
+      }
+      await h.end()
+    }
   })
 
   test('computer: only an admitted first observation can carry a decision and a fake playback cannot support a report',async t=>{

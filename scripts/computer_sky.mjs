@@ -16,6 +16,34 @@ const ask = async () => {
 };
 const digest = data => createHash('sha256').update(data).digest('hex');
 
+// A dedicated browser or emulator is *not* the Windows foreground. Give
+// OpenSky only observed, already permission-filtered rectangles, never any
+// screen text, raw user messages, arbitrary pointer actions or device IDs.
+function surfaceMap(load, {size, boxes}) {
+  const {controlMap, hit} = load('./map.js');
+  if (!Array.isArray(size) || size.length !== 2 ||
+      !size.every(v => Number.isInteger(v) && v > 0 && v <= 16384) ||
+      !Array.isArray(boxes) || boxes.length > 64) throw Error();
+  const [width, height] = size;
+  const controls = boxes.map(([role,x,y,w,h],i) => {
+    if (!['link','button'].includes(role) || ![x,y,w,h].every(Number.isFinite)) throw Error();
+    return {id:String(i), name:'item ' + i, role, x, y, width:w, height:h};
+  });
+  const mapped = controlMap({window:'surface', controls}, {x:0,y:0,width,height}, true);
+  // Reject ambiguous centers. Map normalized coordinates back to the
+  // original screen and check the final integer pixel, including rounding.
+  const result = [];
+  for (const item of mapped) {
+    const px = Math.round(item.x * width / 1000), py = Math.round(item.y * height / 1000);
+    if (hit(mapped, item.x, item.y) !== item || hit(mapped, px*1000/width, py*1000/height) !== item)
+      continue;
+    const c = item.target.control;
+    if (px > c.x && py > c.y && px < c.x+c.width && py < c.y+c.height)
+      result.push([Number(c.id),px,py]);
+  }
+  return {points:result};
+}
+
 async function main({root, hashes, action, app, target}) {
   if (process.platform !== 'win32' || realpathSync.native(root).toLowerCase() !== resolve(root).toLowerCase())
     throw Error();
@@ -25,6 +53,7 @@ async function main({root, hashes, action, app, target}) {
     if (realpathSync.native(file).toLowerCase() !== file.toLowerCase() ||
         digest(readFileSync(file)) !== hashes[name]) throw Error();
   }
+  if (action === 'map') return surfaceMap(load, target);
   if (action === 'check') {
     const adapter = load('./windows.js').createAdapter();
     const apps = load('./windows-apps.js').windowsApps;
