@@ -164,6 +164,8 @@ class WebSurface:
         self.nodes = None
         self.items = []
         self.history = []
+        self.redirected = None
+        self.declined = set()
 
     def close(self):
         try:
@@ -186,6 +188,11 @@ class WebSurface:
             target = public_page(self.expected) if self.expected[2] else req.url
             response = route.fetch(url=target,max_redirects=0,timeout=7600)
             try:
+                if response.status in (301, 302, 303, 307, 308):
+                    # Record only our approved identity. Never consume the
+                    # redirect location or treat it as an approved page.
+                    self.redirected = self.expected
+                    return route.abort()
                 if not response.ok or "text/html" not in response.headers.get("content-type","").lower():
                     return route.abort()
                 headers = dict(response.headers)
@@ -284,7 +291,8 @@ class WebSurface:
                     dest = destination(r["href"],link=True)
                 except (ValueError,LifeError):
                     continue
-                if dest == self.expected or dest[0]!=HOME or any(row[1]==dest for row in items):
+                if (dest == self.expected or dest[0]!=HOME or dest in self.declined or
+                        any(row[1]==dest for row in items)):
                     continue
                 label = safe_label(r.get("label"),80)
                 if not label:
@@ -314,7 +322,9 @@ class WebSurface:
             elif role=="link":
                 actions = ["click"]
             elif role=="searchbox":
-                actions = ["type"] + (["enter"] if info["value"] and info["value"]==self.typed else [])
+                actions = ["type"]
+                if info["value"] and info["value"]==self.typed and (SEARCH,self.typed,0) not in self.declined:
+                    actions.append("enter")
             visible.append(dict(item=j,actions=actions,**info))
             allowed.extend(op for op in actions if op not in allowed)
         result = dict(kind="web",site="web:"+self.expected[0],title=title,
@@ -362,24 +372,56 @@ class WebSurface:
             need(current["value"]==info["value"],"view_changed")
         return element, current, dest
 
+    def navigate(self, lease, url):
+        from playwright.sync_api import Error
+        self.redirected = None
+        lease.before()
+        try:
+            response = self.page.goto(url, wait_until="domcontentloaded", timeout=9500)
+        except Error:
+            need(self.redirected != self.expected, "navigation_redirected")
+            raise
+        need(self.redirected != self.expected, "navigation_redirected")
+        need(response and response.ok, "page_unavailable")
+        self.loaded(lease)
+
     def follow(self,lease,element,target):
+        need(target not in self.declined, "navigation_redirected")
         previous = self.expected
         self.expected = target
         lease.before()
         old = self.page
+        original_url = old.url
+        self.redirected = None
         if lease.job["action"]=="enter":
             element.press("Enter",timeout=2000)
         else:
             element.click(timeout=2200)
         # Accept only the selected public destination in this isolated context.
         until = time.monotonic()+4
-        while time.monotonic()<until and len(self.context.pages)==1 and destination(old.url,link=True)==previous:
+        while time.monotonic()<until and len(self.context.pages)==1:
             lease.check()
+            if old.url != original_url:
+                break
             old.wait_for_timeout(90)
         if len(self.context.pages)==2:
-            self.page = self.context.pages[-1]
-            need(self.page!=old,"window_changed")
+            popup = self.context.pages[-1]
+            need(popup!=old,"window_changed")
+            # Redirect responses are aborted by intercept. Wait for the new
+            # document before discarding a still usable source tab.
+            popup.wait_for_load_state("domcontentloaded", timeout=8500)
+            lease.check()
+            if self.redirected == target:
+                need(self.context.pages == [old, popup] and old.url == original_url,
+                     "window_changed")
+                popup.close()
+                self.expected = previous
+                self.check_window()
+                self.declined.add(target)
+                raise LifeError("web_redirect")
+            self.page = popup
             old.close()
+        need(self.redirected != target, "navigation_redirected")
         self.history = (self.history+[previous])[-12:]
         self.loaded(lease)
 
@@ -438,14 +480,11 @@ class WebSurface:
     def handle(self, lease, *, opening=False):
         try:
             if opening:
-                lease.before()
-                response = self.page.goto(lease.job["url"],wait_until="domcontentloaded",timeout=9500)
-                need(response and response.ok, "page_unavailable")
-                self.loaded(lease)
+                self.navigate(lease, lease.job["url"])
                 return self.present(lease)
             return self.step(lease)
         except LifeError as exc:
-            if exc.code not in ("web_login", "web_dialog"):
+            if exc.code not in ("web_login", "web_dialog", "web_redirect"):
                 raise
             return self.blocked(lease, exc.code)
 
@@ -465,7 +504,11 @@ class WebSurface:
         if self.history:
             choices.append("back")
         back = "希望换个内容可以 back 返回上一页。" if self.history else ""
-        if code == "web_dialog":
+        if code == "web_redirect":
+            choices.append("observe")
+            hint = ("目标页要求跳转，已拦住。没有查看目标内容或核实播放。"
+                    "可以 finish 结束，或 observe 重新查看原页再决定，不重试该目标。" + back)
+        elif code == "web_dialog":
             choices.append("observe")
             hint = ("页面有弹窗，无法判断是否需要登录。要停下时直接 finish 结束。" + back
                     + "若仍想看，可选 observe 再看一次弹窗是否自行消失。未核实播放。")
@@ -488,7 +531,7 @@ class WebSurface:
         if action=="observe":
             if self.restricted:
                 need(self.view and 0 <= time.monotonic()-self.issued <= 90, "view_expired")
-                if self.restricted != "web_dialog":
+                if self.restricted not in ("web_dialog", "web_redirect"):
                     return self.blocked(lease, self.restricted)
             # Looking again is a separate choice. It cannot replay an
             # interrupted input or turn a login form into readable data.
@@ -546,10 +589,7 @@ class WebSurface:
             need(self.history,"history_empty")
             self.restricted = None
             self.expected = self.history.pop()
-            lease.before()
-            response = self.page.goto(public_page(self.expected),wait_until="domcontentloaded",timeout=9000)
-            need(response and response.ok,"page_unavailable")
-            self.loaded(lease)
+            self.navigate(lease, public_page(self.expected))
         elif action in ("watch","seek"):
             played, captions = self.media(lease)
         elif action=="request" and job.get("kind")=="login":

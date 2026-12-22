@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from life_browser import Browser
@@ -146,6 +146,21 @@ class OfflineSurface(WebSurface):
         return route.fulfill(status=200,content_type='text/html; charset=utf-8',body=body)
 
 
+class RedirectSurface(OfflineSurface):
+    """Exercise the real document interceptor. No network or redirect target is contacted."""
+    attempts = 0
+
+    def intercept(self, route):
+        if self.expected[1] != BV:
+            return super().intercept(route)
+        self.attempts += 1
+        response = Mock(status=302, ok=False, headers={'location': HOME + 'login?private=TEST_LOCATION'})
+        with patch.object(route, 'fetch', return_value=response) as fetch:
+            WebSurface.intercept(self, route)
+        fetch.assert_called_once_with(url=VIDEO, max_redirects=0, timeout=7600)
+        response.dispose.assert_called_once()
+
+
 @unittest.skipUnless(importlib.util.find_spec('playwright'),'Requires Playwright')
 class SurfaceTest(unittest.TestCase):
     def setUp(self):
@@ -219,6 +234,74 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(len(up['items']),3)
         self.assertTrue(self.call('finish',up)['closed'])
         self.assertIsNone(self.browser.web.page)
+
+    def test_redirect_never_loads_target_or_retries_and_only_offers_a_fresh_original_view(self):
+        self.browser.web = web = RedirectSurface(self.browser.web.data)
+        first = self.open()
+        original = web.page
+        blocked = self.call('click', first, item=1)
+        self.assertEqual((blocked['status'], blocked.get('code')), ('blocked', 'web_redirect'))
+        self.assertEqual(set(blocked['available']), {'finish', 'observe'})
+        self.assertIn('跳转', blocked['fact'])
+        self.assertNotIn('TEST_LOCATION', str(blocked) + str(self.store.snapshot()))
+        self.assertFalse(set(blocked) & {'file', 'items', 'title', 'played', 'bvid', 'request'})
+        self.assertIs(web.page, original)
+        self.assertEqual(web.context.pages, [original])
+        self.assertEqual(web.history, [])
+        self.assertEqual(self.call('click', first, item=1)['code'], 'stale_view')
+        new = self.call('observe')
+        self.assertEqual(new['status'], 'observed')
+        self.assertNotEqual(new['view'], first['view'])
+        self.assertEqual(web.page.url, HOME)
+        self.assertNotIn(BV, str(new['items']))
+        self.assertNotIn('played', new)
+        self.assertEqual(web.attempts, 1)
+        self.assertEqual(self.store.snapshot()['requests'], [])
+        self.assertTrue(self.call('finish', new)['closed'])
+
+    def test_initial_redirect_is_not_reported_as_bad_https_or_a_visit(self):
+        self.browser.web = web = RedirectSurface(self.browser.web.data)
+        result = self.call('browse', url=VIDEO)
+        self.assertEqual(result.get('code'), 'navigation_redirected')
+        self.assertNotEqual(result['status'], 'observed')
+        self.assertFalse(set(result) & {'file', 'items', 'title', 'played', 'bvid', 'request'})
+        self.assertIsNone(web.page)
+        self.assertNotIn('TEST_LOCATION', str(result) + str(self.store.snapshot()))
+
+    def test_redirect_stops_when_original_is_gone(self):
+        self.browser.web = web = RedirectSurface(self.browser.web.data)
+        first = self.open()
+        web.page.locator('a').first.evaluate("e => e.removeAttribute('target')")
+        failed = self.call('click', first, item=1)
+        self.assertEqual(failed.get('code'), 'navigation_redirected')
+        self.assertNotIn('file', failed)
+        self.assertNotIn('played', failed)
+        self.assertIsNone(web.page)
+
+    def test_redirect_never_authorizes_changed_source_or_asks_for_login(self):
+        self.browser.web = web = RedirectSurface(self.browser.web.data)
+        blocked = self.call('click', self.open(), item=1)
+        self.assertEqual(blocked.get('code'), 'web_redirect')
+        denied = self.call('request', blocked, kind='login')
+        self.assertEqual(denied.get('code'), 'web_redirect')
+        self.assertEqual(self.store.snapshot()['requests'], [])
+        web.page.evaluate("history.pushState({}, '', '/v/popular/')")
+        changed = self.call('observe')
+        self.assertEqual(changed.get('code'), 'window_changed')
+        self.assertNotIn('file', changed)
+        self.assertIsNone(web.browser)
+
+    def test_original_login_wall_after_redirect_is_still_private(self):
+        self.browser.web = web = RedirectSurface(self.browser.web.data)
+        blocked = self.call('click', self.open(), item=1)
+        self.assertEqual(blocked.get('code'), 'web_redirect')
+        web.page.set_content(WALL)
+        login = self.call('observe')
+        self.assertEqual(login.get('code'), 'web_login')
+        self.assertNotIn('file', login)
+        self.assertNotIn('PRIVATE_FORM', str(login))
+        self.assertEqual(web.attempts, 1)
+        self.assertTrue(self.call('finish', login)['closed'])
 
     def test_login_wall_retains_no_page_content_or_picture(self):
         blocked=self.call('click',self.open(),item=2)

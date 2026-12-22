@@ -31,6 +31,7 @@ CODES = {
     "restore_unconfirmed": "没有核实恢复后的棋盘", "capture_timeout": "截图超时，需要重新观察",
     "browser_start_timeout": "独立浏览器启动超时", "navigation_timeout": "打开页面超时",
     "private_page":"遇到登录或受限页面", "page_unavailable":"页面暂不可用", "media_not_ready":"播放器尚未就绪",
+    "web_redirect":"未跟随跳转，保留原页", "navigation_redirected":"未跟随跳转，目标页没有打开",
     "web_dialog":"页面出现弹窗，已暂停操作", "web_dialog_held":"再次查看时弹窗仍在",
     "web_login":"页面显示登录控件", "web_login_changed":"登录控件已变化，没有申请协助",
     "playback_unconfirmed":"没有核实播放进度", "seek_unconfirmed":"没有确认跳转到指定位置",

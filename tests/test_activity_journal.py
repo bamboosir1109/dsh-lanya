@@ -191,6 +191,71 @@ class JournalTests(unittest.TestCase):
             self.assertTrue(view['selected']['coverage']['latest_scan_degraded'])
             self.assertEqual(view['freshness']['status'], 'degraded')
 
+    def test_new_unsettled_episode_updates_midnight_without_claiming_success(self):
+        self.current = catalog(facts(episodes=0))
+        self.update()
+        for i, outcome in enumerate(('partial', 'pending', 'unknown'), 1):
+            grown = facts(episodes=i)
+            grown['episodes'][-1].update(status=outcome, summary='网页只打开了首页，未确认播放')
+            self.current = catalog(grown)
+            self.assertEqual(self.update()['written_count'], 1)
+            view = self.read()
+            self.assertEqual(view['freshness']['status'], 'ok')
+            selected = view['selected']
+            self.assertEqual((selected['entries'], selected['status']), (i, 'partial'))
+            self.assertIn('未确认播放', selected['markdown'])
+            self.assertNotIn('latest_scan_degraded', selected['coverage'])
+            self.assertEqual(self.update()['written_count'], 0)
+            self.current = catalog(facts(episodes=i))
+            self.assertEqual(self.update()['written_count'], 1)
+            self.assertEqual(self.read()['selected']['status'], 'open')
+
+    def test_new_tool_in_same_episode_can_be_unsettled_but_no_success_is_downgraded_in_place(self):
+        self.update()
+        fact = self.current['facts'][0]
+        fact['episodes'][0]['status'] = 'partial'
+        self.assertEqual(self.update()['status'], 'degraded')
+        self.assertEqual(self.read()['selected']['status'], 'open')
+        fact['counts']['tools'] += 1
+        fact['episodes'][0]['evidence'].append({'label': '独立浏览器', 'summary': '无法核实播放'})
+        self.assertEqual(self.update()['written_count'], 1)
+        self.assertIn('无法核实播放', self.read()['selected']['markdown'])
+        self.assertEqual(self.read()['freshness']['status'], 'ok')
+
+    def test_partial_episode_never_masks_loss_of_source_or_identity(self):
+        self.current['facts'][0]['episodes'][0]['status'] = 'pending'
+        self.update()
+        before = journal._record(self.root / (TODAY + '.md'))
+        for why in ('partial', 'new_reason', 'truncated', 'binding', 'lost_start', 'scope', 'count'):
+            with self.subTest(why=why):
+                grown = facts(episodes=2)
+                grown['episodes'][-1]['status'] = 'partial'
+                coverage = grown['coverage']
+                if why == 'partial': grown['status'] = 'partial'
+                if why == 'new_reason': coverage['reasons'] = ['native_turn_interrupted']
+                if why == 'truncated': coverage['truncated'] = True
+                if why == 'binding': coverage['source_windows'][0]['binding_sha256'] = 'f' * 64
+                if why == 'lost_start': coverage['source_windows'][0]['available_from'] += 1
+                if why == 'scope': coverage['owner_verified_scopes'] = 1
+                if why == 'count': grown['counts']['tools'] = 0
+                self.current = catalog(grown)
+                self.assertEqual(self.update()['status'], 'degraded')
+                self.assertEqual(journal._record(self.root / (TODAY + '.md')), before)
+                self.assertEqual(self.read()['selected']['entries'], 1)
+
+    def test_full_detail_window_keeps_counted_tools_but_still_marks_the_excerpt(self):
+        self.update()
+        fact = self.current['facts'][0]
+        entry = fact['episodes'][0]
+        entry.update(evidence_total=41, evidence_truncated=True, evidence=entry['evidence'] * 40)
+        fact['counts']['tools'] = 41
+        self.assertEqual(self.update()['written_count'], 1)
+        view = self.read()
+        self.assertEqual(view['freshness']['status'], 'ok')
+        self.assertEqual(view['selected']['status'], 'partial')
+        self.assertIn('41 次工具调用', view['selected']['markdown'])
+        self.assertIn('证据条目已截断', view['selected']['markdown'])
+
     def test_thirty_decision_display_window_does_not_freeze_growing_daily_facts(self):
         self.update()
         grown = facts(episodes=3)

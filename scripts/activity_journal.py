@@ -427,16 +427,27 @@ def _commit(root, owner, index, index_before, fact, now, fault=None):
     _need(_same_indexed_markdown(before, previous['record'] if previous else None))
     if previous is not None:
         old_coverage = previous['coverage']
-        # The UI shows only 30 decision details, while counts and all daily
-        # activity episodes remain available. Reaching that display window
-        # must not freeze a growing day's facts. Other source loss still does.
-        decision_window_only = (fact.get('status') == 'ok' and coverage.get('decisions_truncated') is True and
-                                not coverage.get('truncated') and not coverage.get('journal_text_truncated') and
-                                not coverage.get('reasons'))
-        regressed = (previous['status'] != 'partial' and status == 'partial' and not decision_window_only or
+        # An unfinished action and a missing source are different things.
+        # A verified append may introduce partial results or hit a detail
+        # window. Never replace a settled snapshot with less evidence.
+        counts = fact['counts']
+        keys = ('episodes', 'tools', 'decisions')
+        has_new_activity = any(counts[k] > previous['counts'][k] for k in ('episodes', 'tools'))
+        added_detail = (fact.get('status') == 'ok' and not coverage['reasons'] and
+                        not coverage.get('truncated') and not coverage.get('journal_text_truncated') and
+                        counts['episodes'] == len(fact['episodes']) and
+                        (has_new_activity or coverage.get('decisions_truncated') is True))
+        # Even a previous *partial* day may have had complete source coverage.
+        # Only repeat an incomplete scan when its source limitations were
+        # already recorded. A new reason always protects the prior snapshot.
+        reason_change = bool(set(coverage['reasons']) - set(old_coverage['reasons']))
+        source_loss = (fact.get('status') != 'ok' and
+                       (not coverage['reasons'] or previous['status'] != 'partial'))
+        regressed = (source_loss or reason_change or
+                     previous['status'] != 'partial' and status == 'partial' and not added_detail or
                      not old_coverage.get('truncated') and coverage.get('truncated') or
                      not old_coverage.get('journal_text_truncated') and coverage.get('journal_text_truncated') or
-                     any(fact['counts'][k] < previous['counts'][k] for k in ('episodes', 'tools', 'decisions')) or
+                     any(counts[k] < previous['counts'][k] for k in keys) or
                      any(coverage.get(k, 0) < old_coverage.get(k, 0) for k in ('owner_verified_scopes', 'mapped_scopes')))
         old_sources = {row['source']: row for row in old_coverage.get('source_windows', [])}
         new_sources = {row['source']: row for row in coverage.get('source_windows', [])}
