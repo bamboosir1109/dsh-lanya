@@ -34,6 +34,7 @@ CODES = {
     "web_redirect":"未跟随跳转，保留原页", "navigation_redirected":"未跟随跳转，目标页没有打开",
     "web_dialog":"页面出现弹窗，已暂停操作", "web_dialog_held":"再次查看时弹窗仍在",
     "web_login":"页面显示登录控件", "web_login_changed":"登录控件已变化，没有申请协助",
+    "clip_end":"已接近片尾，没有播放新片段",
     "playback_unconfirmed":"没有核实播放进度", "seek_unconfirmed":"没有确认跳转到指定位置",
 }
 STATES = {"queued": "等待执行", "running": "进行中", "unavailable": "暂时无法操作", "error": "操作未完成",

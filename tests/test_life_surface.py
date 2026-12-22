@@ -14,7 +14,7 @@ from life_brief import guide
 from life_executor import validate
 from life_guard import Lease
 from life_state import LifeError, Store, key
-from life_surface import WebSurface, destination, evidence, permits
+from life_surface import INSPECT, WebSurface, destination, evidence, permits
 
 HOME = 'https://www.bilibili.com/'
 BV = 'BV1234567890'
@@ -126,6 +126,18 @@ class BoundaryTest(unittest.TestCase):
                 self.assertEqual(video.evaluate.call_count,dict(invalid_time=0,private_page=1).get(reason,2))
                 lease.verified.assert_not_called()
 
+    def test_duration_settles_only_on_the_same_stream_at_the_buffered_tail(self):
+        start=dict(duration=30,seconds=5,frames=16,stream=1,tail=False,paused=True)
+        end=dict(start,duration=29.63,tail=True,seconds=8,frames=88)
+        self.assertEqual(evidence(start,end,3,3),dict(start_sec=5,end_sec=8,frames=72))
+        for left,right in [({},dict(tail=False)),(dict(tail=True),{}),({},dict(duration=29)),
+                           ({},dict(duration=30.2)),(dict(duration=29.9),{}),({},dict(stream=2)),
+                           ({},dict(stream=2,duration=30)),(dict(stream=None),dict(stream=None)),
+                           ({},dict(frames=16)),({},dict(paused=False)),({},dict(seconds=23)),
+                           (dict(seconds=28),dict(seconds=29.95))]:
+            with self.subTest(left=left,right=right), self.assertRaisesRegex(LifeError,"playback_unconfirmed"):
+                evidence(dict(start,**left),dict(end,**right),3,3)
+
     def test_frames_and_elapsed_time_are_both_required(self):
         before=dict(duration=80,seconds=2,frames=5,paused=True)
         after=dict(before,seconds=4,frames=55)
@@ -225,6 +237,55 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(player['progress'],[])
         self.assertTrue(player['items'][0]['paused'])
         self.assertEqual(self.call('back',player)['site'],'web:www.bilibili.com')
+
+    def test_player_tracks_source_replacement_without_exporting_stream_data(self):
+        self.call('player',self.open(),item=1)
+        video=self.browser.web.page.locator('video')
+        video.evaluate("""v=>{
+            let src='local-fixture-A', total=30, buffered=12
+            Object.defineProperties(v,{currentSrc:{get:()=>src},duration:{get:()=>total},readyState:{value:4},
+                buffered:{get:()=>({length:1,end:()=>buffered})}})
+            v.settle=()=>{buffered=total=29.63}
+            v.replaceStream=()=>{src='local-fixture-B'}
+        }""")
+        before=video.evaluate(INSPECT)
+        self.assertFalse(before["tail"])
+        video.evaluate("v=>v.settle()")
+        after=video.evaluate(INSPECT)
+        self.assertEqual(before["stream"],after["stream"])
+        self.assertTrue(after["tail"])
+        video.evaluate("v=>v.replaceStream()")
+        changed=video.evaluate(INSPECT)
+        self.assertNotEqual(after["stream"],changed["stream"])
+        video.evaluate("v=>v.dispatchEvent(new Event('loadstart'))")
+        self.assertNotEqual(changed["stream"],video.evaluate(INSPECT)["stream"])
+        observed=self.call("observe")
+        self.assertFalse({"stream","tail"} & observed["items"][0].keys())
+        self.assertNotIn('local-fixture',str([before,after,observed,self.store.snapshot()]))
+        video.evaluate("v=>v.dispatchEvent(new Event('emptied'))")
+        replaced=self.call("watch",observed,item=0,seconds=1)
+        self.assertEqual(replaced["code"],"view_changed")
+        self.assertNotIn("played",replaced)
+
+    def test_end_of_clip_never_restarts_or_claims_a_new_segment(self):
+        self.call('player',self.open(),item=1)
+        page=self.browser.web.page
+        page.locator('video').evaluate("""v=>{
+            Object.defineProperties(v,{duration:{value:8},currentTime:{value:7.88},readyState:{value:4}})
+            v.play=()=>{throw Error('unexpected replay')}
+        }""")
+        tail=self.call("observe")
+        self.assertEqual(tail["items"][0]["actions"],["seek"])
+        self.assertNotIn("watch",tail["available"])
+        for params in ({},{"start_sec":7.8}):
+            prev=tail
+            tail=self.call('watch',prev,item=0,seconds=2,**params)
+            self.assertEqual((tail.get("status"),tail.get("code")),("blocked","clip_end"))
+            self.assertIn("片尾",tail["fact"])
+            self.assertNotEqual(tail["view"],prev["view"])
+            self.assertFalse(tail["progress"])
+            self.assertFalse({"played","samples","visible_captions"} & tail.keys())
+        self.assertTrue(self.call("finish",tail)["closed"])
 
     def test_fresh_element_only_no_retarget_or_reuse(self):
         first=self.open()
