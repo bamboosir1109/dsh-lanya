@@ -300,6 +300,144 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: a private screenshot receipt survives the pixels but cannot prove new work',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const {stages,jpeg}=memoryFrames(a,stage=>stage==='capture'?{ok:true,value:{revision:1,vision:true,jpeg}}:null)
+    let images=0
+    h.deps.testModel={provider:'fixture',model:'visual'}
+    h.deps.testLlm={resolveModelInfo:async()=>({inputModalities:['text','image']})}
+    h.deps.testAttachments={saveImage:async()=>{images++;return {attachmentId:'private-fixture'}}}
+    await h.receive(pictureRequest,liveDm(a,583))
+    await enter(h)
+    assert.equal((await call(h,shot)).sent,true)
+    await h.end()
+    h.calls.length=0
+    await h.receive('后面切了窗口，你还能看到吗？',liveDm(a,584))
+    const first=await enter(h)
+    assert.equal(images,1)
+    const context=a.nativeCapabilityContext(h.agent)
+    assert.match(context,/静态/u)
+    assert.match(context,/实时/u)
+    const reply='我刚才截了图，切走以后就看不到了'
+    assert.equal(a.computer.grounded(first,reply),reply)
+    for(const draft of ['我又截了一张图','我重新截了图','我把截图发到群里了','上次那张截图发给你了，你已经收到了','刚才我截了图，又截了一张图']){
+      const out=a.computer.grounded(first,draft)
+      assert.notEqual(out,draft)
+      assert.doesNotMatch(out,/还没发出|你已经收到|群里/u)
+    }
+    assert.equal((await h.decide('reply',{text:reply})).sent,true)
+    assert.equal(words(h),reply)
+    await h.end()
+    h.calls.length=0
+    await h.receive('那之前的呢？',liveDm(a,585))
+    const next=await enter(h)
+    const history=a.nativeCapabilityContext(h.agent)
+    assert.doesNotMatch(history,/本轮附有当时的截图/u)
+    assert.match(history,/已.*收起/u)
+    assert.equal(a.computer.screenContext(next.binding),'')
+    assert.equal(a.computer.grounded(next,reply),reply)
+    for(const change of [{scope:'private:102'},{scope:'group:101'},{temporaryPrivate:true},
+        {backendStamp:'other'},{origin:'recovery'},{owner:{...next.binding.owner,agent_key:'other'}}]){
+      assert.equal(a.computer.recentScreen({...next.binding,...change}),undefined)
+    }
+    const facts=JSON.stringify(a.computer.lastScreen)
+    assert.ok(!facts.includes('fixture')&&!facts.includes(jpeg)&&!facts.includes(next.binding.directRequest))
+    assert.equal(images,1)
+    assert.deepEqual(stages,['capture','authorize','accepted','review','review'])
+    assert.equal((await h.decide('reply',{text:'刚才的能看，现在已经收起来了'})).sent,true)
+    await h.end()
+    h.advance(300_001)
+    assert.equal(a.computer.recentScreen(next.binding),undefined)
+    assert.equal(a.computer.lastScreen,null)
+  })
+
+  test('computer: a transport-only receipt does not borrow vision or require another capture',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const {stages}=memoryFrames(a)
+    await h.receive(pictureRequest,liveDm(a,586))
+    await enter(h)
+    assert.equal((await call(h,shot)).sent,true)
+    await h.end()
+    await h.receive('能直接看当时的图吗？',liveDm(a,587))
+    const r=await enter(h)
+    const reply='刚才我截了图，这边没拿到画面'
+    assert.equal(a.computer.grounded(r,reply),reply)
+    assert.doesNotMatch(a.computer.grounded(r,'我又截了图'),/我能看|还没发出/u)
+    assert.doesNotMatch(a.computer.prompt(r),/本轮附有当时的截图/u)
+    assert.equal(a.computer.recentScreen(r.binding).attached,undefined)
+    assert.deepEqual(stages,['capture','authorize','accepted'])
+    await h.end()
+  })
+
+  test('computer: inspection without a live handoff can still answer from the photo and close it',async t=>{
+    const h=await fixture(t),a=driven(h)
+    const {jpeg}=memoryFrames(a,stage=>stage==='capture'?{ok:true,value:{revision:1,vision:true,jpeg}}:null)
+    h.deps.testModel={provider:'fixture',model:'visual'}
+    h.deps.testLlm={resolveModelInfo:async()=>({inputModalities:['image']})}
+    h.deps.testAttachments={saveImage:async()=>({attachmentId:'fixture-only'})}
+    await h.receive(pictureRequest,liveDm(a,588))
+    await enter(h)
+    await call(h,shot)
+    await h.end()
+    await h.receive('你能看见我这边吗？',liveDm(a,589))
+    h.start()
+    const message=(await h.preStep()).messages.at(-1)
+    const r=a.state(h.chat).active
+    assert.equal(message.source.kind,'plugin:dsh-lanya-private-screen')
+    const attempts=[]
+    a.readTrustedHelper=async (_,req)=>{
+      attempts.push(req.args.action)
+      return {ok:false,code:'handoff_required'}
+    }
+    const result=await sky(h,{intent:'inspect'})
+    assert.equal(result.code,'snapshot_only')
+    assert.equal(result.executed,false)
+    assert.deepEqual(attempts,['observe'])
+    assert.equal(a.computer.grounded(r,'右下角有两颗星星'),'右下角有两颗星星')
+    assert.equal(a.computer.grounded(r,'请交出窗口'),'刚才那张图我能看，屏幕后来的变化我看不到。')
+    assert.equal(deny(h,'qq_public_web'),'private_screen_turn_only')
+    Object.assign(h.agent.session,{surface:{nodes:[102]},
+      eventAt:seq=>({seq,data:message,type:'user/message',surfaceOp:'append'}),
+      append:()=>{h.agent.session.surface.nodes=[]}})
+    assert.equal((await call(h,{action:'finish_screen'})).ok,true)
+    assert.equal(deny(h,'qq_public_web'),'private_screen_turn_only')
+    await h.preStep(undefined,2)
+    assert.equal(r.screenClosed,true)
+    assert.equal(r.windowEvidence,undefined)
+    assert.equal(deny(h,'qq_public_web'),undefined)
+    assert.equal(a.computer.lastScreen,null)
+    assert.deepEqual(attempts,['observe'])
+    await h.end()
+  })
+
+  test('computer: an earlier screenshot is not proof of a fresh confirmation',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const {stages}=memoryFrames(a)
+    await h.receive(pictureRequest,liveDm(a,590))
+    await enter(h)
+    await call(h,shot)
+    await h.end()
+    h.calls.length=0
+    await h.receive('这个要我确认吗？',liveDm(a,591))
+    const r=await enter(h)
+    for(const draft of ['我确认好了','确认了','消息已发出','已经确认了','我已经替你选好了']){
+      assert.match(a.computer.grounded(r,draft),/自己.*选/u)
+    }
+    for(const draft of ['我刚才已经截了图，之后就没再看','这里问你做没做过，按实际情况选就行','先别选','我没有确认','这一步你确认了就行']){
+      assert.equal(a.computer.grounded(r,draft),draft)
+    }
+    const final=await h.decide('reply',{text:'确认了'})
+    assert.equal(final.sent,true)
+    assert.match(words(h),/自己.*选/u)
+    assert.equal(sent(h).length,1)
+    assert.deepEqual(stages,['capture','authorize','accepted'])
+    await h.end()
+    await h.receive('换个话题吧',liveDm(a,592))
+    const later=await enter(h)
+    assert.equal(a.computer.grounded(later,'我选好了'),'我选好了')
+    await h.end()
+  })
+
   test('computer: replacing a private screen on topic change leaves ordinary tasks available',async t=>{
     const h=await fixture(t),a=guide(h,true)
     const {jpeg}=memoryFrames(a,stage=>stage==='capture'?{ok:true,value:{revision:1,vision:true,jpeg}}:null)

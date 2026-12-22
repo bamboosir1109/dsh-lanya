@@ -2351,6 +2351,7 @@ export class OneBotDecisionAdapter {
           if (retirePrivateScreens(request.agent.session)>0) {
             record.screenAttached=false
             record.screenClosed=true
+            if (record.windowEvidence?.error==='snapshot_only') delete record.windowEvidence
             record.screenReviewed=true
             this.computer.forgetScreen()
           }
@@ -3023,7 +3024,7 @@ export class OneBotDecisionAdapter {
         instruction: 'No decision or send was made. Write the actual chat reply and call qq_decide again, or choose a fitting real image if appropriate.' }
     }
     if (args.text !== undefined && !exec.parent) {
-      const review = this.computer.reviewScreenReply(record)
+      const review = this.computer.reviewScreenReply(record, args.text)
       if (review) return review
     }
     if (!['idle', 'defer', 'silence', 'resume'].includes(args.verdict)) {

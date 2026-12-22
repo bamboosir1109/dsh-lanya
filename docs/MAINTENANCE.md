@@ -1,5 +1,9 @@
 # 维护与发布
 
+## v1.4.0-dev.338 截图追问校验
+
+从 dev.337 升级时备份并重新打包 OneBot 适配器，配套更新 `computer-tool.js` 与 `onebot-policy-adapter.js`。等待任务空闲再重载 DSH。核对已加载的适配器、当前账号、两个面板的截图设置和窗口状态。无需重新安装组件、切换账号或重设已选权限。
+
 ## v1.4.0-dev.337 私聊看图和指定窗口
 
 从 dev.336 升级时保留本机配置与历史任务。备份控制台、OneBot 适配器、电脑任务模块和权限状态。等待电脑任务空闲，同步 `computer_tasks.py`、`computer_runtime.py`、`computer_screen.py`、`computer_sky.py`、`computer_window.py`、`computer_navigation.py` 和面板。重新打包 `computer-tool.js` 与 `onebot-policy-adapter.js`，重载已导入这些模块的服务。核对当前加载版本和主账号权限。无需重装 OpenSky。
