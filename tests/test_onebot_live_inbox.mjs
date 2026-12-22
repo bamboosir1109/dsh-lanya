@@ -364,7 +364,7 @@ test('reply review honors an accepted quiet decision and actual sends rather tha
 
 test('startup recovery reviews only the same unclaimed QQ message alongside native context', async t => {
   for (const mode of ['startup', 'pinned', 'legacy', 'legacy-outside-tail', 'changed', 'foreign-context',
-    'remove-no-change', 'remove-error-before-write', 'remove-error-after-write']) await t.test(mode, async t => {
+    'remove-no-change', 'remove-error-before-write', 'remove-error-after-write']) await t.test(mode, { timeout: 10_000 }, async t => {
     const h = await nativeDriverFixture(t)
     const adapter = h.bridge.lanyaPolicy, scope = h.chat.chatId
     const policyFile = path.join(path.dirname(h.plugin), 'restored-policy.json')
@@ -398,9 +398,10 @@ test('startup recovery reviews only the same unclaimed QQ message alongside nati
         return h.nativeEvents.slice(from - 1, to - 1)
       }
     }
-    const step = h.agent.step
+    const step = h.agent.step, entered = defer()
     h.agent.step = async () => {
       const stepResult = await step()
+      entered.resolve()
       const record = adapter.state(h.chat).active
       const retried = ['remove-no-change', 'remove-error-before-write'].includes(mode)
       assert.equal(record.binding.recoveryRevision, live.revision + (retried ? 2 : 1))
@@ -441,7 +442,12 @@ test('startup recovery reviews only the same unclaimed QQ message alongside nati
       if (legacy) assert.equal(historyReads, 1)
       return
     }
-    await driverSettled(h, () => h.steps.length === 1 && h.agent.status === 'idle')
+    // Startup queues the review asynchronously. Calling whenIdle too early
+    // can observe the initial idle state, before the recovered turn starts.
+    await entered.promise
+    await h.agent.whenIdle()
+    assert.equal(h.steps.length, 1)
+    assert.equal(h.agent.status, 'idle')
     assert.deepEqual(h.nativeEvents.slice(0, original.length), original)
     assert.equal(h.nativeEvents.filter(event => event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled').length, 1)
     assert.equal(h.agent.inbox.hasPending, false)

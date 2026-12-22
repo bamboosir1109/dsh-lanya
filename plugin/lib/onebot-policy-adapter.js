@@ -259,6 +259,7 @@ const BOARD_CONTROLS = Object.freeze({
 
 // The SDK, never an argument, identifies the model step. Preserve a bounded
 // copy of the offered controls, not a mutable tool result or the page text.
+const LEISURE_CALL_LIMIT = 12
 const CURRENT_VIEW_ACTIONS = {
   browser: new Set(['player','click','watch','seek','type','enter','scroll','back','finish','play','follow_link']),
   android: new Set(['move','scroll','back','home','select','focus_search','search_text','search']),
@@ -285,6 +286,32 @@ function matchesOfferedView(record, job, exec) {
   if (['player','click','watch','seek','type','enter','select'].includes(job.action))
     return frame.targets.get(job.item)?.has(job.action) === true
   return true
+}
+
+// Describe the current controls without choosing a page, retry or fallback.
+// A duration is available before the first decodable frame on some players.
+function browserStepFeedback(record, value, remaining) {
+  if (!Array.isArray(value.available) || !value.view ||
+      !['observed','blocked'].includes(value.status)) return
+  value.remaining_calls = remaining
+  if (!remaining) {
+    value.hint = '本轮设备操作次数已用完。停止调用 life_activity，只依据已核实的结果处理，未完成的事不要说成做完。'
+    return
+  }
+  if (value.status==='observed' && !value.available.includes('watch') && !value.available.includes('seek') &&
+      Array.isArray(value.items) && value.items.some(i=>i?.role==='video' && i.ready===false)) {
+    const choices = []
+    if (value.available.includes('observe')) choices.push('observe 重新看一次')
+    if (value.available.includes('back')) choices.push('back 换一条')
+    if (value.available.includes('finish')) choices.push('finish 结束')
+    value.hint = '播放器未就绪，时长不能证明可以播放。不要反复尝试播放或定位。' +
+      (choices.length ? '可选 ' + choices.join('、') + '。' : '')
+  }
+  if ((value.status==='observed' || value.code==='media_not_ready') &&
+      record.leisureFrame?.view===value.view && record.leisureFrame.allowed.size)
+    value.hint = (value.hint || '') + '下一步紧接当前页面浏览或播放时省略 expected，不填截图摘要。'
+  if (remaining<=2 && value.available.includes('finish'))
+    value.hint = '本轮设备操作还剩 ' + remaining + ' 次。需要整理观看笔记时，留一次给 finish 取得来源。' + (value.hint || '')
 }
 
 // Only an empty optional field on an opening request means "no prior
@@ -3286,7 +3313,13 @@ export class OneBotDecisionAdapter {
       throw new PolicyDeliveryError('suppressed', 'decision_required')
     }
     if (opportunity && binding.leisureEpoch !== this.leisureEpoch ||
-        record.leisureInterrupted || record.leisureBusy || record.androidBusy || calls.size >= 12) {
+        record.leisureInterrupted || record.leisureBusy || record.androidBusy) {
+      throw new PolicyDeliveryError('suppressed', 'activity_paused_or_busy')
+    }
+    if (calls.size >= LEISURE_CALL_LIMIT) {
+      if (binding.drive && job.device==='browser' && !notify)
+        return {status:'unavailable',code:'activity_step_limit',executed:false,remaining_calls:0,
+          hint:'本轮设备操作次数已用完，停止调用 life_activity。没有执行这一步，不要重试。'}
       throw new PolicyDeliveryError('suppressed', 'activity_paused_or_busy')
     }
     if (!notify && !['browser','android','desktop'].includes(job.device)) throw new Error('Choose an activity device')
@@ -3484,6 +3517,8 @@ export class OneBotDecisionAdapter {
         }
       }
       if (dispatched && !exec.parent) this.computer.observeActivity(record,job,value)
+      if (binding.drive && !exec.parent && job.device==='browser' && value.kind==='web')
+        browserStepFeedback(record,value,LEISURE_CALL_LIMIT-calls.size)
       if (declared && record.ticket && record.decision?.verdict === verdict) value.decision = verdict
       return value
     }).finally(() => {

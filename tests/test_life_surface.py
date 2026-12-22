@@ -238,6 +238,67 @@ class SurfaceTest(unittest.TestCase):
         self.assertTrue(player['items'][0]['paused'])
         self.assertEqual(self.call('back',player)['site'],'web:www.bilibili.com')
 
+    def test_waiting_player_returns_live_choices_and_never_uses_a_new_stream_without_a_fresh_choice(self):
+        html=CLIP+"""<script>
+        const v=document.querySelector('video')
+        let ready=1,pos=0,src='fixture-a',attempts=0
+        Object.defineProperties(v,{
+          currentSrc:{get:()=>src},duration:{get:()=>114},readyState:{get:()=>ready},
+          currentTime:{get:()=>pos,set:t=>{attempts++;pos=t}}})
+        v.play=async()=>{attempts++}
+        v.switchToReady=()=>{src='fixture-b';ready=4;v.dispatchEvent(new Event('loadstart'))}
+        v.attempts=()=>attempts
+        </script>"""
+        with patch.dict(globals(),CLIP=html):
+            view=self.call('player',self.open(),item=1)
+        item=view['items'][0]
+        self.assertFalse(item['ready'])
+        self.assertEqual(item['actions'],[])
+        wait=self.call('watch',view,item=0,seconds=1,start_sec=3)
+        self.assertEqual(wait['status'],'blocked',wait.get('code'))
+        self.assertEqual(wait['code'],'media_not_ready')
+        self.assertFalse(wait['executed'])
+        self.assertNotEqual(view['view'],wait['view'])
+        self.assertIn('back',wait['available'])
+        self.assertIn('finish',wait['available'])
+        self.assertNotIn('watch',wait['available'])
+        self.assertNotIn('played',wait)
+        self.assertNotIn('samples',wait)
+        self.assertFalse(wait['progress'])
+        self.assertIn('back',wait['hint'])
+        player=self.browser.web.page.locator('video')
+        player.evaluate('v=>v.switchToReady()')
+        fresh=self.call('seek',wait,item=0,seconds=2)
+        self.assertEqual(fresh['status'],'blocked',fresh.get('code'))
+        self.assertEqual(fresh['code'],'media_not_ready')
+        self.assertFalse(fresh['executed'])
+        self.assertIn('watch',fresh['available'])
+        self.assertNotIn('played',fresh)
+        self.assertIn('重新选择',fresh['hint'])
+        self.assertEqual(player.evaluate('v=>v.attempts()'),0)
+        self.assertEqual(self.call('back',wait)['code'],'stale_view')
+        back=self.call('back',fresh)
+        self.assertEqual(back['site'], 'web:www.bilibili.com')
+        self.assertTrue(self.call('finish',back)['closed'])
+
+    def test_video_uses_the_visible_title_link_instead_of_its_matching_counter_link(self):
+        cards=INDEX.replace('>Cloud video</a>', '>27.3万<br>165<br>01:54</a>'
+            f'<a href="{VIDEO}?p=2">Another part</a>'
+            f'<a href="{VIDEO}" style="display:none">Invisible title</a>'
+            f'<a href="{VIDEO}?spm=card" id="heading">Cloud video</a>'
+            f'<a href="{VIDEO}?spm=second">Another label</a>')
+        with patch.dict(globals(),INDEX=cards):
+            view=self.call('browse',url=HOME)
+            self.assertEqual(view['status'],'observed',view.get('code'))
+            matches=[i for i in view['items'] if i.get('bvid')==BV]
+            self.assertEqual([r['label'] for r in matches],['Cloud video','Another part'])
+            self.browser.web.page.locator('#heading').evaluate("e=>e.innerText='Changed'")
+            self.assertEqual(self.call('player',view,item=matches[0]['item'])['code'],'view_changed')
+            fresh=self.call('observe')
+            player=self.call('player',fresh,item=matches[0]['item'])
+            self.assertEqual((player['title'],player['page']),('Changed',1))
+            self.assertNotIn('played',player)
+
     def test_detail_page_waits_for_metadata_and_requires_an_exact_video_to_settle(self):
         # A paused HTML fixture needs no media bytes or network. Its first
         # duration is an estimate until the final range becomes available.

@@ -16,6 +16,8 @@ SEARCH = "search.bilibili.com"
 PLAYER = "player.bilibili.com"
 MIN_PROGRESS = .4
 VIDEO = re.compile(r"/video/(BV[A-Za-z0-9]{10})/?")
+# One card can have distinct visible links for the numbers and the title.
+CARD_STATS = re.compile(r"(?:\d+(?:\.\d+)?[万亿]?\s+){1,3}\d+(?::[0-5]\d){1,2}")
 SECTIONS = re.compile(r"/v/popular(?:/(?:all|rank|weekly|history))?/?")
 SEARCH_TERMS = re.compile(r"[\u3400-\u9fffA-Za-z0-9 ·《》、，。！？（）\-.,!?]{1,64}")
 ACTIONS = {
@@ -350,7 +352,7 @@ class WebSurface:
             self.nodes.dispose()
         self.nodes = page.evaluate_handle("sel=>Array.from(document.querySelectorAll(sel)).slice(0,600)", ELEMENTS)
         rows = self.nodes.evaluate("els => els.map("+INSPECT+")")
-        items = []
+        items,links = [],{}
         for i,r in enumerate(rows):
             if not r or player and r["role"]!="video":
                 continue
@@ -359,8 +361,7 @@ class WebSurface:
                     dest = destination(r["href"],link=True)
                 except (ValueError,LifeError):
                     continue
-                if (dest == self.expected or dest[0]!=HOME or dest in self.declined or
-                        any(row[1]==dest for row in items)):
+                if dest == self.expected or dest[0]!=HOME or dest in self.declined:
                     continue
                 label = safe_label(r.get("label"),80)
                 if not label:
@@ -368,6 +369,14 @@ class WebSurface:
                 info = dict(role="link",label=label)
                 if dest[2]:
                     info.update(bvid=dest[1])
+                if dest in links:
+                    # Keep the actual anchor, box and label together. The next
+                    # action must still match this exact video and part.
+                    index = links[dest]
+                    if dest[2] and CARD_STATS.fullmatch(items[index][2]["label"]) and not CARD_STATS.fullmatch(label):
+                        items[index] = (i,dest,info)
+                    continue
+                links[dest] = len(items)
             elif r["role"]=="searchbox":
                 dest,info = None,dict(role="searchbox",value=safe_label(r["value"],64))
             else:
@@ -452,7 +461,9 @@ class WebSurface:
                 current["position"] = dict(x=point[0]-x,y=point[1]-y)
             need(destination(current["href"],link=True)==dest and safe_label(current["label"],80)==info["label"],
                  "view_changed")
-        if role=="video" and info["ready"] and info["duration"]:
+        if role=="video":
+            # A newly loaded player was never offered by the previous view.
+            need(info["ready"] and info["duration"] and info["paused"], "media_not_ready")
             need(same_media(dest,current) and abs(current["seconds"]-dest["seconds"])<.05, "view_changed")
         if role=="searchbox":
             need(current["value"]==info["value"],"view_changed")
@@ -726,7 +737,21 @@ class WebSurface:
             self.expected = self.history.pop()
             self.navigate(lease, public_page(self.expected))
         elif action in ("watch","seek"):
-            played, captions, samples = self.media(lease)
+            try:
+                played, captions, samples = self.media(lease)
+            except LifeError as exc:
+                if exc.code!="media_not_ready" or lease.started:
+                    raise
+                # No input was made. Return a new observation, never carry a
+                # queued watch or seek forward when the player becomes ready.
+                fresh = self.present(lease)
+                options = fresh["available"]
+                hint = ("播放器状态有变，请按新画面重新选择。" if "watch" in options or "seek" in options
+                        else "播放器还没准备好，不要重复播放或定位。可 observe 再看一次。")
+                if "back" in options:
+                    hint += "可 back 返回上一页。"
+                return dict(fresh,status="blocked",code="media_not_ready",executed=False,
+                            hint="未播放，未跳转。" + hint + "也可 finish 结束。")
             if action=="watch" and not played:
                 return dict(self.present(lease),status="blocked",code="clip_end",
                             hint="所选位置已接近片尾，未播放新片段。可 finish 结束，想重看再用 seek 定位。")

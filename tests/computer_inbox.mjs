@@ -815,6 +815,85 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: an unready player exposes a fresh way back without replaying an input',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('挑个视频看看',liveDm(a,624))
+    await enter(h)
+    const jobs=[]
+    const run=(args,e=h.exec())=>h.tools.get('life_activity').execute({device:'browser',...args},e)
+    a.readTrustedHelper=async(_,{job,call,conversation_key})=>{
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call,view:call}
+      if(job.action==='back')return {...base,available:['observe','finish']}
+      const player={...base,available:['observe','back','finish'],
+        items:[{role:'video',item:0,ready:false,paused:true,seconds:0,duration:86,actions:[]}]}
+      return job.action==='watch' ? {...player,status:'blocked',code:'media_not_ready',executed:false,
+        hint:'没有开始播放。可 back 返回。'} : player
+    }
+    const cold=await run({action:'observe',verdict:'reply'})
+    assert.equal(cold.remaining_calls,11)
+    assert.match(cold.hint,/未就绪/)
+    assert.match(cold.hint,/back/)
+    assert.match(cold.hint,/observe/)
+    assert.doesNotMatch(cold.hint,/watch\(item/)
+    await h.preStep(undefined,2)
+    const watch={action:'watch',item:0,seconds:4,expected:cold.view},id=h.exec()
+    const retry=await run(watch,id)
+    assert.equal(retry.code,'media_not_ready')
+    assert.equal(retry.executed,false)
+    assert.notEqual(retry.view,cold.view)
+    assert.equal(retry.remaining_calls,10)
+    assert.match(retry.hint,/没有开始播放/)
+    assert.match(retry.hint,/省略 expected/)
+    assert.deepEqual(await run(watch,id),retry)
+    await h.preStep(undefined,3)
+    await assert.rejects(run({action:'back',expected:cold.view}),{reason:'activity_current_view_required'})
+    const back=await run({action:'back'})
+    assert.equal(back.status,'observed')
+    assert.equal(jobs.at(-1).expected,retry.view)
+    assert.deepEqual(jobs.map(j=>j.action),['observe','watch','back'])
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
+  test('computer: a browser turn warns before the final action and a spent limit cannot restart it',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('帮我看看这个视频',liveDm(a,625))
+    const r=await enter(h)
+    const jobs=[]
+    const run=(args,e=h.exec())=>h.tools.get('life_activity').execute({device:'browser',...args},e)
+    a.readTrustedHelper=async(_,{job,call,conversation_key})=>{
+      jobs.push({...job})
+      return {schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call,view:call,available:['observe','back','finish','watch'],
+        items:[{role:'video',item:0,ready:true,paused:true,seconds:0,duration:30,actions:['watch']}]}
+    }
+    const look={action:'observe'}
+    for(let i=1;i<=12;i++){
+      if(i>1)await h.preStep(undefined,i)
+      const e=h.exec(),args=i===1 ? {...look,verdict:'reply'} : look
+      const x=await run(args,e)
+      assert.equal(x.remaining_calls,12-i)
+      assert.doesNotMatch(x.hint,/未就绪/)
+      if(i===11)assert.match(x.hint,/还剩 1 次.*finish/)
+      if(i===12){
+        assert.match(x.hint,/已用完/)
+        assert.deepEqual(await run(args,e),x)
+      }
+    }
+    const out=await run(look)
+    assert.equal(out.code,'activity_step_limit')
+    assert.equal(out.remaining_calls,0)
+    assert.equal(out.executed,false)
+    assert.equal(jobs.length,12)
+    assert.equal(r.leisureCalls.size,12)
+    r.leisureInterrupted=true
+    await assert.rejects(run(look),{reason:'activity_paused_or_busy'})
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
   test('computer: an empty opening field is inert and an invalid playback request never clicks a card',async t=>{
     const h=await fixture(t),a=driven(h)
     await h.receive('你挑个片段看吧',liveDm(a,622))
