@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { OneBotDecisionAdapter, compactQqGuides } from '../plugin/lib/onebot-policy-adapter.js'
+import { OneBotDecisionAdapter, compactQqGuides, retirePrivateScreens } from '../plugin/lib/onebot-policy-adapter.js'
 
 const scope = 'private:42'
 const owner = { workspace_key: 'example', agent_key: '' }
@@ -31,6 +31,23 @@ function fixture() {
     event_id: 'example', control_allowed: false, payload: {}, ...changes }) + '\n</system_observation>')
   return { session, events, nodes, add, guide, opportunity }
 }
+
+test('private screen images leave the next model context without erasing receipts or other images', () => {
+  const {session,nodes,events,add} = fixture()
+  const keep = [add('plugin:dsh-onebot', 'plugin:dsh-lanya-private-screen'),add('plugin:dsh-lanya-turn-context', 'guide')]
+  const image = kind => session.append('user/message',{role:'user',source:{kind},
+    content:[{type:'image',attachment:{attachmentId:'private-fixture'}}]}, {surfaceOp:'append'})
+  const original = image('plugin:dsh-lanya-private-screen')
+  keep.push(image('plugin:dsh-onebot'))
+  keep.push(add('plugin:dsh-lanya-private-screen','receipt','tool/result'))
+  const copy = structuredClone(events)
+  assert.equal(retirePrivateScreens(session),1)
+  assert.equal(retirePrivateScreens(session),0)
+  assert.ok(!nodes.includes(original))
+  for(const seq of keep) assert.ok(nodes.includes(seq))
+  assert.deepEqual(events.slice(0,copy.length),copy)
+  assert.equal(events.at(-1).data.content[0].type,'text')
+})
 
 test('a week of failed timer calls collapses without changing history, actors, tools or the current request', () => {
   const { session, events, nodes, guide, opportunity, add } = fixture()

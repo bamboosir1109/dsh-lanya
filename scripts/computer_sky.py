@@ -13,6 +13,7 @@ import time
 
 from computer_runtime import PINNED, checked, folder, locked, mkdir, require, runtime, save, load, state
 from life_state import LifeError, key, need, ordinary
+from computer_window import NAVIGATION, application, temporary
 
 OFFICE = {"word": "WINWORD.EXE", "excel": "EXCEL.EXE"}
 BUTTONS = {
@@ -184,7 +185,7 @@ def foreground():
 
 
 def lend(store, app, revision, *, current=foreground, delay=6, readout=False):
-    """Only a local panel gesture may arm a specific foreground application."""
+    """Manual panel route. A QQ turn never calls this function."""
     need(app in BUTTONS, "unsupported_application")
     require(store, revision)
     base = folder(store)
@@ -198,16 +199,10 @@ def lend(store, app, revision, *, current=foreground, delay=6, readout=False):
     def bind():
         try:
             check = lambda: require(store, revision)
-            expected = None if app == "calculator" else locate(runtime(store), app, check)
             time.sleep(max(0, start["expires"]-4-time.time()))
             identity = current()
-            path = Path(identity["exe"])
-            if app == "calculator":
-                base_apps = Path(os.environ["ProgramFiles"]) / "WindowsApps"
-                need(path.parent.parent == base_apps and path.parent.name.startswith("Microsoft.WindowsCalculator_")
-                     and path.name.lower() in ("calculatorapp.exe","calculator.exe"), "wrong_window")
-            else:
-                need(path == expected, "wrong_window")
+            application(store,app,identity,check)
+            need(current()==identity, "window_changed")
             value = dict(start, status="lent", identity=identity, expires=time.time()+180)
         except Exception:
             value = dict(start, status="wrong_window", expires=0)
@@ -229,7 +224,8 @@ def lend(store, app, revision, *, current=foreground, delay=6, readout=False):
     threading.Thread(target=bind, daemon=True).start()
 
 
-def handoff(store, revision, *, current=foreground):
+def handoff(store, revision, *, current=None):
+    current = current or foreground
     path = folder(store) / "window.json"
     if not path.exists():
         return {"status": "idle"}
@@ -273,10 +269,33 @@ def reading(root, grant, guard):
         guard()
 
 
-def operate(store, revision, action, button, check, *, app=None):
+def navigate(root, grant, target, guard):
+    """Limit the UIA navigation extension to a fresh OpenSky re-observation."""
+    from computer_navigation import candidates, label
+    app = grant["app"]
+    view = sky(root,"observe",guard)["view"]
+    need(view["window"]==target["window"] and not view.get("truncated"),"observe_again")
+    available,_ = candidates(app,view["controls"])
+    chosen = target["control"]
+    need(chosen in available, "observe_again")
+    match = [r for r in view["controls"] if r.get("id")==chosen["id"] and label(app,r)==chosen["name"]]
+    need(len(match)==1, "observe_again")
+    helper = Path(__file__).with_name("computer_navigation.py")
+    ordinary(helper)
+    identity = {k:grant["identity"][k] for k in ("hwnd","pid","last")}
+    return process([sys.executable,"-I","-S","-B",helper],dict(root=str(root),identity=identity,
+                   app=app,control=match[0]),guard,5)
+
+
+def operate(store, revision, action, button, check, *, app=None, job=None, proof=None, text=None):
     grant = handoff(store, revision)
+    if proof is not None:
+        grant = temporary(store,revision,foreground,grant,action,job,proof,text,check)
+    elif grant.get("source")=="qq":
+        raise LifeError("handoff_required",403)
     need(grant["status"] == "lent", "handoff_required", 403)
-    need(app is None or grant["app"] == app, "wrong_window", 403)
+    actual = grant["app"]
+    need(app is None or actual==app or app=="browser" and actual in ("chrome","edge"), "wrong_window", 403)
     def guard():
         check()
         need(handoff(store, revision) == grant, "handoff_ended")
@@ -286,12 +305,18 @@ def operate(store, revision, action, button, check, *, app=None):
         guard()
         view = sky(runtime(store), "observe", guard)["view"]
         need(not view.get("truncated"), "incomplete_controls")
-        value = reading(runtime(store), grant, guard)
+        if actual in NAVIGATION:
+            from computer_navigation import candidates
+            rows,selected = candidates(actual,view["controls"])
+            value = dict(section=selected) if selected else None
+        else:
+            rows = [c for c in view["controls"] if c["role"]=="button" and
+                    re.fullmatch(BUTTONS[actual],c["name"],re.I)]
+            value = reading(runtime(store), grant, guard)
         # The same window can expose the same button after a click. An earlier
         # reference must not authorize it again, even for an identical snapshot.
         generation = os.urandom(16).hex()
-        controls = {key(grant["nonce"], generation, view["window"], c): c for c in view["controls"]
-                    if c["role"] == "button" and re.fullmatch(BUTTONS[grant["app"]], c["name"], re.I)}
+        controls = {key(grant["nonce"], generation, view["window"], c): c for c in rows}
         guard()
         save(file, dict(window=view["window"], controls=controls))
         result = dict(application=grant["app"], buttons=[dict(id=i, name=c["name"]) for i,c in controls.items()])
@@ -308,10 +333,19 @@ def operate(store, revision, action, button, check, *, app=None):
     need(button in view.get("controls",{}), "observe_again")
     target = dict(window=view["window"], control=view["controls"][button])
     save(file, {})  # consume once, even if the result is uncertain
+    if actual in NAVIGATION:
+        # This route is a single navigation, even if the caller were to
+        # ignore the model-side stop and re-observe under the same job.
+        marker = directory / (grant["nonce"] + ".used")
+        need(not marker.exists(),"handoff_ended")
+        save(marker,{"used":True})
     try:
-        result = sky(runtime(store), "press", guard, target=target)
+        result = (navigate(runtime(store),grant,target,guard) if actual in NAVIGATION
+                  else sky(runtime(store), "press", guard, target=target))
     except Exception as exc:
         raise LifeError("press_unconfirmed_no_retry") from exc
+    if actual in NAVIGATION and result.get("pressed") is False and result.get("unavailable") is True:
+        raise LifeError("navigation_unavailable")
     need(result.get("pressed") is True, "press_unconfirmed_no_retry")
     # An Invoke receipt never proves a document changed. Give the model the
     # new UI, never repeat Invoke if looking at the result fails.

@@ -305,7 +305,8 @@ def inspect_kit(root):
 
 
 def manage(store, action, revision, *, background=True, setup=install, probe=inspect_kit):
-    need(action in ("install", "disable", "enable", "stop", "screen_on", "screen_off") and type(revision) is int)
+    need(action in ("install", "disable", "enable", "stop", "screen_on", "screen_off",
+                    "vision_on", "vision_off", "window_on", "window_off") and type(revision) is int)
     root = folder(store, create=True)
     path = root / "state.json"
     with locked(root, "control"):
@@ -315,17 +316,26 @@ def manage(store, action, revision, *, background=True, setup=install, probe=ins
         value = dict(old, version=VERSION, actor=store.actor, revision=revision+1, updated=time.time())
         # No implicit image permission when enabling or re-installing the kit.
         # Stop also withdraws the grant, including for work in progress.
-        value.pop("screen_since", None)
-        if action in ("screen_on","screen_off"):
+        if action in ("install", "enable", "disable", "stop"):
+            for field in ("screen_since", "vision_since", "window_since"):
+                value.pop(field, None)
+        else:
             require(store, revision)
-            if action == "screen_on":
+            feature, setting = action.split("_")
+            if feature == "screen":
+                value.pop("vision_since", None)
+            if setting == "on":
                 need(os.name == "nt", "windows_required")
-                value["screen_since"] = int(time.time()*1000)
-        elif action == "install":
+                if feature == "vision":
+                    need(type(old.get("screen_since")) is int, "screen_off")
+                value[feature + "_since"] = int(time.time()*1000)
+            else:
+                value.pop(feature + "_since", None)
+        if action == "install":
             value.update(status="installing", enabled=False, progress=0)
             value.pop("code", None)
             value.pop("capabilities", None)
-        else:
+        elif action in ("stop", "enable", "disable"):
             need(old["status"] == "ready", "install_required", 409)
             if action == "enable":
                 verify(runtime(store))

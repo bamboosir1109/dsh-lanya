@@ -173,6 +173,42 @@ class ComputerTest(unittest.TestCase):
                 self.assertNotIn(b"fixture-image-contents",p.read_bytes())
         self.assertNotIn(frame["jpeg"],json.dumps(item))
 
+    def test_vision_requires_matching_accepted_transfer_and_permission(self):
+        self.allow_screen()
+        now = int(time.time()*1000)
+        kit.save(self.base/"state.json",dict(kit.state(self.store),vision_since=now-1000))
+        with patch.object(screen,"primary",return_value=b"fixture-image") as grab:
+            value = self.screen_call(screen_at=now)
+            self.assertIs(value["vision"],True)
+            self.screen_call("authorize",screen_at=now)
+            with self.assertRaises(LifeError):
+                self.screen_call("review",screen_at=now)
+            self.screen_call("accepted",screen_at=now)
+            self.assertEqual(self.screen_call("review",screen_at=now),dict(stage="review", revision=1))
+            with patch.object(time,"time",return_value=now/1000+301), self.assertRaises(LifeError):
+                self.screen_call("review",screen_at=now)
+            ct.control(self.store,dict(action="computer_vision_off",revision=1))
+            self.assertFalse(ct.active_state(self.store)["vision_enabled"])
+            self.assertTrue(ct.active_state(self.store)["screen_enabled"])
+            for rev in [1,2]:
+                with self.assertRaises(LifeError):
+                    self.screen_call("review",screen_at=now,revision=rev)
+            grab.assert_called_once()
+
+    @unittest.skipUnless(os.name=="nt","Windows operator switch")
+    def test_independent_permission_switches_and_stop(self):
+        with self.assertRaisesRegex(LifeError,"screen_off"):
+            ct.control(self.store,dict(action="computer_vision_on",revision=1))
+        for i, (action,expected) in enumerate([
+                ("window_on",(False,False,True)), ("screen_on",(True,False,True)),
+                ("vision_on",(True,True,True)), ("window_off",(True,True,False)),
+                ("screen_off",(False,False,False)), ("window_on",(False,False,True)),
+                ("stop",(False,False,False))],1):
+            ct.control(self.store,dict(action="computer_"+action,revision=i))
+            state=ct.active_state(self.store)
+            self.assertEqual(tuple(state[k+"_enabled"] for k in ("screen","vision","window")),expected)
+            self.assertEqual(state["window"]["status"],"idle")
+
     def test_screen_revoke_and_cancel_consume_only_one_request(self):
         self.allow_screen()
         with patch.object(screen,"primary",side_effect=LifeError("screen_cancelled")):

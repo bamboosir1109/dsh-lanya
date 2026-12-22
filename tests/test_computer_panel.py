@@ -233,6 +233,32 @@ class ComputerPanelTest(unittest.TestCase):
         self.assertTrue(p.locator("#kitControls").get_by_text("停止任务并收回").is_hidden())
         self.assertIn("未交出",p.locator("#kitAccess").inner_text())
 
+    def test_private_screen_and_foreground_choices_are_independent(self):
+        p = self.page
+        p.set_viewport_size({"width":354,"height":812})
+        flags = dict(screen_enabled=True, vision_enabled=False, window_enabled=False)
+        self.open(sample(**flags))
+        self.assertIn("DSH",p.locator("#kitVisionHint").inner_text())
+        self.assertIn("最长 3 分钟",p.locator("#kitRemoteHint").inner_text())
+        sequence = [
+            ("允许模型看图","vision_on",{"vision_enabled":True},"关闭模型看图"),
+            ("允许私聊交接","window_on",{"window_enabled":True},"关闭私聊交接"),
+            ("关闭模型看图","vision_off",{"vision_enabled":False},"允许模型看图"),
+            ("关闭私聊交接","window_off",{"window_enabled":False},"允许私聊交接")]
+        for i,(button,action,next_flags,after) in enumerate(sequence,12):
+            flags.update(next_flags)
+            self.projection["leisure"]["computer"] = sample(revision=i+1,**flags)
+            p.get_by_role("button",name=button,exact=True).click()
+            p.get_by_role("button",name=after,exact=True).wait_for()
+            self.assertEqual(self.posts[-1],dict(action="computer_"+action,revision=i))
+            self.assertTrue(p.get_by_role("button",name="关闭主屏截图").is_visible())
+            self.assertTrue(p.evaluate("document.documentElement.scrollWidth <= innerWidth+1"))
+        self.assertEqual(len(self.posts),4)
+        self.refresh(sample(window_enabled=True,window=dict(status="lent",app="qq",source="qq")))
+        p.locator("#kitRemoteState").filter(has_text="QQ 使用中").wait_for()
+        self.assertIn("QQ 窗口已交出",p.locator("#kitAccess").inner_text())
+        self.assertTrue(p.locator("#kitVisionHint").is_hidden())
+
     def test_primary_screen_switch_and_receipts_never_offer_a_saved_image(self):
         p = self.page
         self.open(sample())

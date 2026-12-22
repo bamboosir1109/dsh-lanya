@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.336 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.337 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.336 开发预览** · 直接说想做的事。主模型结合对话和最新画面选工具，每做一步都看结果，再决定继续、换做法或停下。
+> **v1.4.0-dev.337 开发预览** · 主模型结合对话和最新画面选工具。开启看图后，可在主 QQ 私聊收到截图，紧接着问她画面里的细节。
 >
 > **从选片到交稿** · 在主 QQ 私聊说想看什么，或让她自己挑。她可以从公开视频卡片打开 [B 站官方播放器](https://player.bilibili.com/)，对照播放中的画面写下具体观察，再用本机 Word 核对排版。你明确要文件时，她可以把 [观看笔记](docs/COMPUTER.md#从公开视频整理文档) 发回原私聊。需开启独立浏览器和电脑工具，核对排版需安装桌面版 Word。
 >
@@ -49,9 +49,9 @@
 >
 > 什么时候逛 B 站、选哪条视频、看多久，都由主模型结合当下的兴趣和进度决定。说「刚才那个还没看完」，她可以在打开浏览器后[找回上次的播放位置](docs/LEISURE.md#续玩与故障恢复)。遇到跳转被拦、弹窗遮挡时，她可以结束，或在原页可用时重新看看再做决定。[事实日记](docs/MEMORY.md#每日第一人称日记)会保留没办成的部分。点开视频和实际播放分开记录。本人私聊还可以请她把看过的片段[整理成带来源的文档](docs/COMPUTER.md#从公开视频整理文档)。
 >
-> 在[电脑工具](docs/COMPUTER.md)里一键安装 OpenSky 的 Windows 组件和离线 Python 环境。主 QQ 可以私聊委托她整理资料、做实验、用 Excel 复核、写报告。[主屏截图](docs/COMPUTER.md#主屏截图)默认关闭。请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
+> 在[电脑工具](docs/COMPUTER.md)里一键安装 OpenSky 的 Windows 组件和离线 Python 环境。主 QQ 可以委托她整理资料、做实验、用 Excel 复核、写报告。[主屏截图与模型看图](docs/COMPUTER.md#主屏截图)分别开启。开启看图后，截图会交给当前模型服务，DSH 会保留附件。请核对[安装条件](docs/INSTALL.md)和[主分支版本](https://github.com/bamboosir1109/dsh-lanya/tree/main)。
 >
-> 日常探索支持独立网页、安卓应用和专用画板。电脑任务独立启停，主模型按需选用 OpenSky 的 Windows 组件。前台窗口需要你单独交出。见[开启与暂停](docs/LEISURE.md)、[安卓屏幕](docs/ANDROID.md#在面板查看屏幕)、[说话与发布](docs/INTERACTION-RELIABILITY.md)和[记忆与日记](docs/MEMORY.md)。
+> 日常探索支持独立网页、安卓应用和专用画板。要操作前台窗口，可在控制台[开启私聊交接](docs/COMPUTER.md#窗口交接和故障恢复)，每次由本人点名并委托。可用计算器、Word、Excel 和部分 QQ、浏览器导航控件。另见[开启与暂停](docs/LEISURE.md)、[安卓屏幕](docs/ANDROID.md#在面板查看屏幕)、[说话与发布](docs/INTERACTION-RELIABILITY.md)和[记忆与日记](docs/MEMORY.md)。
 >
 > 这是插件与配套服务的集成包，QQ 后端、B 站及语音引擎需分别安装配置，详见[组件接入表](docs/INTEGRATIONS.md)。
 >

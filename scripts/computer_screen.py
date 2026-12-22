@@ -61,7 +61,8 @@ def _notice(check):
         app.protocol("WM_DELETE_WINDOW", cancel)
         app.bind("<Escape>", cancel)
         label = tk.Label(app, font=("Microsoft YaHei UI", 12), padx=24, pady=12,
-                         text="即将截取主屏，仅发回主 QQ 私聊")
+                         text=("即将截取主屏发回主 QQ 私聊\n下一轮本人私聊可将这张图交给模型，DSH 会保留附件"
+                               if check() is True else "即将截取主屏，仅发回主 QQ 私聊"))
         label.pack()
         button = tk.Button(app, text="取消本次截图", command=cancel, width=24, pady=5)
         button.pack(pady=(0, 14))

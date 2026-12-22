@@ -259,6 +259,108 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: opted-in screen reaches exactly the next owner model step and no later replay',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const {stages,jpeg}=memoryFrames(a,stage=>stage==='capture' ? {ok:true,value:{revision:1,vision:true,jpeg}} : null)
+    let seen=0
+    h.deps.testModel={provider:'fixture',model:'visual'}
+    h.deps.testLlm={resolveModelInfo:async(provider,model)=>{
+      assert.equal(provider,'fixture')
+      assert.equal(model,'visual')
+      return {inputModalities:['text','image']}
+    }}
+    h.deps.testAttachments={async saveImage({data,mediaType}){
+      seen++
+      assert.equal(data.toString('base64'),jpeg)
+      assert.equal(mediaType,'image/jpeg')
+      return {attachmentId:'fixture-only'}
+    }}
+    await h.receive(pictureRequest,liveDm(a,570))
+    await enter(h)
+    assert.equal((await call(h,shot)).sent,true)
+    assert.equal(seen,0)
+    assert.ok(!JSON.stringify(a.computer.lastScreen).includes(jpeg))
+    await h.end()
+    await h.receive('图里有几颗星星？',liveDm(a,571))
+    h.start()
+    const messages=(await h.preStep()).messages
+    assert.equal(seen,1)
+    assert.equal(messages.at(-1).source.kind,'plugin:dsh-lanya-private-screen')
+    assert.equal(messages.at(-1).content[1].attachment.attachmentId,'fixture-only')
+    assert.match(a.nativeCapabilityContext(h.agent),/本轮附有当时的截图/u)
+    assert.equal((await h.preStep(undefined,2)).messages,undefined)
+    assert.deepEqual(stages,['capture','authorize','accepted','review','review'])
+    assert.equal((await h.decide('reply',{text:'左边有两颗'})).sent,true)
+    assert.equal(words(h),'左边有两颗')
+    await h.end()
+    await h.receive('嗯',liveDm(a,572))
+    await enter(h)
+    assert.equal(seen,1)
+    assert.doesNotMatch(a.nativeCapabilityContext(h.agent),/本轮附有当时的截图/u)
+    await h.end()
+  })
+
+  test('computer: replacing a private screen on topic change leaves ordinary tasks available',async t=>{
+    const h=await fixture(t),a=guide(h,true)
+    const {jpeg}=memoryFrames(a,stage=>stage==='capture'?{ok:true,value:{revision:1,vision:true,jpeg}}:null)
+    h.deps.testModel={provider:'fixture',model:'visual'}
+    h.deps.testLlm={resolveModelInfo:async()=>({inputModalities:['image']})}
+    h.deps.testAttachments={saveImage:async()=>({attachmentId:'fixture-only'})}
+    await h.receive(pictureRequest,liveDm(a,574))
+    await enter(h)
+    await call(h,shot)
+    await h.end()
+    await h.receive('换个话题，查一下公开资料',liveDm(a,575))
+    h.start()
+    const message=(await h.preStep()).messages.at(-1)
+    assert.equal(message.source.kind,'plugin:dsh-lanya-private-screen')
+    assert.equal(deny(h,'qq_public_web'),'private_screen_turn_only')
+    const removed=[]
+    Object.assign(h.agent.session,{surface:{nodes:[100]},
+      eventAt:seq=>({seq,data:message,type:'user/message',surfaceOp:'append'}),
+      append:(type,data,opts)=>{removed.push({type,data,opts});h.agent.session.surface.nodes=[]}})
+    assert.equal((await call(h,{action:'finish_screen'})).ok,true)
+    assert.equal(deny(h,'qq_public_web'),'private_screen_turn_only')
+    await h.preStep(undefined,2)
+    assert.equal(removed.length,1)
+    assert.equal(removed[0].opts.surfaceOp.op,'replace')
+    assert.equal(deny(h,'qq_public_web'),undefined)
+    assert.match(a.nativeCapabilityContext(h.agent),/截图已收起/u)
+    assert.equal((await call(h,{action:'finish_screen'})).ok,false)
+    await h.end()
+  })
+
+  test('computer: no private screen projection after revoke, expiry, text-only selection, or inconclusive transport',async t=>{
+    for(const mode of ['off','revoked','raced','expired','text','uncertain','failed','unbound']) {
+      const h=await fixture(t),a=guide(h,true)
+      let seen=0
+      const {jpeg}=memoryFrames(a,stage=>{
+        if (stage==='capture') return {ok:true,value:{revision:1,jpeg,vision:mode!=='off'}}
+        if (stage==='accepted' && mode==='uncertain') return {ok:false}
+        if (stage==='review' && (mode==='revoked'||(mode==='raced'&&seen))) return {ok:false}
+      })
+      h.deps.testModel={provider:'fixture',model:'demo'}
+      h.deps.testLlm={resolveModelInfo:async()=>({inputModalities:[mode==='text'?'text':'image']})}
+      h.deps.testAttachments={async saveImage(){
+        seen++
+        if(mode==='failed') throw Error('unavailable')
+        return {attachmentId:'fixture-only'}
+      }}
+      await h.receive(pictureRequest,liveDm(a,580))
+      await enter(h)
+      assert.equal((await call(h,shot)).sent,true)
+      await h.end()
+      if (mode==='expired') h.advance(300001)
+      await h.receive('是什么颜色',mode==='unbound'?{message_id:581}:liveDm(a,581))
+      h.start()
+      const messages=(await h.preStep()).messages
+      assert.ok(!messages?.some(m=>m.content?.some(part=>part.type==='image')),mode)
+      assert.equal(seen,['raced','failed'].includes(mode)?1:0,mode)
+      assert.doesNotMatch(a.nativeCapabilityContext(h.agent),/本轮附有当时的截图/u)
+      await h.end()
+    }
+  })
+
   test('computer: screen consent failure or cancellation explains the actual step, no image',async t=>{
     const h=await fixture(t),adapter=guide(h,true)
     let id=610
@@ -1086,9 +1188,9 @@ export function registerComputerCases(fixture,repo) {
     await enter(h)
     const check=await sky(h,{intent:'operate',app:'calculator',request})
     assert.equal(check.code,'handoff_required')
-    assert.match(check.next,/电脑工具.*6 秒/u)
+    assert.match(check.next,/window.*程序原名/u)
     assert.equal((await h.decide('reply',{text:'点了呀，借个窗口给我呗'})).sent,true)
-    assert.match(words(h),/电脑工具.*6 秒/u)
+    assert.match(words(h),/哪个窗口.*最前面/u)
     assert.doesNotMatch(words(h),/点了|借个|handoff/u)
     assert.deepEqual(seen.map(s=>s.args.action),['status','observe'])
     await h.end()
@@ -1097,6 +1199,188 @@ export function registerComputerCases(fixture,repo) {
     await enter(h)
     assert.equal((await h.decide('reply',{text:'借个窗口听起来有点怪'})).sent,true)
     assert.match(words(h),/借个窗口/u)
+    await h.end()
+  })
+
+  test('computer: explicit private designation is bound to the live owner job and ended after one navigation',async t=>{
+    const h=await fixture(t),a=driven(h),calls=[]
+    a.readTrustedHelper=async(_,rq)=>{
+      calls.push(structuredClone(rq))
+      if (rq.tool==='qq_window_release') return {ok:true,value:{released:true}}
+      const pressed=rq.args.action==='press'
+      return {ok:true,value:{revision:2,status:'done',step:'1'.repeat(32),data:{
+        application:'qq',buttons:[{name:'联系人',id:'1'.repeat(32)},{name:'转发',id:'2'.repeat(32)}],
+        reading:{section:pressed?'联系人':'消息'},...(pressed&&{invoked:'联系人',observed_after:true})}}}
+    }
+    const msg='请操作电脑上的 QQ，切到「联系人」'
+    await h.receive(msg,liveDm(a,670))
+    await enter(h)
+    assert.equal(calls.length,0)
+    assert.equal((await sky(h,{intent:'operate',window:'浏览器'})).ok,false)
+    assert.equal((await sky(h,{intent:'operate',window:'QQ',coords:[10,20]})).ok,false)
+    assert.equal(calls.length,0)
+    const offer=await sky(h,{intent:'operate',window:'QQ'})
+    assert.equal(offer.data.buttons[0].button,'联系人')
+    assert.equal(offer.data.buttons[1].button,undefined)
+    assert.equal(offer.data.reading.section,'消息')
+    assert.equal(calls[0].window_proof.label,'QQ')
+    assert.equal(calls[0].window_proof.intent,'operate')
+    assert.equal(calls[0].direct_text,msg)
+    await h.preStep(undefined,2)
+    const next=await sky(h,{intent:'press',button:'联系人'})
+    assert.equal(next.data.invoked,'联系人')
+    assert.equal(next.data.reading.section,'联系人')
+    assert.equal(next.data.buttons.some(b=>b.id),false)
+    assert.equal(calls[1].args.button,'1'.repeat(32))
+    assert.deepEqual(calls[0].window_proof,calls[1].window_proof)
+    await h.preStep(undefined,3)
+    assert.equal((await sky(h,{intent:'operate',window:'QQ'})).ok,false)
+    await h.decide('reply',{text:'现在在联系人这页。'})
+    await h.end()
+    assert.equal(calls.length,3)
+    assert.equal(calls[2].tool,'qq_window_release')
+    assert.ok(calls.every(r=>r.job===calls[0].job))
+  })
+
+  test('computer: QQ window proof cannot be minted by quotes, late history, discussion or a veto',async t=>{
+    const h=await fixture(t),a=driven(h)
+    let id=680,issued=0
+    a.readTrustedHelper=async()=>{issued++;return {ok:false}}
+    for(const msg of ['操作这个窗口','如果操作 QQ 会发生什么','不要操作 QQ','把“操作 QQ”翻译一下',
+        '「QQ」是什么软件','我只想问 QQ 能不能用','让你去操作 QQ，算了','界面上写着「操作 QQ 打开联系人」']){
+      await h.receive(msg,liveDm(a,++id))
+      await enter(h)
+      assert.equal((await sky(h,{intent:'operate',window:'QQ'})).ok,false,msg)
+      await h.end()
+    }
+    await h.receive('操作 QQ 切到联系人',liveDm(a,++id))
+    await enter(h)
+    h.advance(45001)
+    assert.equal((await sky(h,{intent:'operate',window:'QQ'})).ok,false)
+    await h.end()
+    assert.equal(issued,0)
+  })
+
+  test('computer: an observation alone cannot deliver a press claim or an empty success',async t=>{
+    const h=await fixture(t),a=driven(h)
+    let i=735
+    for(const draft of ['已按下 9','已完成','我已经点了']){
+      const calls=[]
+      a.readTrustedHelper=async(_,r)=>{
+        if (r.tool==='qq_window_release') return {ok:true,value:{released:true}}
+        calls.push(r.args.action)
+        return {ok:true,value:{revision:4,status:'done',data:{application:'calculator',
+          buttons:[{id:'a'.repeat(32),name:'9'}],reading:{number:'0'}}}}
+      }
+      h.calls.length=0
+      await h.receive('请用计算器按数字九',liveDm(a,++i))
+      await enter(h)
+      assert.equal((await sky(h,{intent:'operate',window:'计算器'})).executed,false)
+      await h.preStep(undefined,2)
+      assert.equal((await h.decide('reply',{text:draft})).reason,'window_observed_not_pressed')
+      assert.equal(sent(h).length,0)
+      await h.preStep(undefined,3)
+      assert.equal((await sky(h,{intent:'press',button:'9'})).ok,false)
+      assert.equal((await h.decide('reply',{text:draft})).sent,true)
+      assert.match(words(h),/还没点/u)
+      assert.deepEqual(calls,['observe'])
+      await h.end()
+    }
+  })
+
+  test('computer: re-observe after an unchecked draft and report only verified results',async t=>{
+    const h=await fixture(t),a=driven(h)
+    for(const wrong of [false,true]){
+      h.calls.length=0
+      a.readTrustedHelper=async(_,r)=>{
+        if(r.tool==='qq_window_release')return {ok:true,value:{released:true}}
+        const press=r.args.action==='press'
+        return {ok:true,value:{revision:4,status:'done',data:{application:'calculator',
+          ...(press&&{invoked:wrong?'7':'9',observed_after:true}),
+          buttons:[{id:'a'.repeat(32),name:'9'}],reading:{number:press?'9':'0'}}}}
+      }
+      await h.receive('请帮我操作计算器按数字九',liveDm(a,wrong?749:748))
+      await enter(h)
+      await sky(h,{intent:'operate',window:'计算器'})
+      await h.preStep(undefined,2)
+      assert.equal((await h.decide('reply',{text:'已完成'})).sent,false)
+      await h.preStep(undefined,3)
+      await sky(h,{intent:'operate'})
+      await h.preStep(undefined,4)
+      const result=await sky(h,{intent:'press',button:'9'})
+      assert.equal(result.ok,!wrong)
+      if(wrong)assert.equal(result.code,'press_unconfirmed_no_retry')
+      else assert.equal(result.executed,true)
+      await h.preStep(undefined,5)
+      assert.equal((await h.decide('reply',{text:'已完成'})).sent,true)
+      assert.match(words(h),wrong?/没法确认/u:/现在是 9/u)
+      await h.end()
+    }
+  })
+
+  test('computer: a browser label on press can only echo the browser actually observed',async t=>{
+    const h=await fixture(t),a=driven(h),seen=[]
+    a.readTrustedHelper=async(_,r)=>{
+      seen.push(r)
+      return {ok:true,value:{revision:4,status:'done',data:{application:'edge',
+        ...(r.args.action==='press'&&{invoked:'下一页',observed_after:true}),
+        buttons:[{id:'a'.repeat(32),name:'下一页'}]}}}
+    }
+    await h.receive('帮我在浏览器里翻到下一页',liveDm(a,719))
+    await enter(h)
+    const inspect=()=>sky(h,{intent:'operate',window:'浏览器',app:'',button:''})
+    await inspect()
+    await h.preStep(undefined,2)
+    assert.equal((await sky(h,{intent:'press',button:'下一页',window:'chrome'})).ok,false)
+    assert.equal(seen.length,1)
+    await inspect()
+    await h.preStep(undefined,3)
+    assert.equal((await sky(h,{intent:'press',button:'下一页',window:'Edge'})).data.invoked,'下一页')
+    assert.equal(seen.filter(c=>c.args.action==='press').length,1)
+    assert.ok(seen.every(c=>c.window_proof.label==='浏览器'))
+    await h.end()
+  })
+
+  test('computer: newer owner input interrupts the pending OpenSky read before another action', {timeout:15000},async t=>{
+    const h=await fixture(t),a=driven(h),events=[]
+    let ready
+    const entered=new Promise(resolve=>{ready=resolve})
+    a.readTrustedHelper=async(_,req,{signal})=>{
+      if(req.tool==='qq_window_release') {events.push('released');return {ok:true,value:{released:true}}}
+      events.push(req.args.action)
+      ready()
+      return new Promise((resolve,reject)=>{
+        signal.addEventListener('abort',()=>{events.push('stopped');reject(Error('aborted'))},{once:true})
+      })
+    }
+    await h.receive('操作 QQ，打开联系人',liveDm(a,715))
+    const record=await enter(h)
+    const started=sky(h,{intent:'operate',window:'QQ'})
+    await entered
+    a.computer.interruptWindow('private:102')
+    assert.deepEqual(events,['observe'])
+    await h.receive('先停一下',liveDm(a,716))
+    assert.equal((await started).ok,false)
+    assert.equal(record.computerStopped,true)
+    assert.equal(a.computer.windowCalls.size,0)
+    await h.end()
+    assert.deepEqual(events,['observe','stopped','released'])
+  })
+
+  test('computer: looking at an explicitly named window is not permission to operate',async t=>{
+    const h=await fixture(t),a=driven(h),calls=[]
+    a.readTrustedHelper=async(_,r)=>{
+      calls.push(r)
+      return {ok:true,value:{revision:3,status:'done',data:{application:'edge',
+        buttons:[{name:'下一页',id:'a'.repeat(32)}]}}}
+    }
+    await h.receive('看看 Edge 有下一页吗',liveDm(a,713))
+    await enter(h)
+    const observation=await sky(h,{intent:'inspect',window:'Edge'})
+    assert.equal(observation.data.buttons[0].id,undefined)
+    assert.equal((await sky(h,{intent:'press',button:'下一页'})).ok,false)
+    assert.equal((await sky(h,{intent:'operate',window:'Edge'})).ok,false)
+    assert.equal(calls.length,1)
     await h.end()
   })
 

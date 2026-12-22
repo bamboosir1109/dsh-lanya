@@ -599,11 +599,11 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 #kitSignals span,.kit-badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;line-height:1.7;color:var(--fg2);font-weight:550}
 #kitSignals span::before,.kit-badge::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
 #kitSignals span[data-tone="good"]::before{background:var(--positive)}
-#kitSnapshot{grid-column:1/-1;display:flex;gap:12px 24px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
-#kitSnapshot>div:first-child{flex:1 1 345px;min-width:0}
-#kitSnapshot h2{font-size:15px}
-#kitSnapshot p{margin-top:5px;line-height:1.7}
-#kitSnapshot button{min-height:39px;padding:7px 14px}
+:is(#kitSnapshot,#kitRemote){grid-column:1/-1;display:flex;gap:12px 24px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
+:is(#kitSnapshot,#kitRemote)>div:first-child{flex:1 1 345px;min-width:0}
+:is(#kitSnapshot,#kitRemote) h2{font-size:15px}
+:is(#kitSnapshot,#kitRemote) p{margin-top:5px;line-height:1.7}
+:is(#kitSnapshot,#kitRemote) button{min-height:39px;padding:7px 14px}
 .kit-badge{padding:3px 12px;border-radius:16px;color:var(--acc);background:color-mix(in srgb,currentColor 10%,var(--card))}
 #computerKit [data-tone="good"].kit-badge{color:var(--positive)}
 #computerKit [data-tone="warn"]{color:var(--attention)}
@@ -664,7 +664,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 }
 @container(max-width:580px){
   #computerKit .kit-hero{display:block}
-  #kitSnapshot{margin-top:16px}
+  :is(#kitSnapshot,#kitRemote){margin-top:16px}
   #computerKit h1{font-size:24px}
   #computerKit #kitIntro{font-size:13px}
   .kit-art{display:none}
@@ -1299,9 +1299,21 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
             <h2 id="kitSnapshotTitle">主屏截图</h2>
             <span class="kit-badge" id="kitSnapshotState" role="status"></span>
           </div>
-          <p id="kitSnapshotHint">开启后，用主 QQ 私聊说清想看这台电脑现在的画面就行，不用固定说法。每次只回一张，电脑上有 3 秒可以取消。主屏通知也可能入镜。</p>
+          <p id="kitSnapshotHint">主 QQ 私聊索取时只发一张。电脑上有 3 秒可以取消，通知也可能入镜。</p>
+          <p id="kitVisionHint" hidden>开启看图后，5 分钟内下一轮本人私聊可把同一张截图交给当前模型。DSH 会保留附件和会话记录。看图不授予操作权限。</p>
         </div>
         <div id="kitSnapshotControls" class="kit-controls"></div>
+      </section>
+      <section id="kitRemote" aria-labelledby="kitRemoteTitle" hidden>
+        <div>
+          <div class="kit-line">
+            <h2 id="kitRemoteTitle">私聊临时交接</h2>
+            <span class="kit-badge" id="kitRemoteState" role="status"></span>
+          </div>
+          <p id="kitRemoteHint">让目标窗口保持在最前面，用主 QQ 私聊说清程序和操作。仅限这一轮，最长 3 分钟。移动鼠标、按键或切换窗口即可收回。</p>
+          <p>支持计算器、Word、Excel 的部分按钮和读数，以及 QQ 消息与联系人切换、Edge 和 Chrome 部分导航与播放控件。不会代发消息或确认授权。</p>
+        </div>
+        <div id="kitRemoteControls" class="kit-controls"></div>
       </section>
     </div>
     <div class="kit-feedback" id="kitMessage" role="status" aria-live="polite"></div>
@@ -1348,7 +1360,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
       </section>
       <details class="card" id="kitWindow" hidden>
         <summary>临时交出一个前台窗口</summary>
-        <p>仅在需要她点按钮时使用。先打开程序，点下方对应按钮，再于 6 秒内切到目标窗口。随后用手机 QQ 私聊交代操作。</p>
+        <p>手动交接时先打开程序，点下方对应按钮，再于 6 秒内切到目标窗口。随后用手机 QQ 私聊交代操作。</p>
         <p>支持计算器运算、Word 翻页和缩放、Excel 切表和缩放。只交出这一个窗口，最多 3 分钟。切走窗口、移动鼠标或按键即可收回。</p>
         <p id="kitReading" hidden>交出后，她可以核对计算器当前数字或 Office 缩放比例。读数交给当前会话模型，不存入电脑任务记录。</p>
         <div class="kit-controls" id="kitApps"></div>
@@ -1359,7 +1371,7 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
         <p>只有主 QQ 的实时私聊能委托本机任务。可用最近的原始附件、桌面、下载、文档，也可在本次私聊中用「」括住指定文件夹的绝对路径。整理时只复制，保留原件。</p>
         <p>资料片段可能进入当前会话模型。请避开敏感内容。需要网络资料时先查公开网页，再读本机文件。</p>
         <p>Python 实验在断网环境里运行。Excel 复核和 Word 导出 PDF 需要本机 Office。没有 Office 也能生成表格和文档。结果留在本机，你明确索取才会回传。</p>
-        <p>截图不接管键鼠，画面只发回本次主 QQ 私聊。电脑工具不保存截图，QQ 仍可保留聊天记录。点击停止或停用会关闭主屏截图并收回窗口，保留已安装组件和已生成的结果。</p>
+        <p>截图不接管键鼠。QQ 可保留聊天记录，允许模型看图后 DSH 也会保存附件。停止或停用会关闭截图、模型看图和私聊交接，收回窗口。不会删除已生成的结果。</p>
         <div id="kitManage" class="kit-controls"></div>
       </details>
     </div>
@@ -3128,7 +3140,7 @@ const loadLeisure = (() => {
     const available=Number.isSafeInteger(c?.revision)&&c.revision>=0&&Object.hasOwn(kitLabels,c.status);
     kitRevision=available?c.revision:null;
     const ready=available&&c.status==='ready',on=ready&&c.enabled===true,installing=available&&c.status==='installing';
-    const hand=on?c.window?.status:'idle',lent=hand==='lent'||hand==='selecting',app=kitApps[c?.window?.app]||'目标窗口';
+    const hand=on?c.window?.status:'idle',lent=hand==='lent'||hand==='selecting',app=({...kitApps,qq:'QQ',chrome:'Chrome',edge:'Edge'})[c?.window?.app]||'目标窗口';
     const status=!available?'状态不可用':ready?(on?'按需启用':'已停用'):kitLabels[c.status];
     const caps=c?.capabilities||{};
     const rows=available&&Array.isArray(c.recent)?c.recent.slice(0,8).filter(r=>typeof r?.job==='string').map(r=>({
@@ -3137,7 +3149,10 @@ const loadLeisure = (() => {
     const running=rows.filter(r=>r.status==='running').length;
     const shots=$('kitSnapshotControls'),allowsShot=c?.screen_enabled===true;
     $('kitSnapshot').hidden=!on||typeof c?.screen_enabled!=='boolean';
-    for(const box of [control,quick,manage,apps,shots])box.replaceChildren();
+    const remote=$('kitRemoteControls'),canHandoff=c?.window_enabled===true,vision=c?.vision_enabled===true;
+    $('kitRemote').hidden=!on||caps.opensky!==true||typeof c?.window_enabled!=='boolean';
+    $('kitVisionHint').hidden=!allowsShot||typeof c?.vision_enabled!=='boolean';
+    for(const box of [control,quick,manage,apps,shots,remote])box.replaceChildren();
     mode.dataset.tone=on?'good':installing?'active':!available||['failed','interrupted'].includes(c?.status)?'warn':'';
     mode.textContent=status;
     bar.hidden=!installing;$('kitSignals').hidden=!on;
@@ -3168,7 +3183,7 @@ const loadLeisure = (() => {
       signal('kitLab',caps.lab===true?'Python 离线实验':'实验待校验',caps.lab===true?'good':'warn');
       signal('kitAccess',windowText,lent||hand==='wrong_window'?'warn':'');
       if(!$('kitSnapshot').hidden){
-        signal('kitSnapshotState',allowsShot?'仅主 QQ 私聊':'已关闭',allowsShot?'good':'');
+        signal('kitSnapshotState',allowsShot?(vision?'仅主 QQ 私聊 · 可看图':'仅主 QQ 私聊'):'已关闭',allowsShot?'good':'');
         const toggle=allowsShot?kitButton('关闭主屏截图','screen_off',{},'sm dan'):kitButton('允许主屏截图','screen_on');
         toggle.setAttribute('aria-describedby','kitSnapshotHint');
         if(!allowsShot&&(running||lent)){
@@ -3176,6 +3191,19 @@ const loadLeisure = (() => {
           toggle.textContent='任务结束后可开启';
         }
         shots.append(toggle);
+        if(!$('kitVisionHint').hidden){
+          const share=vision?kitButton('关闭模型看图','vision_off',{},'sm dan'):kitButton('允许模型看图','vision_on');
+          share.setAttribute('aria-describedby','kitVisionHint');
+          share.disabled=!vision&&(running>0||lent);
+          shots.append(share);
+        }
+      }
+      if(!$('kitRemote').hidden){
+        signal('kitRemoteState',canHandoff?(lent&&c.window?.source==='qq'?app+' 使用中':'等待本人委托'):'已关闭',canHandoff?'good':'');
+        const give=canHandoff?kitButton('关闭私聊交接','window_off',{},'sm dan'):kitButton('允许私聊交接','window_on');
+        give.setAttribute('aria-describedby','kitRemoteHint');
+        give.disabled=!canHandoff&&(running>0||lent);
+        remote.append(give);
       }
       const stop=()=>kitButton('停止任务并收回','stop',{},'sm dan');
       if(lent||running){control.append(stop());quick.append(stop());}
@@ -3332,9 +3360,11 @@ const loadLeisure = (() => {
       }
       noteRecord('/leisure',currentPage==='computer'&&kitRevision==null?'error':'live',Date.now());
       if(computer){
-        const status={computer_stop:'已收回窗口并关闭主屏截图，执行中的任务会在下一次检查时停止。',computer_open:'已请求在本机打开结果文件夹。',
+        const status={computer_stop:'已收回窗口并关闭主屏截图、模型看图和私聊交接。执行中的任务会在下一次检查时停止。',computer_open:'已请求在本机打开结果文件夹。',
           computer_screen_on:'已允许主 QQ 私聊请求主屏截图。开启本身不会截图。',
-          computer_screen_off:'已关闭主屏截图。'};
+          computer_screen_off:'已关闭主屏截图和模型看图。',
+          computer_vision_on:'下一次截图可用于本人后续私聊。',computer_vision_off:'已关闭模型看图。',
+          computer_window_on:'已允许主 QQ 本人临时交接。当前没有接管窗口。',computer_window_off:'已关闭私聊交接。'};
         tell(true,status[change.action]||'');
       }else if(write)tell(false,change.action==='open_pad'?'已请求打开画板。请在画板窗口决定是否交接。':'已更新。');
       else if($('expMessage').textContent==='当前状态未确认，请刷新后核对。')tell(false,'');

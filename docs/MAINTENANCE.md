@@ -1,5 +1,13 @@
 # 维护与发布
 
+## v1.4.0-dev.337 私聊看图和指定窗口
+
+从 dev.336 升级时保留本机配置与历史任务。备份控制台、OneBot 适配器、电脑任务模块和权限状态。等待电脑任务空闲，同步 `computer_tasks.py`、`computer_runtime.py`、`computer_screen.py`、`computer_sky.py`、`computer_window.py`、`computer_navigation.py` 和面板。重新打包 `computer-tool.js` 与 `onebot-policy-adapter.js`，重载已导入这些模块的服务。核对当前加载版本和主账号权限。无需重装 OpenSky。
+
+模型看图和私聊交接默认关闭。先核对本机用途，再分别启用。回退前先停止并收回，恢复成套备份，核对两处面板和 QQ 连接。不要重发此前已受理或结果未知的消息。
+
+专项验证可运行 `python -B -m unittest discover -s tests -p "test_computer*.py"` 和 `node --experimental-vm-modules --test --test-name-pattern="computer:|private screen" tests/test_onebot_live_inbox.mjs tests/test_reply_performance.mjs`。
+
 ## v1.4.0-dev.329 网页跳转与日记更新
 
 从 dev.328 升级时，保存现有 `life_surface.py`、`life_brief.py`、`activity_journal.py` 和事实日记原件。等浏览器、日记写入与当前操作结束，再同步这三个文件，依次重载已导入它们的面板。主调度下一轮读取当前可信记录。不要删除索引、清空日期或补发之前的动作。

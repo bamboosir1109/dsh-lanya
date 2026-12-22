@@ -92,7 +92,7 @@ def active_state(store):
     value = state(store)
     revision = value["revision"]
     grant = handoff(store, revision) if value["enabled"] else {"status":"idle"}
-    window = {k:grant[k] for k in ("app","status","expires","readout") if k in grant}
+    window = {k:grant[k] for k in ("app","status","expires","readout","source") if k in grant}
     latest_jobs = list_jobs(store)[:8]
     for row in latest_jobs:
         if row["status"] == "captured" and time.time()*1000-row["at"] > 45000:
@@ -113,6 +113,8 @@ def active_state(store):
     return dict(**{k:value[k] for k in ("revision","status","enabled","progress","code","version","capabilities") if k in value},
                 window=window, readout_supported=Path(__file__).with_name("computer_display.py").is_file(),
                 screen_enabled=value["enabled"] and type(value.get("screen_since")) is int,
+                vision_enabled=value["enabled"] and all(type(value.get(k)) is int for k in ("screen_since","vision_since")),
+                window_enabled=value["enabled"] and type(value.get("window_since")) is int,
                 providers=REFS, recent=[{k:row[k] for k in
                     ("job","label","status","at","code","results")} for row in latest_jobs])
 
@@ -357,7 +359,8 @@ def mutate(store, request, args, check, revision):
         elif action == "report":
             details = report(store,work,request,args,job,check,write)
         else:
-            details = operate(store, revision, action, args.get("button"), check, app=args.get("app"))
+            details = operate(store, revision, action, args.get("button"), check, app=args.get("app"),
+                              job=job, proof=request.get("window_proof"), text=request.get("direct_text"))
         # Only the current model turn receives the live reading. The computer
         # task files, receipts and panel must not retain a previous result.
         reading = details.pop("reading", None) if action in ("observe", "press") else None
@@ -405,15 +408,19 @@ def screen_request(store, request):
     step = key("screen",job)
     action = request["args"]["action"]
     at = request["screen_at"]
-    need(action in ("capture","authorize","accepted","uncertain") and type(at) is int, "invalid_screen_request",403)
+    need(action in ("capture","authorize","accepted","uncertain","review") and type(at) is int, "invalid_screen_request",403)
     revision = request["revision"]
     need(type(revision) is int or action=="capture" and revision is None, "invalid_screen_request")
 
     def check():
         require(store, revision)
-        enabled = state(store).get("screen_since")
+        current = state(store)
+        enabled = current.get("screen_since")
         need(type(enabled) is int, "screen_off",403)
-        need(enabled <= at and -3000 <= int(time.time()*1000)-at <= 45000, "screen_expired",403)
+        age = int(time.time()*1000)-at
+        need(enabled <= at and -3000 <= age <= (300000 if action=="review" else 45000), "screen_expired",403)
+        since = current.get("vision_since")
+        return type(since) is int and since <= at
 
     if action == "capture":
         revision = require(store,revision)
@@ -424,11 +431,11 @@ def screen_request(store, request):
             note(store,job,step,"screenshot","running")
             try:
                 data = primary(check)
-                check()
+                vision = check()
                 # Record only the stage. No image file, digest, desktop title
                 # or conversation text is written to the computer workspace.
                 note(store,job,step,"screenshot","captured")
-                return dict(revision=revision, jpeg=base64.b64encode(data).decode("ascii"))
+                return dict(revision=revision, jpeg=base64.b64encode(data).decode("ascii"), vision=vision)
             except Exception as exc:
                 code = exc.code if isinstance(exc, LifeError) else "screen_unavailable"
                 note(store,job,step,"screenshot","error",code=code)
@@ -437,7 +444,10 @@ def screen_request(store, request):
         previous = receipts(store,job)
         need(len(previous)==1 and previous[0]["step"]==step and previous[0]["action"]=="screenshot",
              "invalid_screen_request")
-        if action=="authorize":
+        if action=="review":
+            # This read-only check cannot recapture or return any pixels.
+            need(previous[0]["status"]=="accepted" and check(), "screen_review_unavailable",403)
+        elif action=="authorize":
             check()
             need(previous[0]["status"]=="captured", "screen_already_attempted")
             note(store,job,step,"screenshot","unconfirmed")
@@ -454,6 +464,8 @@ def dispatch(store, request):
     need(type(action) is str and action in ACTIONS and set(args)-{"action"} <= ACTIONS[action], "invalid_computer_action")
     for field in ("office","fit"):
         need(field not in args or type(args[field]) is bool)
+    if "window_proof" in request:
+        need(action in ("observe","press") and type(request["window_proof"]) is dict, "invalid_computer_action")
     if action=="status":
         return active_state(store)
     revision = require(store,request.get("revision"))
@@ -481,11 +493,19 @@ def invoke(request):
         from computer_web import browse
         need(set(request["args"]) <= {"action","query","url","offset"})
         return browse(request["args"],lambda:None)
-    need(request["tool"] in ("qq_computer","qq_screen_transport") and type(request.get("conversation_key")) is str
+    need(request["tool"] in ("qq_computer","qq_screen_transport","qq_window_release") and type(request.get("conversation_key")) is str
          and type(request.get("agent_preset")) is str, "primary_private_scope_required",403)
     store = configured(workspace=request["cwd"],preset=request["agent_preset"],scope=request["conversation_key"])
     if request["tool"]=="qq_screen_transport":
         return screen_request(store, request)
+    if request["tool"]=="qq_window_release":
+        from computer_window import release
+        # An interrupted first observation may have no revision receipt.
+        # Release still requires the same actor, job and exact grant binding.
+        need(not request["args"] and (type(request.get("revision")) is int or request["revision"] is None),
+             "invalid_computer_action")
+        revision = require(store,request["revision"])
+        return release(store,revision,request["job"],request["window_proof"],request["direct_text"])
     return dispatch(store,request)
 
 

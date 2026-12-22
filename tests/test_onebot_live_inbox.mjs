@@ -36,7 +36,7 @@ assert.equal(hostSource.split(anchor).length, 2)
 const hostPath = path.join(temporary, 'host.mjs')
 fs.writeFileSync(hostPath, hostSource.replace("{ execFile: deny, spawn: deny }", "{ execFile: deny, spawn: deny, spawnSync: deny }").replace(anchor, `  const hooks = new Map(), guards = []
   agent.ctx = { on(name, fn) { const list = hooks.get(name) || []; list.push(fn); hooks.set(name, list) },
-    get: name => name === 'costMeter' ? deps.testMeter : name === 'attachments' ? deps.testAttachments : undefined,
+    get: name => name === 'costMeter' ? deps.testMeter : name === 'attachments' ? deps.testAttachments : name === 'llm' ? deps.testLlm : undefined,
     tools: { register: tool => { tools.set(tool.name, tool); return noop }, guard: fn => { guards.push(fn); return noop },
       include: source => {
         deps.scopedTools = source
@@ -156,7 +156,7 @@ for name,raw in p.module_outputs({'stateFile':str(out.parent/'state.json')}).ite
   }
   const preStep = async (signal = new AbortController().signal, step = 1) => {
     let next = async () => ({ kind: 'enter' })
-    for (const hook of [...hooks.get('agent/pre-step') || []].reverse()) { const tail = next; next = () => hook({ agent: h.agent, turn, step, signal }, tail) }
+    for (const hook of [...hooks.get('agent/pre-step') || []].reverse()) { const tail = next; next = () => hook({ agent: h.agent, turn, step, signal, modelSelection:h.deps.testModel }, tail) }
     return next()
   }
   const end = async () => {
