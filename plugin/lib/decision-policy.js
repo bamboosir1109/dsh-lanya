@@ -23,6 +23,9 @@ const identifier = (value) => typeof value === 'string' && value.length > 0 && v
 const CONTACT_INTERVAL_MS = 60 * 60_000
 const REST_REASONS = new Set(['autonomy_rest', 'observation_expired'])
 const REPLY_REVIEW_AGE = 60_000
+const FRIEND_REVIEW_AGE = 15_000
+const FRIEND_MODEL_BACKOFF = 120_000
+const FRIEND_ERROR_LIFETIME = 10 * 60_000
 const REPLY_REVIEW_LIFETIME = 24 * 60 * 60_000
 export const FRIEND_RECONNECT_WINDOW_MS = 3 * 60_000
 const replyOwnerValid = owner => plain(owner) && ['cwd', 'preset', 'workspace_key', 'agent_key']
@@ -34,15 +37,22 @@ const replyPendingValid = pending => plain(pending) && identifier(pending.sessio
 const replyReviewable = (scope, at) => {
   const event = scope?.current, input = event?.replyReview
   return Boolean(scope?.mode === 'open' && event?.origin === 'live' && input && !input.attempted &&
-    at >= input.at && at - input.at <= REPLY_REVIEW_LIFETIME &&
+    at >= input.at && at - input.at <= (input.retryAfterErrorAt === undefined ? REPLY_REVIEW_LIFETIME : FRIEND_ERROR_LIFETIME) &&
     (!event.decided || event.ticket?.verdict === 'reply') &&
     // Even a suppressed/partial send attempt is not proof that nothing left
     // this turn. Never turn a timeout, negative ack or old reservation into a
     // second external operation. Only turns with NO egress entries qualify.
     !scope.deliveries.some(item => item.revision === scope.revision))
 }
-const replyReviewReady = (scope, at) => replyReviewable(scope, at) &&
-  (scope.current.replyReview.recoveredFromHistory === true || at - scope.current.replyReview.at >= REPLY_REVIEW_AGE)
+function replyReviewReady(key, scope, at) {
+  if (!replyReviewable(scope, at)) return false
+  const { replyReview, controlAllowed } = scope.current
+  if (replyReview.retryAfterErrorAt !== undefined) return at >= replyReview.retryAfterErrorAt
+  // Only ordinary private receipts have the shorter wait. The bridge still
+  // needs an idle conversation, an exact owner and no outbound attempt.
+  const age = key.startsWith('private:') && controlAllowed === false ? FRIEND_REVIEW_AGE : REPLY_REVIEW_AGE
+  return replyReview.recoveredFromHistory === true || at - replyReview.at >= age
+}
 
 /** Owner-selected daily rest, independent of the host/browser timezone. */
 export function autonomousRestState(at = Date.now()) {
@@ -156,6 +166,10 @@ function validateState(state) {
           !current.replyReview.text.trim() || current.replyReview.text.length > 32_000 ||
           !Number.isSafeInteger(current.replyReview.at) || current.replyReview.at < 0 ||
           (current.replyReview.recoveredFromHistory !== undefined && current.replyReview.recoveredFromHistory !== true) ||
+          (current.replyReview.retryAfterErrorAt !== undefined && (
+            !Number.isSafeInteger(current.replyReview.retryAfterErrorAt) || current.controlAllowed || !current.quoted ||
+            current.replyReview.retryAfterErrorAt < current.replyReview.at + FRIEND_MODEL_BACKOFF ||
+            current.replyReview.retryAfterErrorAt > current.replyReview.at + FRIEND_ERROR_LIFETIME)) ||
           typeof current.replyReview.attempted !== 'boolean' || (current.replyReview.nativePending !== undefined &&
             !replyPendingValid(current.replyReview.nativePending)))) throw new PolicyStateError('Corrupt reply review evidence')
       if (current.ticket !== null && (!plain(current.ticket) || !identifier(current.ticket.id) ||
@@ -735,6 +749,31 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
     return { allowed: true, reason: 'permitted', revision: current.revision }
   }
 
+  // An unstarted claim may be released. After a model error only an
+  // unanswered ordinary private review can get ONE delayed opportunity.
+  function restoreReview({ scope, expectedRevision, messageId, owner } = {}, failed = false) {
+    canonicalScope(scope)
+    if (!replyOwnerValid(owner) || !identifier(messageId) || !Number.isSafeInteger(expectedRevision)) {
+      throw new PolicyStateError('Exact reply review claim required')
+    }
+    return transaction(state => {
+      const current = scopeState(state, scope), event = current?.current
+      if (current?.revision !== expectedRevision || event?.messageId !== messageId ||
+          event.origin !== 'live' || event.controlAllowed || !event.quoted || event.decided || event.ticket ||
+          event.replyReview?.attempted !== true || !replyOwnerSame(owner, event.replyReview.owner) ||
+          current.deliveries.some(item => item.revision === expectedRevision)) return false
+      if (failed) {
+        const input = event.replyReview, at = now()
+        if (current.mode !== 'open' || scope !== 'private:' + event.sender || input.retryAfterErrorAt !== undefined ||
+            at < input.at || at + FRIEND_MODEL_BACKOFF > input.at + FRIEND_ERROR_LIFETIME ||
+            current.deliveries.some(item => item.at >= input.at || item.status === 'reserved')) return false
+        input.retryAfterErrorAt = at + FRIEND_MODEL_BACKOFF
+      }
+      event.replyReview.attempted = false
+      return true
+    })
+  }
+
   return {
     async proactiveStatus(scope) {
       canonicalScope(scope)
@@ -791,6 +830,7 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
         if (previous) {
           if (previous.attempted || previous.text !== previousText || !replyOwnerSame(owner, previous.owner)) return false
           evidence.at = previous.at
+          if (previous.retryAfterErrorAt !== undefined) evidence.retryAfterErrorAt = previous.retryAfterErrorAt
           if (!nativePending && previous.nativePending) evidence.nativePending = previous.nativePending
         }
         current.current.replyReview = evidence
@@ -828,7 +868,8 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
         const existing = scopeState(state, scope), at = now()
         if ((!existing && expectedRevision !== 0) ||
             (existing && (existing.revision !== expectedRevision || existing.mode !== 'open')) ||
-            replyReviewable(existing, at) || latest.at > at || reconnectedAt > at ||
+            (replyReviewable(existing, at) && existing.current.replyReview.retryAfterErrorAt === undefined) ||
+            latest.at > at || reconnectedAt > at ||
             at - reconnectedAt > FRIEND_RECONNECT_WINDOW_MS || batch[0].at < reconnectedAt - FRIEND_RECONNECT_WINDOW_MS ||
             existing?.seen.some(item => Number.isSafeInteger(item.at) && item.at >= batch[0].at ||
               batch.some(receipt => item.messageId === receipt.messageId)) ||
@@ -852,14 +893,15 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
     async replyReviewCandidates() {
       return inspect((state, candidates = Object.keys(state.scopes)) => {
         const at = now()
-        return Array.from(candidates, scope => [scope, state.scopes[scope]]).filter(([, value]) => replyReviewReady(value, at))
+        return Array.from(candidates, scope => [scope, state.scopes[scope]]).filter(([key, value]) => replyReviewReady(key, value, at))
           .map(([scope, value]) => ({ scope, revision: value.revision, messageId: value.current.messageId,
-            sender: value.current.sender, owner: clone(value.current.replyReview.owner), at: value.current.replyReview.at }))
+            sender: value.current.sender, owner: clone(value.current.replyReview.owner), at: value.current.replyReview.at,
+            ...(value.current.replyReview.retryAfterErrorAt !== undefined && { afterModelError: true }) }))
           .sort((a, b) => a.at - b.at)
       })
     },
 
-    /** One fresh decision about a confirmed unsent receipt. The original live
+    /** One atomic claim about a confirmed unsent receipt. The original live
      * message remains in native history; its control/administrator authority is
      * NOT replayed. The transaction invalidates any old reply ticket. */
     async claimReplyReview({ scope, expectedRevision, messageId, owner, canClaim } = {}) {
@@ -868,7 +910,7 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
       return transaction(state => {
         const current = scopeState(state, scope)
         if (!current || current.revision !== expectedRevision || current.current?.messageId !== messageId ||
-            !replyReviewReady(current, now()) ||
+            !replyReviewReady(scope, current, now()) ||
             !replyOwnerSame(owner, current.current.replyReview.owner) || canClaim(clone(current.current.replyReview)) !== true) return { accepted: false }
         if (!Number.isSafeInteger(current.revision + 1)) throw new PolicyStateError('Revision exhausted')
         const previous = current.current, evidence = { ...previous.replyReview, attempted: true }
@@ -881,22 +923,8 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
       })
     },
 
-    /** Release a review the bridge proves never reached the model or transport. */
-    async releaseUnqueuedReplyReview({ scope, expectedRevision, messageId, owner } = {}) {
-      canonicalScope(scope)
-      if (!replyOwnerValid(owner) || !identifier(messageId) || !Number.isSafeInteger(expectedRevision)) {
-        throw new PolicyStateError('Exact reply review claim required')
-      }
-      return transaction(state => {
-        const current = scopeState(state, scope), event = current?.current
-        if (current?.revision !== expectedRevision || event?.messageId !== messageId ||
-            event.origin !== 'live' || event.controlAllowed || !event.quoted || event.decided || event.ticket ||
-            event.replyReview?.attempted !== true || !replyOwnerSame(owner, event.replyReview.owner) ||
-            current.deliveries.some(item => item.revision === expectedRevision)) return false
-        event.replyReview.attempted = false
-        return true
-      })
-    },
+    async releaseUnqueuedReplyReview(request) { return restoreReview(request) },
+    async deferFailedFriendReview(request) { return restoreReview(request, true) },
 
     /** Trusted evidence pump only; never impersonates a live QQ user. An
      * undecided observation may be redriven after a crashed/aborted turn. A

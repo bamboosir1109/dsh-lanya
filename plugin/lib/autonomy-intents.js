@@ -398,6 +398,18 @@ export class AutonomyPlanner {
     finally { clearTimeout(timer) }
   }
   rows(value) { if (!Array.isArray(value) || value.length > 20000) throw new Error('Invalid bounded relationship list'); return value }
+  async friendRows() {
+    const rows = this.rows(await this.readAction('get_friend_list', {}))
+    if (this.adapter.backendGuard?.selection?.().provider !== 'snowluma') return rows
+    // SnowLuma appends three file-transfer endpoints to its roster. Match
+    // the whole synthetic record, never a person's nickname on its own.
+    const devices = ['我的电脑', '我的手机', '我的Pad']
+    return rows.filter(row => {
+      const index = Number(row?.user_id) - 0x7e000001
+      const name = Number.isInteger(index) && devices[index]
+      return !name || row.nickname !== name || row.remark !== name || Object.keys(row).length !== 3
+    })
+  }
   cache(map, key, value, max = 256) { while (map.size >= max) map.delete(map.keys().next().value); map.set(key, value); return key }
   async socialCandidates(args, exec) {
     if (!plain(args) || Object.keys(args).some(key => !['action', 'group_ref', 'limit'].includes(key)) || !['friends', 'groups', 'members'].includes(args.action)) throw new Error('Invalid candidate action')
@@ -426,7 +438,7 @@ export class AutonomyPlanner {
         rows = this.rows(await this.readAction('get_group_member_list', { group_id: group }))
         const recent = new Map(this.store.sightings(b.owner, 'group:' + group).map(row => [row.member_id, row]))
         rows = rows.map(row => ({ ...row, sighting: recent.get(peerId(row.user_id)) })).sort((a, c) => (c.sighting?.last_seen_at || 0) - (a.sighting?.last_seen_at || 0))
-      } else rows = this.rows(await this.readAction('get_friend_list', {}))
+      } else rows = await this.friendRows()
       for (const row of rows) {
         const peer = peerId(row.user_id)
         if (!peer || peer === self || 'private:' + peer === b.scope) continue
@@ -460,7 +472,7 @@ export class AutonomyPlanner {
     const state = await this.adapter.policy.snapshot(request.event.scope)
     if (state?.mode === 'silent' || state?.deliveries?.some(entry => entry.status === 'unknown' || entry.status === 'reserved' && entry.ticketId !== ticketId)) throw new Error('Recipient is silent or has an unresolved delivery')
     if (request.recipient.relation === 'friend') {
-      if (!this.rows(await this.readAction('get_friend_list', {})).some(row => peerId(row.user_id) === peer)) throw new Error('Friend relationship no longer verified')
+      if (!(await this.friendRows()).some(row => peerId(row.user_id) === peer)) throw new Error('Friend relationship no longer verified')
     } else {
       if (!group || !this.groupAllowed(group) || !this.store.sighting(request.source_owner, 'group:' + group, peer)) throw new Error('Recent known group relationship unavailable')
       if (!this.rows(await this.readAction('get_group_list', {})).some(row => peerId(row.group_id) === group)) throw new Error('Shared group unavailable')

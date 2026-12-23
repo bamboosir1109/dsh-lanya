@@ -67,7 +67,7 @@ class PackageTests(unittest.TestCase):
             "plugin/lib/decision-policy.js", "plugin/lib/onebot-policy-adapter.js",
             "plugin/lib/observation-queue.js", "plugin/lib/observation-producer.js",
             "plugin/lib/qq-inbox-recovery.js", "scripts/patch_onebot_live_inbox.py",
-            "tests/test_onebot_live_inbox.mjs", "tests/test_patch_onebot_live_inbox.py",
+            "tests/test_onebot_live_inbox.mjs", "tests/friend_inbox.mjs", "tests/test_patch_onebot_live_inbox.py",
             "tests/test_qq_inbox_recovery.mjs", "tests/sdk_inbox.mjs",
             "scripts/androidd.py", "scripts/android_panel.py", "scripts/memory_context.py",
             "scripts/panel_activity.py", "scripts/panel_record_files.py",

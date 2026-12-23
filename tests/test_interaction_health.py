@@ -10,6 +10,63 @@ module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 
 
 class InteractionHealthTests(unittest.TestCase):
+    def test_online_history_recovery_counts_the_tail_without_inventing_live_latency(self):
+        def row(key, phase, at, **more):
+            return dict(schema='qq-interaction/v1', scope='a'*16, input=key*24, phase=phase, at=at, **more)
+        rows = [
+            row('1', 'friend_history_check', 8000, checked=3, failed=1, roster_ok=True, private='discard-me'),
+            row('2', 'friend_history_staged', 6100, reason='online_gap', operator=False, batch_input='3'*24),
+            row('3', 'friend_history_staged', 6100, reason='online_gap', operator=False),
+            row('3', 'queued', 6200), row('3', 'reply_review_deferred', 6400, reason='model_error_backoff'),
+            row('3', 'decision', 7100, verdict='reply'),
+            row('3', 'delivery', 7300, status='sent'),
+            row('3', 'received', 7500, reason='private_direct', operator=False), row('3', 'not_admitted', 7501),
+            row('4', 'received', 7300, reason='private_direct', operator=False),
+            row('4', 'preparation_failed', 7400), row('4', 'not_admitted', 7500),
+            row('5', 'friend_history_check', 8500, checked=6, failed=1, roster_ok=True),
+        ]
+        result = module.summarize(b'\n'.join(json.dumps(r).encode() for r in rows), 9000)
+        self.assertEqual(result['invalid_records'], 1)
+        self.assertEqual(result['input_count'], 3)
+        lane = result['channels']['friend']
+        self.assertEqual(lane['check'], dict(at=8000, checked=3, failed=1, roster_ok=True))
+        self.assertEqual(lane['counts'], dict(coalesced=1, transport_accepted=1, preparation_failed=1))
+        self.assertEqual(lane['recovered'], 2)
+        self.assertEqual(lane['error_deferrals'], 1)
+        self.assertEqual(lane['accepted']['samples'], 0)
+        self.assertIsNone(lane['latest'])
+        self.assertNotIn('discard-me', json.dumps(result))
+
+    def test_online_history_links_reply_to_the_missing_batch_not_old_handoffs(self):
+        scope = 'private:101'
+        digest = lambda s: hashlib.sha256(s.encode()).hexdigest()
+        key = lambda n: digest(scope + '\0' + str(n))[:24]
+        def event(n, phase, at, **extra):
+            return dict(schema='qq-interaction/v1', phase=phase, scope=digest(scope)[:16],
+                        input=key(n), at=at, **extra)
+        log = [event(2, 'reply_handoff', 1000, prior_input=key(1)),
+               event(3, 'reply_handoff', 2000, prior_input=key(1)),
+               event(4, 'friend_history_staged', 6300, reason='online_gap', batch_input=key(5)),
+               event(5, 'friend_history_staged', 6300, reason='online_gap'),
+               event(5, 'delivery', 7000, status='sent', output=key(6))]
+        rows = [dict(time=6, message_type='private', sub_type='friend', sender={'user_id':101}, message_id=n)
+                for n in (4, 5)] + [dict(time=7, message_type='private', sub_type='friend', sender={'user_id':999},
+                                        target_id=101, message_id=6)]
+        result = module.compare_friend_ingress([scope], [b'\n'.join(json.dumps(r).encode() for r in log)],
+                        account='999', since_ms=5000, now_ms=9000, history=lambda _: rows)
+        self.assertEqual(result['status'], 'ok')
+        self.assertEqual(result['counts']['staged_while_online'], 2)
+        self.assertEqual(result['counts']['friend_inputs_with_reply_in_history'], 1)
+        self.assertEqual(result['counts']['friend_inputs_in_batch_with_reply_in_history'], 1)
+
+    def test_transfer_devices_require_both_their_reserved_code_and_exact_descriptor(self):
+        for i, name in enumerate(('我的电脑', '我的手机', '我的Pad'), start=0x7e000001):
+            row = dict(user_id=i, nickname=name, remark=name)
+            self.assertTrue(module._dataline_device(row))
+            self.assertFalse(module._dataline_device(dict(row, user_id=103)))
+            self.assertFalse(module._dataline_device(dict(row, remark='different')))
+            self.assertFalse(module._dataline_device(dict(row, category_id=1)))
+
     def test_friend_ingress_comparison_counts_missing_events_and_keeps_bodies_private(self):
         scope = 'private:101'
         digest = lambda text: hashlib.sha256(text.encode()).hexdigest()

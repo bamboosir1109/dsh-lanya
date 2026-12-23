@@ -1,6 +1,7 @@
 /** Actual incrementally patched bridge and adapter. SDK durable queue and
  * transport/provider boundaries are explicit inert seams; no platform calls. */
 import test from 'node:test'
+import { registerFriendCases } from './friend_inbox.mjs'
 import { registerComputerCases } from './computer_inbox.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -184,6 +185,7 @@ test('assembled bridge persists private admission on the pinned volume and times
 })
 
 registerComputerCases(fixture, repo)
+registerFriendCases(fixture, backendFixture, nativeDriverFixture, driverSettled)
 
 async function prepareMissedReply(t) {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy
@@ -567,7 +569,8 @@ test('protocol context follows the actual claim and never accumulates in queued 
   assert.match(first, /no QQ sending or silence-control authority/)
   assert.match(first, /看完对方发来的图，有话就直接回。除非对方明确要求收藏、标注或处理文件/)
   assert.match(first, /可收藏的图留给后台采集/)
-  assert.match(first, /群聊先分清谁在说、在对谁说/)
+  assert.match(first, /对方在私聊里直接找你/)
+  assert.doesNotMatch(first, /群聊先分清谁在说、在对谁说/)
   const admitted = await h.preStep()
   assert.equal(admitted.kind, 'enter')
   const contexts = admitted.messages.filter(message => message.source?.kind === 'plugin:dsh-lanya-turn-context')
@@ -2253,6 +2256,9 @@ test('preparing administrator context cannot give a later group member control a
   await h.receive('current member follow-up',{message_type:'group',group_id:303,user_id:202})
   assert.match(h.pending[0].content[0].text,/earlier administrator/)
   h.start();assert.equal((await h.preStep()).kind,'enter');assert.equal(h.chat.activeTurnRole,'member')
+  const guidance = h.bridge.lanyaPolicy.nativeCapabilityContext(h.agent)
+  assert.match(guidance, /群聊先分清谁在说、在对谁说/)
+  assert.doesNotMatch(guidance, /对方在私聊里直接找你/)
   assert.equal((await h.decide('silence',{control_update:true})).reason,'unauthorized_control')
   gate.resolve();await old;await h.end()
 })

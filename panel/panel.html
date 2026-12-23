@@ -2581,13 +2581,22 @@ function renderReplyTimes(report){
   const info=data[current], counts=info?.counts || {}, last=info?.latest;
   if(!info){ make(detail,'p','这个时段没有可统计的直接来信。','reply-help'); return; }
   const outcomes=[
-    ['transport_accepted','已受理'],['decided_quiet','明确静默'],['coalesced','连发合并'],['handed_off','转下一轮'],
+    ['transport_accepted','已受理'],['decided_quiet','选择安静'],['coalesced','连发合并'],['handed_off','转下一轮'],
     ['delivery_uncertain','结果未知'],['partial_transport','部分受理'],['delivery_suppressed','已拦截'],
-    ['blocked','处理受阻'],['delivery_refused','发送被拒'],['ended_without_confirmed_transport','结束未确认'],
+    ['not_admitted','未进入会话'],['friend_history_staged','等待补查'],['blocked','处理受阻'],['delivery_refused','发送被拒'],['ended_without_confirmed_transport','结束未确认'],
     ['superseded_turn','由新消息接替'],['preparation_failed','准备失败'],['active','处理中'],['pending','排队中'],['preparing','准备中']
   ];
   const labels=outcomes.filter(([k])=>counts[k]).map(([k,label])=>label+' '+counts[k]);
   if(labels.length) make(detail,'p',labels.join('　·　'),'reply-help');
+  if(current==='friend' && info.check){
+    const check=info.check, late=report.until_ms-check.at>120000;
+    const note=!check.roster_ok?'本轮无法核对好友列表':check.failed?'有 '+check.failed+' 个会话暂时读不到':'';
+    const parts=['最近巡检 '+clock(check.at), '本轮核对 '+check.checked+' 个会话',note,
+      late?'超过两分钟没有巡检记录':''];
+    make(detail,'p',parts.filter(Boolean).join(' · '),note || late?'reply-alert':'reply-help');
+  }
+  if(current==='friend' && info.recovered) make(detail,'p','近 24 小时从在线历史补收 '+info.recovered+' 条，交给模型判断是否需要回答。','reply-help');
+  if(current==='friend' && info.error_deferrals) make(detail,'p','近 24 小时有 '+info.error_deferrals+' 条因模型报错安排过延后复查。','reply-help');
   if(info.long_open) make(detail,'p','有 '+info.long_open+' 条超过 30 秒没有新进展，需核对。','reply-alert');
   if(!last) return;
   const device={browser:'网页活动中',android:'安卓活动中',desktop:'使用画板时',notice:'提醒处理中'}[last.device];

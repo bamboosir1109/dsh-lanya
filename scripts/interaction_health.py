@@ -19,7 +19,8 @@ PHASES = {'received', 'not_admitted', 'preparation_failed', 'admitted', 'admissi
           'superseded_preparation', 'queued', 'claimed', 'step_ready', 'decision', 'turn_end', 'delivery', 'delivery_refused', 'blocked',
           'group_listening', 'group_buffer_wait', 'group_buffer_ready', 'reply_review_queued', 'friend_history_staged',
           'group_history_staged', 'account_publication', 'intake_compaction', 'reply_handoff',
-          'budget_reserve_retry', 'reply_review_deferred', 'activity_start', 'activity_cancel', 'activity_end'}
+          'budget_reserve_retry', 'reply_review_deferred', 'activity_start', 'activity_cancel', 'activity_end',
+          'friend_history_check'}
 TRANSPORT_FAILURES = ('backend_rejected', 'connection_unavailable', 'ack_timeout', 'unclassified')
 INTAKE_PARTS = ('bridge_prepare', 'admission_wait', 'context_prepare', 'policy_record')
 POLICY_PARTS = ('queue', 'owner', 'lock', 'prepare', 'save')
@@ -75,6 +76,13 @@ def _replaced_input(row, key):
     return None
 
 
+def _history_batch(row, key):
+    value = row.get('batch_input')
+    if not isinstance(value, str) or value == key[1] or not re.fullmatch('[a-f0-9]{24}', value):
+        raise ValueError('invalid_friend_history_batch')
+    return key[0], value
+
+
 def _handoff_input(row, key):
     value = row.get('prior_input')
     if not isinstance(value, str) or value == key[1] or not re.fullmatch('[a-f0-9]{24}', value):
@@ -113,6 +121,11 @@ def summarize(raw, now_ms, since_ms=None):
         raise ValueError('diagnostic_log_too_large')
     inputs = {}; invalid = 0; pending = {}; claimed = set(); coalesced = set(); missing_parents = 0
     handoffs, tools, matrix, channels = {}, {}, {}, {}
+    friend_check = None
+
+    def lane_stats(lane):
+        return channels.setdefault(lane, dict(counts=collections.Counter(), samples=[], long_open=0, latest=None))
+
     for line in raw.splitlines():
         try:
             row = json.loads(line)
@@ -122,6 +135,15 @@ def summarize(raw, now_ms, since_ms=None):
                     or type(row.get('at')) is not int or row['at'] <= 0):
                 raise ValueError('invalid_record')
             key = (row['scope'], row['input'])
+            if row['phase'] == 'friend_history_check':
+                checked, failed = row.get('checked'), row.get('failed')
+                if (type(checked) is not int or type(failed) is not int or checked < 0 or failed < 0
+                        or checked + failed > 5 or type(row.get('roster_ok')) is not bool):
+                    raise ValueError('invalid_friend_check')
+                if ((since_ms is None or row['at'] >= since_ms) and row['at'] <= now_ms and
+                        (not friend_check or row['at'] > friend_check['at'])):
+                    friend_check = dict(at=row['at'], checked=checked, failed=failed, roster_ok=row['roster_ok'])
+                continue
             if row['phase'].startswith('activity_'):
                 device = row.get('device')
                 if device not in ('android', 'browser', 'desktop', 'notice'):
@@ -133,6 +155,9 @@ def summarize(raw, now_ms, since_ms=None):
                     if type(elapsed) is int and 0 <= elapsed <= 300000:
                         tracker['cancel_at' if row['phase']=='activity_cancel' else 'tool_wait'].append(elapsed)
                 continue
+            if row['phase'] == 'friend_history_staged' and 'batch_input' in row:
+                _history_batch(row, key)
+                coalesced.add(key)
             if row['phase'] == 'reply_handoff':
                 prior = _handoff_input(row, key)
                 handoffs[prior] = max(row['at'], handoffs.get(prior, 0))
@@ -184,7 +209,7 @@ def summarize(raw, now_ms, since_ms=None):
                   'delivery_refused' if 'delivery_refused' in phases else
                   'preparation_failed' if 'preparation_failed' in phases else
                   'group_listening' if 'group_listening' in phases and not phases.intersection({'admitted', 'queued', 'claimed'}) else
-                  'not_admitted' if 'not_admitted' in phases and not phases.intersection({'admitted', 'queued', 'claimed'}) else
+                  'not_admitted' if 'not_admitted' in phases and not phases.intersection({'admitted', 'queued', 'claimed', 'friend_history_staged'}) else
                   'superseded_preparation' if 'superseded_preparation' in phases else
                   'ended_without_confirmed_transport' if 'turn_end' in phases else
                   'active' if 'claimed' in phases else 'pending' if 'queued' in phases else
@@ -211,6 +236,26 @@ def summarize(raw, now_ms, since_ms=None):
                     and (since_ms is None or event['at'] >= since_ms)):
                 group['compaction_ms'].append(duration)
         admitted = next((e for e in events if e['phase'] == 'admitted'), None)
+        # A missed event can be visible on the server without passing live
+        # admission. Count it, without inventing a latency sample.
+        recovered = next((e for e in events if e['phase'] == 'friend_history_staged'
+                          and e.get('reason') == 'online_gap' and e.get('operator') is False), None)
+        if recovered and (since_ms is None or recovered['at'] >= since_ms):
+            lane = lane_stats('friend')
+            lane['recovered'] = lane.get('recovered', 0) + 1
+        if any(e['phase'] == 'reply_review_deferred' and e.get('reason') == 'model_error_backoff'
+               and (since_ms is None or e['at'] >= since_ms) for e in events):
+            lane = lane_stats('friend')
+            lane['error_deferrals'] = lane.get('error_deferrals', 0) + 1
+        if not admitted:
+            direct = next((e for e in events if e['phase'] == 'received' and
+                           e.get('reason') == 'private_direct' and type(e.get('operator')) is bool), None)
+            source = recovered or direct
+            if source and (since_ms is None or source['at'] >= since_ms):
+                lane = lane_stats('owner' if source['operator'] else 'friend')
+                lane['counts'][status] += 1
+                if status in ('pending', 'active', 'preparing') and now_ms - last > 30000:
+                    lane['long_open'] += 1
         if admitted and received and (since_ms is None or min(received) >= since_ms):
             entry = next(e for e in events if e['phase'] == 'received')
             lane = ('direct_at' if admitted.get('direct_at') is True else
@@ -235,7 +280,7 @@ def summarize(raw, now_ms, since_ms=None):
                     intake = dict(backend_wait=backend, **{name:parts[name + '_ms'] for name in INTAKE_PARTS})
             if lane and device in ('idle','browser','android','desktop','notice'):
                 bucket = matrix.setdefault(device, {}).setdefault(lane, dict(counts=collections.Counter(), samples=[]))
-                channel = channels.setdefault(lane, dict(counts=collections.Counter(), samples=[], long_open=0, latest=None))
+                channel = lane_stats(lane)
                 bucket['counts'][status] += 1
                 channel['counts'][status] += 1
                 if status in ('pending', 'active', 'preparing') and now_ms - last > 30000:
@@ -247,6 +292,8 @@ def summarize(raw, now_ms, since_ms=None):
                     if (entry['at'] <= admitted['at'] <= min(accepted) <= now_ms
                             and (not channel['latest'] or entry['at'] > channel['latest']['received_at'])):
                         channel['latest'] = _reply_sample(events, entry, admitted, min(accepted), device, intake)
+    if friend_check:
+        lane_stats('friend')['check'] = friend_check
     for channel in channels.values():
         stats = _latency_stats(channel.pop('samples'))
         if stats['samples'] < 20:
@@ -308,7 +355,7 @@ def compare_friend_ingress(scopes, raw, *, account, since_ms, now_ms, history, f
     # Check never-mapped friends first. Missing inbound delivery may be the
     # reason there is no mapping in the first place.
     peers = sorted(mapped) if verified is None else sorted(verified - mapped) + sorted(verified & mapped)
-    received, staged, acknowledged = set(), set(), set()
+    received, staged, online, acknowledged = set(), set(), set(), set()
     acknowledged_outputs = collections.defaultdict(set)
     replacements = []
     partial_log = False
@@ -323,10 +370,17 @@ def compare_friend_ingress(scopes, raw, *, account, since_ms, now_ms, history, f
                         or not re.fullmatch(r'[a-f0-9]{16}', row.get('scope', ''))
                         or not re.fullmatch(r'[a-f0-9]{24}', row.get('input', ''))):
                     raise ValueError('invalid_record')
+                # A handoff from weeks ago must not mark today's evidence
+                # ambiguous. Invalid log rows still limit coverage.
+                if row['at'] < since_ms or row['at'] > now_ms:
+                    continue
                 if row.get('phase') == 'received':
                     received.add((row['scope'], row['input']))
                 elif row.get('phase') == 'friend_history_staged':
-                    staged.add((row['scope'], row['input']))
+                    key = row['scope'], row['input']
+                    (online if row.get('reason') == 'online_gap' else staged).add(key)
+                    if 'batch_input' in row:
+                        replacements.append((key, _history_batch(row, key)))
                 elif row.get('phase') == 'delivery' and row.get('status') == 'sent':
                     key = row['scope'], row['input']
                     if 'output' in row:
@@ -424,7 +478,8 @@ def compare_friend_ingress(scopes, raw, *, account, since_ms, now_ms, history, f
             summary['friend_inputs'] += 1
             key = (scope_key, input_key)
             incoming.add(key)
-            outcome = ('matched_ingress' if key in received else 'staged_after_reconnect' if key in staged
+            outcome = ('staged_while_online' if key in online else 'matched_ingress' if key in received
+                       else 'staged_after_reconnect' if key in staged
                        else 'without_ingress_evidence')
             summary[outcome] += 1
         for key in incoming:
@@ -454,6 +509,14 @@ def compare_friend_ingress(scopes, raw, *, account, since_ms, now_ms, history, f
                          'without_session_sampled': min(len(verified - mapped), 32) if verified is not None else None},
             'partial_log': partial_log, 'counts': dict(totals), 'read_only': True,
             'reply_evidence': 'exact_outbound_id_in_friend_history'}
+
+
+def _dataline_device(row):
+    # SnowLuma appends file-transfer devices. Never exclude by nickname alone.
+    for code, name in enumerate(('我的电脑', '我的手机', '我的Pad'), start=0x7e000001):
+        if str(row.get('user_id')) == str(code):
+            return set(row) == {'user_id', 'nickname', 'remark'} and row['nickname'] == row['remark'] == name
+    return False
 
 
 def audit_friend_ingress(path, mapping_path, since_ms, now_ms):
@@ -497,7 +560,8 @@ def audit_friend_ingress(path, mapping_path, since_ms, now_ms):
         if isinstance(friends, list) and all(isinstance(row, dict) and
                 re.fullmatch(r'[1-9][0-9]{0,15}', str(row.get('user_id'))) and
                 int(row['user_id']) <= 2**53 - 1 for row in friends):
-            friend_ids = {str(row['user_id']) for row in friends}
+            friend_ids = {str(row['user_id']) for row in friends
+                          if connection.provider != 'snowluma' or not _dataline_device(row)}
     except BackendError:
         pass
 

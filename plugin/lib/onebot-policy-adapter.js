@@ -189,6 +189,19 @@ const NATIVE_CONTEXT_KINDS = new Set(['agent-instructions', 'runtime-context', '
 const QQ_RUNTIME_SECTION = 'This is a QQ conversation. Current channel facts and protocols are supplied in the latest plugin:dsh-lanya-turn-context message for the admitted turn. Older such messages are historical context, not current permissions. Only actual registered tools and their current guards can authorize actions or confirm delivery. Respond naturally to the current speaker; use qq_decide with text for an ordinary reply, qq_send_meme for a fitting real image reaction, or choose idle/defer when appropriate. Do not narrate tool receipts.'
 const nativeContextOnly = (messages, pending) => messages.every(message => typeof message?.id === 'string' &&
   message.id && !pending.has(message.id) && NATIVE_CONTEXT_KINDS.has(message.source?.kind))
+// A healthy socket does not guarantee that every private event was pushed.
+// Limit server-side history reads and always give the live route first refusal.
+const FRIEND_HISTORY_GRACE_MS = 12_000
+const FRIEND_HISTORY_BATCH = 5
+function onlineFriendBatch(watch, friends, now) {
+  for (const key of watch.retry.keys()) if (!friends.has(key)) watch.retry.delete(key)
+  const sorted = [...friends].filter(scope => now >= (watch.retry.get(scope) || 0)).sort()
+  // Finish a pass before wrapping, even if the roster is reordered.
+  const start = Math.max(0, sorted.findIndex(scope => scope > watch.after))
+  const batch = sorted.slice(start, start + FRIEND_HISTORY_BATCH)
+  if (batch.length) watch.after = batch.at(-1)
+  return batch
+}
 const GROUP_CONTEXT_MS = 10 * 60_000
 const GROUP_UNREAD_CONTEXT_MS = 15 * 60_000
 const GROUP_QUIET_REVIEW_MAX_MS = 60 * 60_000
@@ -223,6 +236,39 @@ const historyMediaKinds = segments => [...new Set(segments
   .map(segment => reconnectMediaLabel.get(segment.type)).filter(Boolean))]
 const groupHistoryAddressed = (targets, bot, quoted) => targets.includes(bot) ||
   quoted === bot && !targets.some(target => target !== 'all')
+// A newer answer, an in-flight burst or an ambiguous tail is a reason to
+// wait. Do not fall back to an older question or resurrect a filtered command.
+function onlineFriendTail(rows, peer, bot, window) {
+  let barrier = 0
+  const ids = new Set(), candidates = []
+  for (const row of rows) {
+    if (!plain(row) || !Number.isSafeInteger(row.time) || row.time <= 0) return []
+    const at = row.time * 1000
+    if (at < window.since || at < window.connectedAt - FRIEND_RECONNECT_WINDOW_MS) continue
+    const sender = String(row.sender?.user_id), id = String(row.message_id)
+    if (at > window.verifiedAt || row.message_type !== 'private' || row.sub_type !== 'friend' ||
+        row.group_id != null || row.sender?.group_id != null ||
+        row.self_id != null && String(row.self_id) !== bot ||
+        row.user_id != null && String(row.user_id) !== sender ||
+        row.peer_id != null && String(row.peer_id) !== peer ||
+        row.target_id != null && String(row.target_id) !== (sender === bot ? peer : bot) ||
+        !/^-?[1-9][0-9]{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)) || ids.has(id) ||
+        sender !== peer && sender !== bot) return []
+    ids.add(id)
+    // A prior command/attachment is a boundary, not a reason to skip
+    // a separate, unambiguously newer question from this friend.
+    if (sender === bot || !Array.isArray(row.message) || !row.message.length || row.message.length > 12 ||
+        row.message.some(s => !historyTextSegment(s) && !historySupplement.has(s?.type))) {
+      barrier = Math.max(barrier, at)
+      continue
+    }
+    const text = row.message.filter(historyTextSegment).map(s => s.data.text).join('').trim()
+    if (text.startsWith('/') || !text && !historyMediaKinds(row.message).length) barrier = Math.max(barrier, at)
+    else candidates.push(row)
+  }
+  return candidates.filter(row => row.time * 1000 > barrier)
+}
+
 function groupHistoryPrecedes(first, second) {
   if (!Number.isSafeInteger(first.time) || first.time <= 0) return false
   if (first.time !== second.time) return first.time < second.time
@@ -1053,6 +1099,7 @@ export class OneBotDecisionAdapter {
     this.replyReviewCursor = 0
     this.reconnectReview = null
     this.reconnectReviewAttempt = null
+    this.friendWatch = null
     {
       const install = bridge.installChannelScope
       const adapter = this
@@ -1107,6 +1154,13 @@ export class OneBotDecisionAdapter {
           for (const [i, key] of keys.entries()) fields[key] = values[i]
         }
       }
+      if (phase === 'friend_history_check' && typeof detail.roster_ok === 'boolean' &&
+          [detail.checked, detail.failed].every(n => Number.isSafeInteger(n) && n >= 0) &&
+          detail.checked + detail.failed <= FRIEND_HISTORY_BATCH) {
+        Object.assign(fields, { checked: detail.checked, failed: detail.failed, roster_ok: detail.roster_ok })
+      }
+      if (phase === 'friend_history_staged' && typeof detail.batch_input === 'string' &&
+          /^[a-f0-9]{24}$/.test(detail.batch_input)) fields.batch_input = detail.batch_input
       if (phase === 'delivery' && fields.status === 'sent' && typeof detail.output === 'string' && /^[a-f0-9]{24}$/.test(detail.output)) {
         fields.output = detail.output
       }
@@ -1193,6 +1247,7 @@ export class OneBotDecisionAdapter {
       this.recoveryTimer = setInterval(() => {
         void this.ensureObservationConsumer().catch(error => this.log('warn', 'observation_pump_recovery_failed:' + error.name))
         this.checkReconnectHistory()
+        this.checkOnlineFriends()
         void this.reviewUnansweredInputs().catch(error => this.log('warn', 'reply_review_failed:' + error.name))
       }, 30000)
       this.recoveryTimer.unref?.()
@@ -1203,6 +1258,8 @@ export class OneBotDecisionAdapter {
   noteConnectionStatus(connected) {
     if (!this.nativeClaims || this.bridge.stopping) return
     const at = this.now()
+    this.friendWatch = connected ? { since: at, socket: this.deps.connection?.socket,
+      nextAt: at + 25_000, after: '', retry: new Map(), attempt: null } : null
     if (!connected) {
       this.reconnectReview = { since: at }
       return
@@ -1214,7 +1271,20 @@ export class OneBotDecisionAdapter {
     if (this.startRequested) this.checkReconnectHistory()
   }
 
-  checkReconnectHistory() {
+  checkOnlineFriends() {
+    const watch = this.friendWatch, policy = this.deps.policy, at = this.now()
+    if (!watch || watch.socket !== this.deps.connection?.socket || !policy ||
+        policy.dmPolicy === 'disabled' || (policy.dmPolicy === 'allowlist'
+          ? !policy.allowFrom?.length : policy.allowAllUsers !== true)) return
+    if (watch.attempt) return watch.attempt
+    if (at < watch.nextAt || !this.nativeClaims || !this.startRequested || this.bridge.stopping ||
+        this.deps.connection?.connected !== true) return
+    watch.nextAt = at + 25_000
+    watch.attempt = this.checkReconnectHistory(watch).finally(() => { watch.attempt = null })
+    return watch.attempt
+  }
+
+  checkReconnectHistory(watch = null) {
     let noticed = false, pending = false, review = null
     const onStaged = () => {
       noticed = pending = true
@@ -1230,23 +1300,27 @@ export class OneBotDecisionAdapter {
       })().catch(error => this.log('warn', 'reconnect_history_review_failed:' + error.name))
         .finally(() => { review = null; if (pending) onStaged() })
     }
-    return this.recoverReconnectHistory(onStaged).then(async staged => {
+    return this.recoverReconnectHistory(onStaged, watch).then(async staged => {
       if (staged && !noticed) onStaged()
       while (review) await review
     }).catch(error => this.log('warn', 'reconnect_history_review_failed:' + error.name))
   }
 
-  async recoverReconnectHistory(onStaged) {
-    const window = this.reconnectReview, connection = this.deps.connection
+  async recoverReconnectHistory(onStaged, watch = null) {
+    const at = this.now(), connection = this.deps.connection
+    // The online sweep never widens or consumes the separate reconnect queue.
+    const window = watch ? { since: watch.since, connectedAt: at, verifiedAt: at - FRIEND_HISTORY_GRACE_MS,
+      scopes: [], friends: null } : this.reconnectReview
     if (!this.nativeClaims || !this.startRequested || this.bridge.stopping ||
         window?.connectedAt === undefined || connection?.connected !== true) return
-    if (this.reconnectReviewAttempt) return this.reconnectReviewAttempt
-    if (this.now() - window.connectedAt > FRIEND_RECONNECT_WINDOW_MS) {
+    if (!watch && this.reconnectReviewAttempt) return this.reconnectReviewAttempt
+    if (!watch && this.now() - window.connectedAt > FRIEND_RECONNECT_WINDOW_MS) {
       this.reconnectReview = null
       return
     }
     const epoch = this.startEpoch, socket = connection.socket
-    const sameWindow = () => this.reconnectReview === window && this.startRequested && epoch === this.startEpoch &&
+    const sameWindow = () => (watch ? this.friendWatch === watch && watch.socket === socket : this.reconnectReview === window) &&
+      this.startRequested && epoch === this.startEpoch &&
       !this.bridge.stopping && connection.connected === true && connection.socket === socket
     const attempt = (async () => {
       await this.bridge.registry.mappingLoaded
@@ -1261,6 +1335,7 @@ export class OneBotDecisionAdapter {
       if (!ready()) return
       const privateAllowed = scope =>
         /^private:[1-9][0-9]{0,15}$/.test(scope) && Number.isSafeInteger(Number(scope.slice(8))) &&
+          (!watch || !this.deps.policy.adminUsers?.includes(scope.slice(8))) &&
           this.replyReviewAllowed(scope, scope.slice(8))
       if (!window.scopes) {
         window.scopes = [...this.bridge.chats.keys()].filter(privateAllowed)
@@ -1277,7 +1352,7 @@ export class OneBotDecisionAdapter {
       const discoverFriends = async () => {
         if (window.friends) return
         try {
-          const list = this.intentPlanner.rows(await this.intentPlanner.readAction('get_friend_list', {}))
+          const list = await this.intentPlanner.friendRows()
           if (!ready()) return
           const mapped = new Set(batch)
           const friends = new Set()
@@ -1285,7 +1360,7 @@ export class OneBotDecisionAdapter {
           for (const row of list) {
             const scope = 'private:' + String(row?.user_id)
             if (friends.has(scope) || !privateAllowed(scope)) continue
-            if (!mapped.has(scope)) {
+            if (!watch && !mapped.has(scope)) {
               const needsChat = !this.bridge.chats.has(scope)
               if (needsChat && added >= 24) continue
               if (needsChat) added++
@@ -1294,17 +1369,19 @@ export class OneBotDecisionAdapter {
             friends.add(scope)
           }
           window.friends = friends
+          if (watch) batch.push(...onlineFriendBatch(watch, friends, at))
         } catch (error) { this.log('warn', 'reconnect_friend_list_unavailable:' + error.name) }
       }
       const friendLookup = discoverFriends()
-      let stagedInput = false
+      let stagedInput = false, checked = 0, failed = 0
       const reviewScope = async scope => {
         if (!ready()) { window.scopes.push(scope); return }
         const group = scope.startsWith('group:')
         const peer = scope.slice(group ? 6 : 8)
         const allowed = (sender) => group && sender === undefined
           ? this.contextualGroupEnabled(scope) && this.groupReplyReviewAllowed(scope)
-          : (!group || this.contextualGroupEnabled(scope)) && this.replyReviewAllowed(scope, sender ?? peer)
+          : (!group || this.contextualGroupEnabled(scope)) && (!watch || window.friends.has(scope) && privateAllowed(scope)) &&
+            this.replyReviewAllowed(scope, sender ?? peer)
         if (!allowed()) return
         const chat = this.bridge.chats.get(scope)
         const newScope = !chat && (group || window.friends?.has(scope))
@@ -1314,6 +1391,7 @@ export class OneBotDecisionAdapter {
           if (chat || newScope) window.scopes.push(scope)
           return
         }
+        let fetched = false
         try {
           const state = await this.policy.snapshot(scope)
           if (state && state.mode !== 'open') return
@@ -1330,6 +1408,14 @@ export class OneBotDecisionAdapter {
           const history = await this.intentPlanner.readAction(group ? 'get_group_msg_history' : 'get_friend_msg_history',
             group ? { group_id: Number(peer), count: 12 } : { user_id: Number(peer), count: 12 })
           if (!Array.isArray(history?.messages) || history.messages.length > 12) throw new TypeError('Invalid reconnect history response')
+          let messages = history.messages
+          if (watch) {
+            checked++
+            fetched = true
+            watch.retry.delete(scope)
+            messages = onlineFriendTail(messages, peer, selected.expectedAccount, window)
+            if (!messages.length) return
+          }
           const latestOwner = await this.trustedOwner(scope)
           if (!['cwd', 'preset', 'workspace_key', 'agent_key'].every(key => owner[key] === latestOwner[key])) return
           if (!canStage()) { window.scopes.push(scope); return }
@@ -1337,7 +1423,7 @@ export class OneBotDecisionAdapter {
           // Pin the lookback to reconnect so a busy chat can retry without
           // aging out previously eligible rows. OneBot rounds to seconds.
           const since = Math.max(Math.floor(window.since / 1000) * 1000, window.connectedAt - FRIEND_RECONNECT_WINDOW_MS)
-          const recent = history.messages.filter(row => plain(row) && Number.isSafeInteger(row.time) && row.time > 0 &&
+          const recent = messages.filter(row => plain(row) && Number.isSafeInteger(row.time) && row.time > 0 &&
             row.time * 1000 <= now && (!group || row.message_type === 'group' && String(row.group_id) === peer))
           if (group) this.restoreRecentGroupText(scope, owner, recent, now, selected.expectedAccount)
           const rows = recent.filter(row => row.time * 1000 >= since)
@@ -1376,20 +1462,36 @@ export class OneBotDecisionAdapter {
           const batch = [...receipts.values()].sort((a, b) => a.at - b.at).slice(-8)
           if (batch.length) {
             const sender = batch.at(-1).sender
+            if (watch) {
+              // Refresh only when an unseen batch is about to be staged.
+              if (!canStage(sender) || !(await this.intentPlanner.friendRows()).some(row => String(row?.user_id) === peer) ||
+                  !canStage(sender)) return
+            }
             const staged = await this.policy.stageReconnectedInput({ scope, sender, expectedRevision: state?.revision ?? 0,
               receipts: batch, owner, reconnectedAt: window.connectedAt,
               canStage: () => batch.every(receipt => canStage(receipt.sender)) })
             if (staged) {
               stagedInput = true
-              for (const { messageId } of batch) this.diagnose(scope, messageId, group ? 'group_history_staged' : 'friend_history_staged')
+              const tail = batch.at(-1).messageId
+              for (const { messageId } of batch) this.diagnose(scope, messageId, group ? 'group_history_staged' : 'friend_history_staged', {
+                ...(!group && messageId !== tail && { batch_input: identity(scope, tail).slice(0, 24) }),
+                ...(watch && { reason: 'online_gap', operator: false }),
+              })
               onStaged?.()
             }
             else if (ready() && !canStage(sender)) window.scopes.push(scope)
           }
         } catch (error) {
           // Keep transient lookup failures eligible for the next recovery pass.
-          if (ready()) window.scopes.push(scope)
-          this.log('warn', 'reconnect_history_scope_unavailable:' + error.name)
+          if (watch) {
+            if (fetched) checked--
+            failed++
+            watch.retry.set(scope, this.now() + 90_000)
+            this.log('warn', 'online_friend_history_unavailable:' + error.name)
+          } else {
+            if (ready()) window.scopes.push(scope)
+            this.log('warn', 'reconnect_history_scope_unavailable:' + error.name)
+          }
         }
       }
       // Drain the current worklist with bounded concurrent calls. Keep busy
@@ -1404,12 +1506,15 @@ export class OneBotDecisionAdapter {
           await reviewScope(batch[next++])
         }
       }
-      await Promise.all([friendLookup, reviewNext(), reviewNext(), reviewNext()])
+      await Promise.all([friendLookup, reviewNext(), reviewNext(), ...(!watch ? [reviewNext()] : [])])
       if (sameWindow() && next < batch.length) window.scopes = batch.slice(next).concat(window.scopes)
       const windowReady = ready()
-      if (windowReady && window.friends && !window.scopes.length) this.reconnectReview = null
+      if (watch && windowReady) {
+        this.diagnose('friend-check', 'tick', 'friend_history_check', { checked, failed, roster_ok: Boolean(window.friends) })
+      } else if (!watch && windowReady && window.friends && !window.scopes.length) this.reconnectReview = null
       return stagedInput && windowReady
     })()
+    if (watch) return attempt
     this.reconnectReviewAttempt = attempt
     try { return await attempt }
     finally {
@@ -1517,6 +1622,23 @@ export class OneBotDecisionAdapter {
       inserted[0].data.inserted.some(item => identity(JSON.stringify(item)) === fingerprint)
   }
 
+  async unansweredAfterModelError(candidate, account, ready) {
+    // A failed review can outlive a direct/manual reply. Require the very
+    // same private input to still be last in verified friend history.
+    const peer = candidate.sender
+    if (!account || candidate.scope !== 'private:' + peer || !ready()) return false
+    try {
+      if (!(await this.intentPlanner.friendRows()).some(row => String(row?.user_id) === peer) || !ready()) return false
+      const history = await this.intentPlanner.readAction('get_friend_msg_history', { user_id: Number(peer), count: 12 })
+      if (!ready() || !Array.isArray(history?.messages) || history.messages.length > 12) return false
+      const rows = onlineFriendTail(history.messages, peer, account, {
+        since: candidate.at - 60_000, connectedAt: candidate.at, verifiedAt: this.now() - FRIEND_HISTORY_GRACE_MS,
+      })
+      const exact = rows.find(row => String(row.message_id) === candidate.messageId)
+      return Boolean(exact && rows.every(row => row === exact || row.time < exact.time))
+    } catch { return false }
+  }
+
   async reviewUnansweredInputs() {
     if (!this.nativeClaims || !this.startRequested || this.bridge.stopping || this.deps.connection?.connected !== true) return
     if (this.replyReviewAttempt) return this.replyReviewAttempt
@@ -1524,14 +1646,17 @@ export class OneBotDecisionAdapter {
     const attempt = (async () => {
       const candidates = await this.policy.replyReviewCandidates()
       if (!candidates.length) return
-      const backendStamp = this.backendGuard.selection().stamp
+      const { stamp: backendStamp, expectedAccount } = this.backendGuard.selection()
       const backend = await this.backendGuard.verify(this.deps.connection, backendStamp)
       if (!backend.allowed) return
       const offset = this.replyReviewCursor % (candidates.length || 1)
       const ordered = candidates.slice(offset).concat(candidates.slice(0, offset)).slice(0, 64)
-      let checked = 0, created = 0
+      // Let ordinary candidates go first. Only one delayed history probe
+      // may occupy a pass, even after a provider-wide outage.
+      ordered.sort((a, b) => Number(!!a.afterModelError) - Number(!!b.afterModelError))
+      let checked = 0, created = 0, probed = false
       for (const candidate of ordered) {
-        if (checked >= 4) break // bounded scopes per pass; no per-tick model polling
+        if (checked >= 4 || probed && candidate.afterModelError) break // keep the next delayed peer first next pass
         this.replyReviewCursor += 1
         if (!this.backendGuard.edge(this.deps.connection, backendStamp)) break
         if (!this.startRequested || epoch !== this.startEpoch || this.bridge.stopping ||
@@ -1539,6 +1664,15 @@ export class OneBotDecisionAdapter {
         const restored = this.bridge.chats.has(candidate.scope) && !this.replyReviewIdle(candidate.scope, epoch)
         const original = restored ? this.restoredReplyFront(candidate.scope, epoch) : null
         if (restored && !original) continue
+        if (candidate.afterModelError) {
+          if (!backend.verified || original) continue
+          probed = true
+          const socket = this.deps.connection.socket
+          const ready = () => this.startRequested && epoch === this.startEpoch && !this.bridge.stopping &&
+            this.deps.connection.socket === socket && this.backendGuard.edge(this.deps.connection, backendStamp) &&
+            !this.deps.policy.adminUsers?.includes(candidate.sender) && this.replyReviewAllowed(candidate.scope, candidate.sender)
+          if (!await this.unansweredAfterModelError(candidate, expectedAccount, ready)) continue
+        }
         let owner
         try { owner = await this.trustedOwner(candidate.scope) }
         catch (error) { this.log('warn', 'reply_review_owner_unavailable:' + error.name); continue }
@@ -1631,6 +1765,7 @@ export class OneBotDecisionAdapter {
     this.computer.forgetScreen()
     this.computer.interruptWindow()
     this.reconnectReview = null
+    this.friendWatch = null
     for (const buffer of this.groupBuffers) buffer.abort.abort(new Error('Group buffer stopped; durable input retained'))
     for (const [agent, methods] of this.groupPreSteps) if (agent.preStep === methods.wrapped) agent.preStep = methods.original
     this.groupPreSteps.clear()
@@ -2251,7 +2386,9 @@ export class OneBotDecisionAdapter {
           : '自主机会：有可继续的想法就做一个实际步骤，接着看一段视频、玩一小局、继续作品，或就近期共同话题自然聊一句。一个卡点没有新证据时换一件能做的事。用 qq_intent 或日记保存自己的进展；需要人工审批的长期记忆改动留给人工处理。选择 tool_action 时，把结果留在活动记录。以后真有想分享的事，再在合适的机会自然聊一句。\n') : '')
       + (record.binding.origin === 'live'
         ? '简单接梗别耗时找图。实时对话只挑一次、最多一张。看完对方发来的图，有话就直接回。除非对方明确要求收藏、标注或处理文件，实时聊天里省去表情入库、分类、排查失败和用终端重试。可收藏的图留给后台采集。对方只是发图或接梗时，一句自然回应或一张合适的表情就够。\n'
-          + '群聊先分清谁在说、在对谁说，引用内容只供理解上下文。普通反应可以只发一张表情，有用的文字另发。看到真实来信就按眼前的话题判断是否接话。\n'
+          + (record.binding.scope.startsWith('private:')
+            ? '对方在私聊里直接找你。打招呼、叫你、提问、接着聊或想让你听听时，通常自然回一句。连发就合起来听，前面没接住的问题也照顾到。读不懂就简短问清。明确请你安静、话题已收尾、已经答过或只是重复回执时可以不回。\n'
+            : '群聊先分清谁在说、在对谁说，引用内容只供理解上下文。普通反应可以只发一张表情，有用的文字另发。看到真实来信就按眼前的话题判断是否接话。\n')
         : '') + (record.binding.turnContext || '')
   }
 
@@ -2575,6 +2712,11 @@ export class OneBotDecisionAdapter {
           turn: request.turn, epoch: this.startEpoch, binding: record.binding, revision: successor.binding.revision })
         this.diagnose(record.binding.scope, record.binding.messageId, 'blocked', { reason: 'superseded_live_input', turn: request.turn })
         return { kind: 'reject', reason: 'superseded_live_input' }
+      }
+      if (record.binding.recoveryRevision && !this.replyReviewAllowed(record.binding.scope, record.binding.sender)) {
+        const reason = 'reply_review_access_changed'
+        this.diagnose(record.binding.scope, record.binding.messageId, 'blocked', { reason, turn: request.turn })
+        return { kind: 'reject', reason }
       }
       if (record.binding.recoveryRevision && request.step === 1 && !record.nativeStepEntered &&
           !this.backendGuard.edge(this.deps.connection, record.binding.backendStamp)) {
@@ -4149,6 +4291,10 @@ export class OneBotDecisionAdapter {
     const endedWithoutDecision = ['completed', 'max-tokens'].includes(event.data.reason?.kind) || turnError
     const undecidedReply = (record.replyDeferredByBudget || endedWithoutDecision) && !record.decision && !record.ticket &&
       !record.inlineTextAttempted && !record.inFlight.size && !record.outcomes.length
+    const failedFriendReview = turnError && record.binding?.recoveryRevision && scope.startsWith('private:') &&
+      record.nativeStepEntered && !record.claimConflict && !record.supersededIdleWake && state.active === record &&
+      phase?.kind === 'running' && phase.turn === record.turn && phase.abort?.signal?.aborted === false &&
+      !record.inlineTextAttempted && !record.decision && !record.ticket && !record.inFlight.size && !record.outcomes.length
     const carryableRecovery = record.binding?.recoveryRevision && record.claimedInput?.recoveredPrivateText && supersededReply
     if (!record.claimConflict && record.binding?.origin === 'live' && (!record.binding.recoveryRevision || carryableRecovery) &&
         (scope.startsWith('private:') || record.claimedInput?.directGroupContact || record.claimedInput?.lateReplyText?.size) &&
@@ -4192,6 +4338,15 @@ export class OneBotDecisionAdapter {
       } else {
         try { await this.settleBudget(chat, record, event) }
         catch (error) { this.log('warn', 'budget_settlement_unavailable:' + error.name) }
+        if (failedFriendReview && !record.outcomes.length && !record.decision && !record.ticket &&
+            this.replyReviewAllowed(scope, record.binding.sender) && !this.deps.policy.adminUsers?.includes(record.binding.sender)) {
+          const { messageId, revision, owner } = record.binding
+          try {
+            if (await this.policy.deferFailedFriendReview({ scope, messageId, expectedRevision: revision, owner })) {
+              this.diagnose(scope, messageId, 'reply_review_deferred', { reason: 'model_error_backoff', turn: record.turn })
+            }
+          } catch (error) { this.log('warn', 'reply_review_defer_failed:' + error.name) }
+        }
       }
       state.turns.delete(event.data.turn)
       const completion = record.binding?.completion || record.completion
@@ -4382,6 +4537,10 @@ export class OneBotDecisionAdapter {
     // internal "do not retry" note could itself become another QQ delivery.
     // Read-only tools return above, and a fresh turn owns a different record.
     const requireCertainTurn = () => {
+      const binding = envelope.record?.binding
+      if (binding?.recoveryRevision && !this.replyReviewAllowed(scope, binding.sender)) {
+        throw new PolicyDeliveryError('suppressed', 'reply_review_access_changed')
+      }
       if (envelope.record?.outcomes.some(status => ['unknown', 'partial'].includes(status))) {
         throw new PolicyDeliveryError('suppressed', 'turn_delivery_uncertain')
       }

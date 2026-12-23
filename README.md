@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.344 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.345 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,9 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.344 开发预览** · 从主 QQ 让她把一句原文填进前台编辑器，留给你检查。刚收到主屏截图时，下一条私聊可以直接指图中的空框。不会覆盖已有草稿或按发送。也可以让她回传 B 站画面、把看过的内容整理成 Word。[支持范围和示例](docs/COMPUTER.md) · [查看实测边界](docs/INTERACTION-RELIABILITY.md)
+> **v1.4.0-dev.345 开发预览** · QQ 在线时也会分批核对普通好友的近期来信。遇到漏收，主模型结合原会话判断是否还要回答。已答过、明确选择安静或发送结果不明时不重发。控制台可以查看[最近一次巡检](docs/INTERACTION-RELIABILITY.md#在线好友私聊)。
+>
+> **留一份草稿** · 从主 QQ 让她把一句原文填进前台编辑器，留给你检查。刚收到主屏截图时，下一条私聊可以直接指图中的空框。不会覆盖已有草稿或按发送。[支持范围和示例](docs/COMPUTER.md)
 >
 > **从选片到交稿** · 在主 QQ 私聊说想看什么，或让她自己挑。她可以从公开视频卡片打开 [B 站官方播放器](https://player.bilibili.com/)，对照播放中的画面写下具体观察，再用本机 Word 核对排版。你明确要文件时，她可以把 [观看笔记](docs/COMPUTER.md#从公开视频整理文档) 发回原私聊。需开启独立浏览器和电脑工具，核对排版需安装桌面版 Word。
 >
