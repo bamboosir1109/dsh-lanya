@@ -74,6 +74,32 @@ class BoundaryTest(unittest.TestCase):
         route.fulfill.assert_not_called()
         response.dispose.assert_called_once()
 
+    @unittest.skipUnless(importlib.util.find_spec('playwright'), 'Requires Playwright')
+    def test_video_cdn_redirects_only_extend_connect_policy_on_public_players(self):
+        from life_surface import public_page
+        surface = WebSurface(None)
+        for page in (destination(HOME), destination(VIDEO), ('player.bilibili.com', BV, 2),
+                     ('search.bilibili.com', 'demo', 0)):
+            surface.expected = page
+            route = Mock()
+            route.request.method = 'GET'
+            route.request.resource_type = 'document'
+            route.request.url = public_page(page)
+            response = route.fetch.return_value
+            response.ok = True
+            response.headers = {'content-type':'text/html', 'content-security-policy':"img-src 'self'"}
+            surface.intercept(route)
+            policy = route.fulfill.call_args.kwargs['headers']['content-security-policy']
+            self.assertTrue(policy.startswith("img-src 'self', "))
+            directives = policy.split(';')
+            for domain in ('v.smtcdns.com', 'yirujs.com'):
+                self.assertEqual([s.strip().split()[0] for s in directives if 'https://*.'+domain in s],
+                                 ['connect-src'] if page[2] else [])
+                for kind in ('xhr', 'document', 'media', 'script', 'fetch'):
+                    self.assertFalse(permits('GET', 'https://cdn.'+domain+'/video.m4s', kind, page))
+            self.assertNotIn('https://*.smtcdns.com', policy)
+            self.assertEqual(route.fetch.call_args.kwargs['max_redirects'], 0)
+
     def test_no_scripts_selectors_or_unbounded_media(self):
         def job(action,**fields):
             return dict(device='browser',action=action,expected=VIEW,**fields)

@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.340 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.341 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.340 开发预览** · 群里直接 @ 时更快接话，平常聊天仍会等几句一起看。活动和零花钱有新记录时，控制台会先核对历史，再读取新增内容。调度状态遇到短暂写锁会自动复查。[查看消息与面板耗时实测](docs/INTERACTION-RELIABILITY.md)
+> **v1.4.0-dev.341 开发预览** · 在主 QQ 私聊里，可以让她把刚看到的 B 站页面截一张发来。网页在独立浏览器中打开，发图不需要交出桌面。群里直接 @ 时更快接话，普通讨论仍会等几句一起看。[查看回传边界与耗时实测](docs/INTERACTION-RELIABILITY.md)
 >
 > **从选片到交稿** · 在主 QQ 私聊说想看什么，或让她自己挑。她可以从公开视频卡片打开 [B 站官方播放器](https://player.bilibili.com/)，对照播放中的画面写下具体观察，再用本机 Word 核对排版。你明确要文件时，她可以把 [观看笔记](docs/COMPUTER.md#从公开视频整理文档) 发回原私聊。需开启独立浏览器和电脑工具，核对排版需安装桌面版 Word。
 >

@@ -255,8 +255,13 @@ class WebSurface:
                            "https://*.hdslb.com https://*.bilivideo.com https://*.bilivideo.cn https://*.biliimg.com")
                 if self.expected[0] == PLAYER:
                     sources += " https://player.bilibili.com"
+                # On a public video page, bilivideo redirects media XHRs to
+                # these CDN origins. Only the connection policy follows them.
+                # permits() still refuses direct requests and document changes.
+                media = (" https://*.v.smtcdns.com https://*.yirujs.com"
+                         if self.expected[0] in (HOME, PLAYER) and self.expected[2] else "")
                 policy = (f"default-src 'self' {sources} data: blob: 'unsafe-inline' 'unsafe-eval'; "
-                          f"connect-src {sources} blob:; object-src 'none'; base-uri 'self'; "
+                          f"connect-src {sources}{media} blob:; object-src 'none'; base-uri 'self'; "
                           "form-action https://www.bilibili.com https://search.bilibili.com")
                 header = "content-security-policy"
                 headers[header] = ", ".join(x for x in (headers.get(header),policy) if x)

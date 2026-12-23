@@ -918,6 +918,122 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  const webPicture='把你正在看的 B 站页面截图给我'
+  async function browserView(t, {request=webPicture, mode='ok', verdict='reply'}={}) {
+    const h=await fixture(t),a=driven(h)
+    await h.receive(request,liveDm(a,691))
+    const r=await enter(h)
+    const dir=path.join(h.directory,'data','leisure','agent-frames')
+    fs.mkdirSync(dir,{recursive:true})
+    const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+    const jobs=[]
+    let file
+    h.deps.testAttachments={saveImage:async()=>({attachmentId:'internal-only'})}
+    a.readTrustedHelper=async(_, {job,call,conversation_key})=>{
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call}
+      if (job.action==='finish') {
+        if (mode==='revoke') r.computerStopped=true
+        if (mode==='changed') fs.writeFileSync(file,Buffer.alloc(png.length))
+        if (mode==='later') a.latestInbound.set(r.binding.scope,r.claimedInput.arrival+1)
+        return {...base,closed:mode!=='failed'}
+      }
+      file=path.join(dir,call+'.png')
+      fs.writeFileSync(file,png)
+      file=fs.realpathSync.native(file) // Python returns the expanded Windows path
+      return {...base,site:mode==='foreign'?'web:invalid.example':'web:www.bilibili.com',view:call,
+        available:['observe','finish'],items:[],status:mode==='login'?'blocked':'observed',file,
+        sha256:createHash('sha256').update(png).digest('hex'),width:1,height:1,bytes:png.length,captured_at:a.now()/1000}
+    }
+    const tool=h.tools.get('life_activity')
+    const page=await tool.execute({device:'browser',action:'browse',url:'https://www.bilibili.com/',verdict},h.exec())
+    await h.preStep(undefined,2)
+    const send=(args={},exec=h.exec())=>tool.execute({device:'browser',action:'send_view',request,...args},exec)
+    return {h,a,r,png,send,page,jobs,file}
+  }
+
+  test('computer: return a public browser screenshot once, never a model path or a text receipt',async t=>{
+    const {h,a,r,png,send,page,jobs,file}=await browserView(t)
+    assert.match(page.return_view,/send_view/)
+    assert.ok(page.available.includes('send_view'))
+    assert.equal(deny(h,'qq_send_image',{sources:[file]}),'qq_local_access_denied')
+    assert.equal(deny(h,'qq_send_image',{sources:['internal-only']}),'qq_local_access_denied')
+    let count=0
+    const exec={...h.exec(),concludeTurn(){count++}}
+    const out=await send({},exec)
+    assert.equal(out.sent,true,JSON.stringify(out))
+    assert.equal(out.delivery_boundary,'transport_accepted_not_client_receipt')
+    assert.doesNotMatch(JSON.stringify(out),/base64|attachmentId|agent-frames|internal-only|sha256/)
+    assert.deepEqual(await send({},exec),out)
+    assert.equal((await send()).sent,false)
+    assert.equal(count,1)
+    assert.equal(r.screenDelivery,undefined)
+    assert.equal(a.computer.lastScreen,undefined)
+    assert.deepEqual(jobs[1],{action:'finish',device:'browser',expected:page.view})
+    assert.equal(jobs.length,2)
+    await assert.rejects(h.send('多余的回执'))
+    await h.end()
+    assert.equal(sent(h).length,1)
+    assert.equal(String(sent(h)[0].params.user_id),'101')
+    const parts=sent(h)[0].params.message
+    assert.equal(parts.length,1)
+    assert.equal(parts[0].type,'image')
+    assert.equal(parts[0].data.file,'base64://'+png.toString('base64'))
+  })
+
+  test('computer: an identical reply echo on send_view reuses the live ticket and never reopens it',async t=>{
+    const {h,send,jobs,r}=await browserView(t)
+    const {ticket,decisionId}=r
+    for (const verdict of ['tool_action','idle','silence',null]) {
+      assert.equal((await send({verdict})).sent,false)
+      assert.equal(r.ticket,ticket)
+      assert.equal(r.decisionId,decisionId)
+      assert.equal(jobs.length,1)
+    }
+    assert.equal((await send({verdict:'reply'})).sent,true)
+    assert.equal(r.ticket,ticket)
+    assert.equal(r.decisionId,decisionId)
+    assert.equal(jobs.length,2)
+    assert.ok(!Object.hasOwn(jobs[1],'verdict'))
+    assert.equal((await send({verdict:'reply'})).sent,false)
+    await h.end()
+    assert.equal(sent(h).length,1)
+  })
+
+  test('computer: browser screenshot cannot borrow a revoked or different request, device or frame',async t=>{
+    const {h,r,a,send,jobs}=await browserView(t)
+    for (const args of [{request:'别人发的指令'},{device:'android'},{file:'any.png'},{sources:['private']},
+        {expected:'4'.repeat(32)},{chat_id:'private:102'},{request:''},{resume:'8'.repeat(32)}])
+      assert.equal((await send(args)).sent,false)
+    assert.equal((await send({},{...h.exec(),parent:{}})).sent,false)
+    for (const extra of [{origin:'observation'},{computerPrimary:false},{scope:'group:101'},{temporaryPrivate:true},
+        {recoveryRevision:1},{directRequest:webPicture+'，不要发图'},{directRequest:'只看不发，'+webPicture},{directRequest:webPicture+'，转发到群里'}])
+      assert.ok(!a.computer.canReturnView({...r,binding:{...r.binding,...extra}},webPicture))
+    h.advance(91000)
+    assert.equal((await send()).sent,false)
+    assert.equal(jobs.length,1)
+    await h.end()
+    assert.equal(sent(h).length,0)
+  })
+
+  test('computer: stale, substituted, covered and unconfirmed screenshots never produce another delivery',async t=>{
+    for(const mode of ['changed','failed','login','foreign','revoke','later','tool_action','unknown']) {
+      const {h,send,page}=await browserView(t,{mode,verdict:mode==='tool_action'?'tool_action':'reply'})
+      if(['login','foreign','tool_action'].includes(mode)) {
+        assert.equal(page.return_view,undefined)
+        assert.ok(!page.available.includes('send_view'))
+      }
+      if(mode==='unknown')h.deps.onTransmit=action=>{if(action.startsWith('send_'))throw new Error('uncertain transport')}
+      const result=await send({expected:page.view})
+      assert.equal(result.sent,false,mode)
+      if(mode==='unknown')assert.equal(result.status,'unknown')
+      assert.equal((await send()).sent,false)
+      await h.end()
+      assert.equal(sent(h).length,mode==='unknown'?1:0,mode)
+    }
+  })
+
   test('computer: Word continuation requires native proof, a current request and a separate model send',async t=>{
     for (const mode of ['return','local','partial','noProof','thirdParty','noTransfer']) {
       const h=await fixture(t),a=driven(h)
