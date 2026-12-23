@@ -42,15 +42,17 @@ def child_env():
         "commonprogramw6432","comspec","username","userdomain","homedrive","homepath","os","processor_architecture"}}
 
 
-def process(args, request, check, timeout):
+def process(args, request, check, timeout, *, commit=None):
     """Line protocol with live revocation while a bounded helper is working."""
     check()
     stream = Queue(maxsize=16)
+    # An editor may recheck permission before each of 500 literal characters.
+    limit = 512 if commit is not None else 12
     with subprocess.Popen(args, shell=False, cwd=Path(__file__).parent, env=child_env(),
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         def read():
-            for _ in range(12):
+            for _ in range(limit):
                 line = child.stdout.readline(5 * 1024 * 1024)
                 stream.put(line)
                 if not line:
@@ -61,16 +63,23 @@ def process(args, request, check, timeout):
             child.stdin.write(json.dumps(request, ensure_ascii=True, allow_nan=False).encode() + b"\n")
             child.stdin.flush()
             while True:
-                check()
                 need(time.monotonic() < deadline, "application_timeout", 408)
                 try:
                     line = stream.get(timeout=.18)
                 except Empty:
+                    check()
                     continue
                 need(line and line.endswith(b"\n"), "application_failed")
                 data = json.loads(line)
                 if data.get("guard") is True:
+                    # Validate once per handshake after the wait, immediately
+                    # before authorizing the next operation.
                     check()
+                    if data.get("commit") is True:
+                        need(commit is not None, "application_failed")
+                        commit()
+                        commit = None
+                        check()
                     child.stdin.write(b"continue\n")
                     child.stdin.flush()
                     continue

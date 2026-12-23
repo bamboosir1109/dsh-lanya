@@ -31,7 +31,7 @@ MUTATIONS = frozenset(("collect","experiment","report","table","observe","press"
 EXPORTS = {"pdf":"report.pdf", "docx":"report.docx", "xlsx":"table.xlsx",
            "markdown":"report.md", "plot":"figure-1.png"}
 TITLES = {"collect":"整理资料", "experiment":"运行实验", "report":"撰写报告",
-          "screenshot":"电脑主屏截图",
+          "screenshot":"电脑主屏截图", "draft":"填写未发送草稿",
           "table":"制作表格", "observe":"查看已交出的窗口", "press":"操作已交出的窗口"}
 
 
@@ -95,6 +95,8 @@ def active_state(store):
     window = {k:grant[k] for k in ("app","status","expires","readout","source") if k in grant}
     latest_jobs = list_jobs(store)[:8]
     for row in latest_jobs:
+        if row.get("action") == "draft" and row["status"] == "unconfirmed":
+            row.update(status="draft_unknown", code="draft_unconfirmed_no_retry")
         if row["status"] == "captured" and time.time()*1000-row["at"] > 45000:
             row.update(status="interrupted",code="screen_expired")
         if row["status"] == "running" and time.time()*1000-row["at"] > 105000:
@@ -112,6 +114,7 @@ def active_state(store):
     # Avoid publishing paths, filenames, immutable source hashes or task inputs on the panel.
     return dict(**{k:value[k] for k in ("revision","status","enabled","progress","code","version","capabilities") if k in value},
                 window=window, readout_supported=Path(__file__).with_name("computer_display.py").is_file(),
+                draft_supported=Path(__file__).with_name("computer_draft.py").is_file(),
                 screen_enabled=value["enabled"] and type(value.get("screen_since")) is int,
                 vision_enabled=value["enabled"] and all(type(value.get(k)) is int for k in ("screen_since","vision_since")),
                 window_enabled=value["enabled"] and type(value.get("window_since")) is int,
@@ -430,12 +433,18 @@ def screen_request(store, request):
             need(not (jobs(store)/job).exists(), "screen_already_attempted",409)
             note(store,job,step,"screenshot","running")
             try:
+                from computer_draft import screen_anchor
+                armed = check() and type(state(store).get("window_since")) is int
+                prior = screen_anchor(job) if armed else None
                 data = primary(check)
                 vision = check()
+                extra = {}
+                if vision and prior and prior == screen_anchor(job):
+                    extra["draft_anchor"] = prior
                 # Record only the stage. No image file, digest, desktop title
                 # or conversation text is written to the computer workspace.
                 note(store,job,step,"screenshot","captured")
-                return dict(revision=revision, jpeg=base64.b64encode(data).decode("ascii"), vision=vision)
+                return dict(revision=revision, jpeg=base64.b64encode(data).decode("ascii"), vision=vision, **extra)
             except Exception as exc:
                 code = exc.code if isinstance(exc, LifeError) else "screen_unavailable"
                 note(store,job,step,"screenshot","error",code=code)
@@ -493,11 +502,14 @@ def invoke(request):
         from computer_web import browse
         need(set(request["args"]) <= {"action","query","url","offset"})
         return browse(request["args"],lambda:None)
-    need(request["tool"] in ("qq_computer","qq_screen_transport","qq_window_release") and type(request.get("conversation_key")) is str
+    need(request["tool"] in ("qq_computer","qq_screen_transport","qq_window_release","qq_draft_transport") and type(request.get("conversation_key")) is str
          and type(request.get("agent_preset")) is str, "primary_private_scope_required",403)
     store = configured(workspace=request["cwd"],preset=request["agent_preset"],scope=request["conversation_key"])
     if request["tool"]=="qq_screen_transport":
         return screen_request(store, request)
+    if request["tool"]=="qq_draft_transport":
+        from computer_draft import dispatch as draft
+        return draft(store, request)
     if request["tool"]=="qq_window_release":
         from computer_window import release
         # An interrupted first observation may have no revision receipt.

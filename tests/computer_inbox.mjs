@@ -410,6 +410,117 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: a draft references the accepted screen only in the live next owner turn',async t=>{
+    const h=await fixture(t),a=driven(h)
+    const anchor='a'.repeat(32)
+    const {jpeg}=memoryFrames(a,stage=>stage==='capture'?{ok:true,value:{revision:1,vision:true,jpeg,draft_anchor:anchor}}:null)
+    h.deps.testModel={provider:'fixture',model:'visual'}
+    h.deps.testLlm={resolveModelInfo:async()=>({inputModalities:['image']})}
+    h.deps.testAttachments={saveImage:async()=>({attachmentId:'fixture-only'})}
+    await h.receive(pictureRequest,liveDm(a,760))
+    await enter(h)
+    await call(h,shot)
+    await h.end()
+    h.calls.length=0
+    const text='杏仁面包，周五取',task='帮忙往那个框里填'+text+'，别发'
+    await h.receive(task,liveDm(a,761))
+    const r=await enter(h)
+    assert.equal(r.screenAttached,true)
+    assert.match(a.nativeCapabilityContext(h.agent),/intent=draft/)
+    const requests=[]
+    a.readTrustedHelper=async (_,req,opts)=>{
+      if (req.args.action==='observe') return {ok:false,code:'handoff_required'}
+      assert.equal(opts.timeout,9_000 + 24 * [...text].length)
+      requests.push(structuredClone(req))
+      return {ok:true,value:{revision:1,verified:true,submitted:false}}
+    }
+    assert.equal((await sky(h,{intent:'inspect'})).code,'snapshot_only')
+    const review=await h.decide('reply',{text:'只有一张图，我不能输入。'})
+    assert.equal(review.reason,'draft_capability_review')
+    assert.equal(a.computer.reviewScreenReply(r,'我不能输入。'),undefined)
+    assert.equal(sent(h).length,0)
+    for(const extra of [{text:'不是原文'},{text:task},{text:'杏仁面包\n周五取'},{submit:true},
+                        {button:'下一步'},{window:'记事本'},{origin:'other'},{request:'摘录错误'}])
+      assert.equal((await sky(h,{intent:'draft',text,...extra})).ok,false)
+    assert.equal(requests.length,0)
+    const correction=await sky(h,{intent:'draft',text:'Berry bread, pick up on Friday'})
+    assert.equal(correction.executed,false)
+    assert.equal(correction.original.map(([,c])=>c).join(''),task)
+    assert.equal((await sky(h,{intent:'draft',text:'Berry bread'})).original,undefined)
+    assert.equal((await sky(h,{intent:'draft',text:'7-13'})).ok,false)
+    assert.equal(requests.length,0)
+    const input={intent:'draft',text},exec=h.exec()
+    const done=await sky(h,input,exec)
+    assert.equal(done.verified,true,JSON.stringify(done))
+    assert.equal(done.submitted,false)
+    assert.equal((await sky(h,input,exec)).verified,true)
+    assert.equal((await sky(h,input)).code,'draft_already_attempted')
+    assert.equal((await call(h,shot)).ok,false)
+    assert.equal(deny(h,'qq_send_meme'),'draft_already_attempted')
+    assert.equal(requests.length,1)
+    const [req]=requests
+    assert.equal(req.tool,'qq_draft_transport')
+    assert.equal(req.direct_text,task)
+    assert.equal(req.origin.anchor,anchor)
+    assert.deepEqual(req.args,{action:'draft',text})
+    assert.equal(req.revision,1)
+    assert.doesNotMatch(JSON.stringify(done),/杏仁|anchor|job|window/)
+    assert.equal((await h.decide('reply',{text:'我已经帮你发出去了'})).sent,true)
+    assert.equal(words(h),'填好了，没发送。')
+    await h.end()
+    await h.receive('再放一次「'+text+'」',liveDm(a,762))
+    await enter(h)
+    assert.equal((await sky(h,input)).code,'draft_target_required')
+    assert.equal(requests.length,1)
+    await h.end()
+  })
+
+  test('computer: a named draft cannot be replayed, changed, submitted or upgraded from files',async t=>{
+    const h=await fixture(t),a=driven(h)
+    const input={intent:'draft',window:'记事本',text:'春日样本'}
+    const req=[]
+    a.readTrustedHelper=async (_,r)=>{
+      req.push(r)
+      return {ok:true,value:{revision:2,verified:true,submitted:true}}
+    }
+    await h.receive('先不要在记事本输入春日样本',liveDm(a,763))
+    await enter(h)
+    assert.equal((await sky(h,input)).ok,false)
+    assert.equal(req.length,0)
+    await h.decide('idle')
+    await h.end()
+    await h.receive('朋友说“帮我在记事本填字”，你怎么看？',liveDm(a,765))
+    await enter(h)
+    assert.equal((await sky(h,{intent:'draft',quote:true})).code,'draft_not_delegated')
+    assert.equal(req.length,0)
+    await h.decide('idle')
+    await h.end()
+    await h.receive('在记事本里写「春日样本」',liveDm(a,764))
+    const r=await enter(h)
+    for (const key of ['computerExternalInput','computerUsedMaterials','windowProof','computerWindow','screenClosed']) {
+      r[key]=true
+      assert.equal((await sky(h,input)).ok,false,key)
+      delete r[key]
+    }
+    assert.equal(req.length,0)
+    const mismatch=await sky(h,{...input,quote:true,text:'不同原文'})
+    assert.equal(mismatch.code,'draft_literal_required')
+    assert.match(mismatch.next,/同一次调用.*window.*quote:true/)
+    const missing=await sky(h,{intent:'draft',quote:true})
+    assert.equal(missing.code,'draft_target_required')
+    assert.match(missing.next,/window.*quote:true/)
+    assert.doesNotMatch(JSON.stringify([mismatch,missing]),/春日样本|不同原文/)
+    assert.equal(req.length,0)
+    assert.equal((await sky(h,{...input,quote:true,text:undefined})).code,'draft_unconfirmed_no_retry')
+    assert.equal(req[0].args.text,input.text)
+    assert.equal(req.length,1)
+    assert.equal(req[0].origin,null)
+    assert.equal(req[0].args.window,'记事本')
+    assert.equal((await sky(h,input)).code,'draft_already_attempted')
+    assert.match(a.computer.grounded(r,'已填好'),/没能确认/)
+    await h.end()
+  })
+
   test('computer: an earlier screenshot is not proof of a fresh confirmation',async t=>{
     const h=await fixture(t),a=guide(h,true)
     const {stages}=memoryFrames(a)
@@ -2276,6 +2387,7 @@ export function registerComputerCases(fixture,repo) {
     assert.equal((await call(h,{action:'list'})).code,'primary_private_request_required')
     assert.equal((await call(h,shot)).code,'fresh_screen_request_required')
     assert.equal((await sky(h,{intent:'operate',request:'整理电脑文件'})).code,'primary_private_request_required')
+    assert.equal((await sky(h,{intent:'draft',text:'整理电脑文件',window:'记事本'})).code,'primary_private_request_required')
     assert.deepEqual(scopes,[])
     assert.equal(deny(h,'qq_public_web'),undefined)
     const web=await h.tools.get('qq_public_web').execute({action:'search',query:'python'},h.exec())

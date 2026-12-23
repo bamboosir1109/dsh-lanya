@@ -10,15 +10,17 @@ const text = literal('string')
 const list = {type:'array', items: text}
 const request = {...text, description:'原样摘录本条本人私聊中提出这项委托的连续短句，保留原字，不抄历史、引文或工具输出。'}
 const skyParams = {
-  intent:{...text,required:true,enum:['inspect','operate','press'],
-    description:'只看可用控件选 inspect。要实际操作先选 operate 读取当前控件，再按目标选 press。'},
-  window:{...text,description:'主人在本条私聊明确委托当前窗口时，照抄他点名的程序，如 计算器、Word、Excel、QQ、浏览器、Edge 或 Chrome。只填程序名，不填按钮或整句。省略时只用控制台已交出的窗口。'},
+  intent:{...text,required:true,enum:['inspect','operate','press','draft'],
+    description:'只填文字直接选 draft。看控件选 inspect。要点按钮先用 operate，再按目标选 press。'},
+  window:{...text,description:'主人在本条私聊明确委托当前窗口时，照抄他点名的程序，如 计算器、Word、Excel、QQ、浏览器、Edge 或 Chrome。只填程序名。draft 也可填记事本等已核验的前台编辑器，指本轮所附截图的输入框时省略。其他动作省略时只用控制台已交出的窗口。'},
   app:{...text,enum:['calculator','word','excel','qq','browser','chrome','edge'],description:'可选，限制程序类型。不能替代 window 授权。'},
   request:{...request,description:'可省略，系统已绑定这条委托。接触外部资料后必须摘录本人原话。'},
+  quote:{type:'boolean',description:'仅 draft。要填的是本条私聊唯一一段引号内的原文时填 true，省略 text，系统直接取原文。'},
+  text:{...text,description:'仅 draft。没有引号时照抄要填的单行文字，保留标点，去掉委托语。不会按回车或发送。'},
   button:{...text,description:'只在 press 时填写。按目标选择刚看到的按钮，逐字填写它的 button 或 id。'},
   stop_at:{type:'number',description:'可选。仅当这次观察提供了停止条件时，用 operate 指定对方希望达到的数值。其他情况省略。'},
 }
-const skyDescription = '本人在这条私聊明确交代你操作指定前台程序，用 operate 并将程序原名填入 window，再按真实控件选 press。只查看用 inspect，不可升级为操作。只聊功能、询问意见、转述、翻译或取消就不调用。不能代答个人确认、授权、发送或付款。'
+const skyDescription = '本人这条明确要往指定空框里填原文时直接选 draft，留作草稿，绝不提交。本人交代点指定前台程序的按钮，用 operate 并将程序原名填入 window，再按真实控件选 press。只查看用 inspect，不可升级为操作。只聊功能、询问意见、转述、翻译或取消就不调用。不能代答个人确认、授权、发送或付款。'
 const params = {
   action: {...text, required:true, enum:['status','screenshot','finish_screen','list','read','collect','table','experiment','report','results','artifact'],
     description:'status 核对权限和可用范围。本人现在想收到电脑主屏画面，选 screenshot 并带 request，只调用一次，自动决定并回传。仅询问、讨论或指代不明时不截图。'},
@@ -182,6 +184,23 @@ const help = new Map([
   ['incomplete_controls','窗口的按钮没读全，我先不点了。'],
   ['task_interrupted_check_results','没拿到操作结果，先在「电脑工具」里看下近期任务。'],
 ])
+const draftHelp = new Map([
+  ['window_off',help.get('window_off')],['window_in_use',help.get('window_in_use')],
+  ['draft_budget','这次额度不够，我没动输入框。'],
+  ['draft_not_delegated','这次没动输入框。'],
+  ['draft_wrong_window','现在的窗口和刚才对不上，我没填。把目标窗口放在最前面，再告诉我一声吧。'],
+  ['draft_occupied','框里已经有内容了，我没覆盖。'],
+  ['draft_stale_picture','这张图对不上现在的窗口。把要填的程序放在最前面，告诉我程序名和原文就行。'],
+  ['draft_target_required','要填在哪个程序里？把那个窗口放在最前面就好。'],
+  ['draft_application_unavailable','这个窗口不能安全填草稿，我没动它。'],
+  ['draft_ambiguous','我看到不止一个输入框，没敢填。只留要填的那个再试吧。'],
+  ['draft_field_unavailable','没找到能核对的空白编辑框，我没填。'],
+  ['draft_literal_required','这次没填，需要一句可以直接放进框里的原文，别带密码或验证码。'],
+  ['draft_already_attempted','这条我已经处理过一次了，没重复填。'],
+  ['draft_unconfirmed_no_retry','我没能确认框里的内容，没再试，也没按发送。'],
+])
+const draftClaim = /(?:已经?|刚刚?|帮你|给你|我把|我)(?:.{0,12})(?:填|输入|写进|敲进|打进|放进|粘贴)(?:好|上|完|入|到|去|进|了)|^(?:填好|写进去了|输入好|打好|敲好)了/u
+
 function failure(code) {
   if (['select_one_material','select_one_table','select_materials_first','list_materials_again','invalid_selection'].includes(code)) {
     return {ok:false,code,next:'用 list 列出同一来源，再用实际 id 填 ids，沿用 source 和 subdir。QQ 附件用 source=qq。找不到或有歧义就询问，不猜文件。'}
@@ -201,6 +220,47 @@ const stopTransfer = /(?:别|不要|不用|不必|无需)(?:你|再|去|帮我|�
 const quoted = /[“”‘’「」『』\x22\x60]|(?:^|\n)\s*>|\[CQ:|<\/?\w+>/u
 const differentRecipient = /转发|发(?:送)?(?:给|到)(?:别人|他|她|同事|朋友|客户|群)|\b(?:forward|group chat)\b/iu
 const otherTarget = /副屏|第二[块个台张]?(?:屏|显示器)|(?:手机|安卓|模拟器|平板)(?:的|上)?(?:屏幕|画面|截图|截屏)|(?:只截|截张?|请截)(?:手机|安卓|模拟器|平板)|远程监控|录屏|定时|每隔|\bsecondary monitor\b/iu
+// A quoted span is an exact data reference, never an instruction. Resolve
+// only a model-selected reference in the current, unquoted transport event.
+function draftSpan(source) {
+  if (typeof source!=='string' || source.length>8000) return
+  const m=source.match(/“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』|‘([^’\n]+)’|"([^"\n]+)"/u)
+  if (!m || quoted.test(source.replace(m[0],''))) return
+  const body=m.slice(1).find(Boolean)
+  if (body && !quoted.test(body)) return body
+}
+
+// The model selects the intent. This only narrows what a single draft can
+// contain and which trusted owner event may supply it. No prose starts a tool.
+function draftInput(record, args, now) {
+  const b=record.binding, body=args.text, age=now-b.directAt
+  if (!freshText(b) || !b.messageId || age < -3000 || age > 45_000 || b.directAttachment ||
+      !Number.isSafeInteger(record.claimedInput?.arrival) || record.claimedInput.lateReplyText?.size ||
+      record.computerExternalInput || record.computerUsedMaterials || record.leisureCalls?.size ||
+      record.windowProof || record.computerWindow || record.windowInvoked || record.finishScreen ||
+      record.screenClosed || record.ended || record.claimConflict) return 'draft_not_delegated'
+  if (Object.keys(args).some(k=>!['intent','window','request','text'].includes(k)) ||
+      (args.request!==undefined && args.request!=='' && args.request!==b.directRequest) ||
+      typeof body!=='string' || !body || body!==body.trim() || [...body].length>500 ||
+      /[\p{C}\p{Zl}\p{Zp}]/u.test(body) || !b.directRequest.includes(body)) return 'draft_literal_required'
+  const surrounding = b.directRequest.replaceAll(body,'')
+  // A quoted command someone else uttered is not the owner's delegation.
+  // A malformed tool call must never turn that quotation into a draft.
+  if (/(?:他说|她说|[他她]们说|(?:别人|朋友|同事|群友|对方|有人|截图里|网页上|邮件里|上面|人家).{0,8}(?:说|写着|要求|问|让|叫)|你怎么看|你觉得呢|什么意思|怎么理解|只[是想]*问|只是举例|(?:说|问|留言|写道)[：:]\s*)/u.test(surrounding))
+    return 'draft_not_delegated'
+  if (!/[\p{L}\p{N}]/u.test(surrounding) || withdrawn.test(surrounding) ||
+      /(?:别|不要|不用|不需要|不必|无需|不让|不希望|不可以)(?![你再去现在帮我直接]*[发提按回])[^。，！？\n]{0,28}(?:打|敲|输|写|填|粘|贴|改|操作)|假设|假如|如果|只是问|只想问|转述|翻译|举个例|我自己来|(?:^|\n)\s*>|\[CQ:/u.test(surrounding) ||
+      quoted.test(surrounding.replace(/“”|「」|‘’|『』|""/gu,''))) return 'draft_not_delegated'
+  if (args.window!==undefined && (typeof args.window!=='string' || !args.window ||
+      !surrounding.includes(args.window))) return 'draft_wrong_window'
+  if (record.screenAttached) {
+    if (!record.draftOrigin || b.directAt<record.draftOrigin.screen_at ||
+        now-record.draftOrigin.screen_at>300_000 ||
+        (record.computerRevision!=null && record.draftOrigin.revision!==record.computerRevision))
+      return 'draft_stale_picture'
+  } else if (!args.window) return 'draft_target_required'
+}
+
 // A window name is evidence of the target only. It can never start the
 // tool. For a quoted label the sole available press must match that label.
 function namedWindow(record, args, age) {
@@ -423,7 +483,7 @@ export class ComputerTools {
     frame.data.fill(0)
   }
 
-  keepScreen(b, request, data) {
+  keepScreen(b, request, data, anchor) {
     this.forgetScreen()
     const at = this.adapter.now()
     const recent = this.lastScreen = {at:Math.min(at,b.directAt),turn:hash(b.messageId),
@@ -435,7 +495,7 @@ export class ComputerTools {
       if (this.lastScreen===recent) this.forgetScreen()
     },Math.max(1,300_000-Math.max(0,age)))
     this.#expiry.unref?.()
-    if (data && age>=-3000 && age<=45_000) this.#preview = {data,request}
+    if (data && age>=-3000 && age<=45_000) this.#preview = {data,request,anchor}
   }
 
   recentScreen(b) {
@@ -488,6 +548,10 @@ export class ComputerTools {
         data:frame.data, mediaType:'image/jpeg', name:'private-screen.jpg'})
       if (!saved?.attachmentId || !await permitted()) return
       record.screenAttached = recent.attached = true
+      if (typeof frame.anchor==='string' && /^[0-9a-f]{32}$/.test(frame.anchor)) {
+        const {job,revision,screen_at} = frame.request
+        record.draftOrigin = {job,revision,screen_at,anchor:frame.anchor}
+      }
       return {type:'image',attachment:saved}
     } catch { return } finally {
       if (this.#preview===frame) this.dropPreview()
@@ -497,6 +561,16 @@ export class ComputerTools {
   // A transport-only follow-up gets one second look at an ungrounded draft.
   reviewScreenReply(record, draft) {
     const view = record.windowEvidence
+    // An unsuccessful inspection is not evidence about draft support. Give
+    // the model one chance to reconsider its own refusal, never auto-execute.
+    if (record.screenAttached && record.draftOrigin && !record.draftAttempted && !record.draftReviewed &&
+        !record.computerWindow && !record.computerStopped && !record.finishScreen && !record.windowProof &&
+        !record.decision && !record.ticket && typeof draft==='string' && freshText(record.binding) &&
+        /(?:不能|没法|无法|不支持|做不到|不可以|不了|只能|没交).{0,22}(?:输入|打字|打不了|填写|代发|发消息)|(?:输入|打字|打|写|填)不了/u.test(draft)) {
+      record.draftReviewed=true
+      return {accepted:false,can_send:false,sent:false,reason:'draft_capability_review',executed:false,
+        instruction:'尚未发送。仅有一张截图不代表无法填写草稿。核对本人这条私聊的意思。明确要把给出的原文填进图中唯一空框才选 qq_opensky 的 draft，省略 window。工具会核验窗口。只问能力或请你代确认、代发就直接回答，不能代办。'}
+    }
     if (record.windowProof?.intent==='operate' && !record.windowReviewed && !record.decision &&
         !record.ticket && !record.computerStopped && !view?.clicked && view?.window==='lent' &&
         record.skyButtons?.refs?.size && !record.windowInvoked) {
@@ -530,13 +604,13 @@ export class ComputerTools {
       (binding.drive ? '看 B 站、玩游戏、操作安卓用 life_activity。首次打开直接带 verdict。要回传任何文件或答话都选 reply，省略 text 和 expression；只做事不发消息才选 tool_action。已有决定不再决定。刚聊到 B 站时，注意截图指的是哪个画面。索取网页截图就先看图，再用 life_activity 的 send_view 回传，不拼文件路径。只让你自己看就不用发。看视频要根据实际画面、字幕和进展判断是否继续。本人要收 Word 笔记时，finish 后用 report_sources 里的 id 调 qq_computer 的 report，写清内容而非只记时长，office=true、format=docx，核对成品后只用返回的标识调 qq_send_file。' : '') +
       '其他 qq_computer 和 qq_opensky 操作在 qq_decide 前完成。只问功能是否开启用 status 核对 enabled、window、screen_enabled。' +
       (current
-        ? '本人在本条明确让你操作指定前台窗口，就调用 qq_opensky，intent 选 operate，window 逐字填他说的程序名。不要再让他开面板。只想了解功能就直接聊，只委托查看选 inspect。若没点名，只能用面板已交出的程序。支持计算器、Word、Excel、浏览器翻页和播放、QQ 左侧导航。截图可看，不等于能点。不能代替本人在 Codex 或其他应用确认测试结果、审批或发送。被问到时说明该选项是让本人确认什么，没做过不用选。用 press 时 button 填实际看到的' +
+        ? '只填草稿和发送是两件事。如果本人这条明确让你把一句给定原文放进指定空框，包括看着刚才的图委婉地问能不能帮他填，直接调 qq_opensky，intent=draft。要填唯一一段引号里的原文就用 quote=true，不传 text。没有引号就用 text 逐字摘录。指图中唯一输入框就省略 window，点名程序就带原名。不先 inspect 或 operate，不代发。纯问能力、引述、条件、取消、缺原文或目标含糊都不写。本人在本条明确让你点指定前台窗口的按钮，就调用 qq_opensky，intent 选 operate，window 逐字填他说的程序名。不要再让他开面板。只想了解功能就直接聊，只委托查看选 inspect。点按钮没报程序名时只能用面板已交出的程序。支持计算器、Word、Excel、浏览器翻页和播放、QQ 左侧导航。截图可看，不等于能点。不能代替本人在 Codex 或其他应用确认测试结果、审批或发送。被问到时说明该选项是让本人确认什么，没做过不用选。用 press 时 button 填实际看到的' +
           (binding.drive ? '按钮名称或 id。' : '按钮 id。') +
           '仅当本人明确要你现在回传电脑主屏画面，才用 qq_computer 的 action:"screenshot" 并带 request，自动回传一张，不另回文字。只问功能、谈别的设备、撤回、转发给别人都不能截。request 必须从本人本条消息逐字摘录，不能补词。'
         : '本条不是可单独核验的实时好友文字，不能凭此截图、用前台控件或回传文件。') +
       '查公开资料用 qq_public_web；先查再读本机文件。处理刚发的资料先 list 用 source=qq 取 id，再传 ids。制表用 table，实验用 experiment，写文档用 report，核对 Office 或导出 PDF 加 office=true。明确索取成品才用 artifact 带 request。' +
       '截图、处理文件、问状态都无需交出键鼠。按完看结果，说具体变化。拿不准就说哪一步没确认。语气像回熟人的消息，少说“已完成”“无法执行”。不用终端，不贴路径、内部编号或回执。\n' +
-      (record.screenAttached ? '你在和朋友聊天。看图和操作是两件事。能看到刚发的那一张静态图，看不到实时变化。只答眼前这句话。'+
+      (record.screenAttached ? '你在和朋友聊天。看图和操作是两件事。能看到刚发的那一张静态图，看不到实时变化。要填图中的空框且给了具体文字就用 draft 现场核对，只写不发；只问画面就直接聊。'+
         '遇到请本人确认的选项，就说清这个是在问你做过没有，得你自己选。把“做过”换成实际问的事。不能代替本人确认或答应代选。' :
        !view && this.recentScreen(binding)?.attached ? '先前的静态截图已从上下文收起，可以接着聊说过的内容。换话题就不用提图。' : '')
   }
@@ -567,6 +641,10 @@ export class ComputerTools {
   grounded(record, text) {
     if (!available(record?.binding) || typeof text!=='string') return text
     const status = record.windowEvidence
+    if (record.draftEvidence==='verified') return '填好了，没发送。'
+    if (draftHelp.has(record.draftEvidence)) return draftHelp.get(record.draftEvidence)
+    if ((record.screenAttached || status?.error==='snapshot_only') && draftClaim.test(text.trim()))
+      return '我还没往输入框里写。'
     if (record.screenError) return help.get(record.screenError) || help.get('screen_unavailable')
     // Only intervene on a claim about unverified work. Ordinary conversation
     // and supported answers, including multi-sentence ones, stay model-written.
@@ -680,6 +758,7 @@ export class ComputerTools {
 
   guard(exec, record) {
     const b = record.binding, name = exec.name, args = exec.arguments || {}
+    if (record.draftAttempted && name!=='qq_decide') return 'draft_already_attempted'
     if (record.screenAttempted) return 'only_requested_primary_screenshot'
     if (record.screenAttached && !['qq_decide','qq_send_meme','send_meme','qq_opensky','qq_computer'].includes(name)) {
       record.finishScreen=true
@@ -801,7 +880,7 @@ export class ComputerTools {
       const ack = authorized && await step(accepted?'accepted':'uncertain').catch(()=>null)
       const keep = accepted && !a.bridge.stopping && capture.value.vision===true &&
         ack?.ok===true && ack.value?.stage==='accepted' && ack.value.revision===revision
-      if (accepted && !a.bridge.stopping) this.keepScreen(b,request,keep ? bytes : undefined)
+      if (accepted && !a.bridge.stopping) this.keepScreen(b,request,keep ? bytes : undefined,capture.value.draft_anchor)
       if (!keep) bytes.fill(0)
     }
   }
@@ -869,7 +948,7 @@ export class ComputerTools {
         // prevent closing the image and moving on to another task.
         if (record.computerCalls?.size===1 && !record.windowEvidence) record.computerWindow=false
         return {...failure('snapshot_only'),executed:false,
-          next:'没有读取实时窗口。本轮附的是刚才的静态截图。能看图回答就直接说看到了什么，不要求交出窗口。问可见范围时讲清后续变化不可见。'}
+          next:'没有读取实时窗口。若本条已明确请你把指定文字填入图中的空框，直接改用 draft 带 text，不要按按钮。本轮附的是刚才的静态截图。能看图回答就直接说看到了什么，不要求交出窗口。问可见范围时讲清后续变化不可见。'}
       }
       if (result.code==='handoff_required' && !record.windowProof)
         return {...result,next:'未操作。若本人本条已明确委托具体程序，用同一 intent 重试一次，window 逐字填该程序原名，省略 app。没有点名就只问哪个窗口。'}
@@ -953,9 +1032,10 @@ export class ComputerTools {
   async execute(tool, args, exec) {
     const a = this.adapter, record = a.captureExec(exec), b = record.binding
     const sky = tool==='qq_opensky', local = sky || tool==='qq_computer'
-    if (sky && args && ['window','button','app'].some(k=>args[k]==='')) {
+    if (record.draftAttempted && !sky) return failure('draft_already_attempted')
+    if (sky && args && ['window','button','app','text'].some(k=>args[k]==='')) {
       args={...args}
-      for (const k of ['window','button','app']) if (args[k]==='') delete args[k]
+      for (const k of ['window','button','app','text']) if (args[k]==='') delete args[k]
     }
     if (tool==='qq_computer' && args?.action==='screenshot') {
       const reason = directive(record,args.request,'screenshot')
@@ -997,7 +1077,55 @@ export class ComputerTools {
     const calls = record.computerCalls ??= new Map(), signature = hash(tool,args)
     const found = calls.get(exec.callId)
     if (found) return found.signature === signature ? found.promise : failure('conflicting_call')
+    if (record.draftAttempted) return failure('draft_already_attempted')
     if (calls.size>=30) return failure('too_many_steps')
+    if (sky && args.intent==='draft') {
+      const span=draftSpan(b.directRequest)
+      if (args.quote===true && span && (args.text===undefined || args.text===span)) {
+        args={...args,text:span}
+        delete args.quote
+      } else if (args.quote===false) {
+        args={...args}
+        delete args.quote
+      }
+      const reason=draftInput(record,args,a.now())
+      if (reason) {
+        let next=draftHelp.get(reason)
+        if (reason==='draft_wrong_window' && record.screenAttached && record.draftOrigin)
+          next='尚未操作。window 不是这条私聊里的程序名。本人指刚才截图的唯一输入框时，省略 window 和 request，只传 intent:"draft" 和原来的文字参数。说了其他程序不能省略或改目标。'
+        if (reason==='draft_literal_required') {
+          next='未执行。仅当本人明确在这条私聊要求填草稿时才更正。'
+          if (span && !record.screenAttached) {
+            next+='填引号里的原文时，必须在同一次调用里同时传 intent:"draft"、window 和 quote:true。window 保留本人点名的程序原名，不传 text。'
+          } else {
+            next+=span ? '若要填唯一一段引号内的原文，传 intent:"draft", quote:true，不传 text。' :
+              'text 必须逐字摘录本条私聊的单行文字，保留原字标点。'
+            next+=record.screenAttached ? '只指图里的空框时不传 window。' : 'window 保留本人点名的程序原名。'
+          }
+        }
+        if (reason==='draft_target_required')
+          next='未执行。本轮没有可定位窗口的截图。若本人指定了程序，用 draft 重试一次，window 逐字填本条私聊的程序名，'+
+            (span===args.text ? '同时保留 quote:true，不传 text。' : '保留要填的 text。')+'没指定就只问程序名。'
+        // Only after a rejected model-proposed translation. A short owner
+        // sentence can help the same private turn copy the original script.
+        // No numeric selection is executable. The next call must supply a
+        // literal fragment and pass all checks again.
+        if (reason==='draft_literal_required' && !record.draftCopyHint && record.screenAttached &&
+            record.draftOrigin && !span && typeof args.text==='string' && /^[\x20-\x7e]+$/.test(args.text) &&
+            /[A-Za-z]/.test(args.text) && /^[\p{Script=Han}，。！？、；]{4,64}$/u.test(b.directRequest) &&
+            !/(?:验证码|密码|令牌|密钥|口令|私钥|助记词)/u.test(b.directRequest)) {
+          record.draftCopyHint=true
+          next='未填写。你给的是转述或译文。下面把本人原句逐字标好位置。只在确实有填写委托时，找到他要写的文字，去掉委托语和句末的疑问语气词，保留里面的标点。请直接照抄中文到 text，不填编号，不带 window。'
+          return {ok:false,executed:false,code:reason,next,original:[...b.directRequest].map((c,i)=>[i+1,c])}
+        }
+        return {ok:false,executed:false,code:reason,next}
+      }
+      record.draftAttempted=record.computerBusy=record.computerWindow=true
+      delete record.skyButtons
+      const promise=this.fillDraft(record,args,exec)
+      calls.set(exec.callId,{signature,promise})
+      return promise
+    }
     const after = !!(record.decision || record.ticket)
     let step = after ? tool === 'qq_computer' && clipStep(record,args,signature) : {...args}
     if (!step) return failure('task_before_decision_required')
@@ -1152,6 +1280,39 @@ export class ComputerTools {
     }
   }
 
+  async fillDraft(record, args, exec) {
+    const a=this.adapter, b=record.binding
+    let launched=false
+    const refuse=code=>{
+      const actual=draftHelp.has(code) ? code : 'draft_unconfirmed_no_retry'
+      record.draftEvidence=actual
+      return {ok:false,code:actual,verified:false,next:draftHelp.get(actual)}
+    }
+    try {
+      const owner=await this.verify(record,exec,true)
+      const budget=await a.checkBudget(record)
+      if (!budget.allowed) return refuse('draft_budget')
+      await this.verify(record,exec,true)
+      const origin=record.screenAttached ? record.draftOrigin : null
+      const revision=origin?.revision ?? record.computerRevision ?? null
+      const request={tool:'qq_draft_transport',cwd:owner.cwd,agent_preset:owner.preset,conversation_key:b.scope,
+        job:hash('draft',owner.workspace_key,owner.agent_key,b.scope,b.messageId),revision,
+        direct_text:b.directRequest,draft_at:b.directAt,origin,args:{action:'draft',text:args.text,
+          ...(args.window && {window:args.window})}}
+      launched=true
+      const response=await this.invokeWindow(path.join(owner.cwd,'napcat','computer_tasks.py'),request,record,exec)
+      await this.verify(record,exec,true)
+      if (response?.ok!==true) return refuse(response?.code)
+      const data=response.value
+      if (!Number.isSafeInteger(data?.revision) || (revision!==null && revision!==data.revision) ||
+          data.verified!==true || data.submitted!==false) return refuse()
+      record.computerRevision=data.revision
+      record.draftEvidence='verified'
+      return {ok:true,verified:true,submitted:false,next:'原文已写入并核对。只留草稿，没有发送。直接简短回复，不再调用任何操作。'}
+    } catch { return refuse(launched ? 'draft_unconfirmed_no_retry' : 'draft_not_delegated') }
+    finally { record.computerBusy=false }
+  }
+
   async invokeWindow(script,request,record,exec) {
     const controller = new AbortController()
     const cancel = () => controller.abort()
@@ -1162,7 +1323,9 @@ export class ComputerTools {
       if (exec.signal?.aborted || record.computerStopped || record.ended || record.claimConflict ||
           record.claimedInput?.lateReplyText?.size ||
           record.claimedInput?.arrival!==this.adapter.latestInbound.get(record.binding.scope)) return {ok:false,code:'handoff_ended'}
-      const result = await this.adapter.readTrustedHelper(script,request,{cwd:request.cwd,timeout:65000,signal})
+      // Include start-up and readback time above the per-code-point worker budget.
+      const timeout = request.tool==='qq_draft_transport' ? 9_000 + 24 * [...request.args.text].length : 65_000
+      const result = await this.adapter.readTrustedHelper(script,request,{cwd:request.cwd,timeout,signal})
       if (signal.aborted) return {ok:false,code:'handoff_ended'}
       return result
     } finally {

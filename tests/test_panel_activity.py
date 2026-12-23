@@ -741,6 +741,9 @@ class PanelActivityTests(unittest.TestCase):
     def test_only_complete_native_single_input_turns_have_a_known_origin(self):
         cases = [(['plugin:dsh-onebot', 'runtime-context', 'plugin:dsh-lanya-decision-reminder'], 'live'),
                  (['plugin:dsh-onebot', 'plugin:dsh-lanya-turn-context'], 'live'),
+                 (['plugin:dsh-onebot', 'plugin:dsh-lanya-turn-context', 'plugin:dsh-lanya-private-screen'], 'live'),
+                 (['plugin:dsh-lanya-private-screen'], 'unknown'),
+                 (['plugin:dsh-onebot', 'plugin:dsh-lanya-private-screen', 'plugin:dsh-onebot'], 'unknown'),
                  (['plugin:dsh-lanya-turn-context', 'plugin:dsh-lanya-observation'], 'observation'),
                  (['plugin:dsh-lanya-observation', 'runtime-context', 'plugin:dsh-lanya-turn-context', 'skill-catalog'], 'observation'),
                  (['skill-catalog', 'plugin:dsh-onebot'], 'live'),

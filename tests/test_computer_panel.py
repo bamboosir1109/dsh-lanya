@@ -233,6 +233,20 @@ class ComputerPanelTest(unittest.TestCase):
         self.assertTrue(p.locator("#kitControls").get_by_text("停止任务并收回").is_hidden())
         self.assertIn("未交出",p.locator("#kitAccess").inner_text())
 
+    def test_draft_has_a_separate_receipt_and_never_claims_delivery(self):
+        p = self.page
+        p.set_viewport_size({"width":354,"height":812})
+        pending = record(1, "draft_unknown", 0)
+        pending.update(label="填写未发送草稿", code="draft_unconfirmed_no_retry")
+        self.open(sample(window_enabled=True, draft_supported=True, recent=[pending]))
+        self.assertIn("只填草稿，不发送",p.locator("#kitDraftHint").inner_text())
+        jobs = p.locator("#kitJobs").inner_text()
+        self.assertIn("草稿待核对",jobs)
+        self.assertIn("不会重复填写",jobs)
+        self.assertNotIn("QQ 受理",jobs)
+        self.assertEqual(p.locator("#kitJobs").locator("img,a,button").count(),0)
+        self.assertFalse(p.evaluate("document.documentElement.scrollWidth > innerWidth+1"))
+
     def test_private_screen_and_foreground_choices_are_independent(self):
         p = self.page
         p.set_viewport_size({"width":354,"height":812})

@@ -79,20 +79,10 @@ def sample(ui, api, app, identity, check):
             return current
 
 
-def read(request):
-    here = Path(__file__).resolve().parent
-    sys.path.insert(0, str(here))
+def automation(root):
+    """Use only the locally verified UIA dependency in an isolated worker."""
     from computer_runtime import COM, PINNED, checked
-    from computer_sky import foreground
-    from life_state import need
-    identity = request["identity"]
-
-    def check():
-        actual = foreground()
-        need(all(actual[k] == identity[k] for k in ("hwnd", "pid", "last")), "handoff_ended")
-
-    check()
-    wheel = Path(request["root"]) / COM
+    wheel = Path(root) / COM
     checked(wheel, digest=PINNED[COM][1])
     sys.path.insert(0, str(wheel))
     import comtypes.client as client
@@ -102,6 +92,21 @@ def read(request):
     comtypes.gen.__path__ = [str(wheel / "comtypes" / "gen")]
     api = client.GetModule(str(Path(os.environ["SystemRoot"]) / "System32" / "UIAutomationCore.dll"))
     ui = client.CreateObject(api.CUIAutomation, interface=api.IUIAutomation)
+    return ui, api
+
+
+def read(request):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from computer_sky import foreground
+    from life_state import need
+    identity = request["identity"]
+
+    def check():
+        actual = foreground()
+        need(all(actual[k] == identity[k] for k in ("hwnd", "pid", "last")), "handoff_ended")
+
+    check()
+    ui, api = automation(request["root"])
     return sample(ui, api, request["app"], identity, check)
 
 

@@ -281,11 +281,16 @@ def state(store):
     return current
 
 
-def require(store, revision=None):
+def require_state(store, revision=None):
+    """Return the same snapshot used to check the grant, including its scope."""
     current = state(store)
     need(current["enabled"] is True and current["status"] == "ready", "computer_disabled", 409)
     need(revision is None or current["revision"] == revision, "computer_stopped", 409)
-    return current["revision"]
+    return current
+
+
+def require(store, revision=None):
+    return require_state(store, revision)["revision"]
 
 
 def inspect_kit(root):

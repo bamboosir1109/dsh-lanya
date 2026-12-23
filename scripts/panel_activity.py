@@ -64,7 +64,8 @@ NAMED_TOOL_LABELS = {
 DECISION_VERDICTS = {'reply', 'idle', 'defer', 'tool_action'}
 ACCOUNT_LABELS = {'status': '查看 QQ 动态状态', 'post': '发布 QQ 说说', 'signature': '更新 QQ 签名'}
 HOST_CONTEXT_KINDS = {'agent-instructions', 'runtime-context', 'skill-catalog', 'repeat-tool-reminder', 'compact-checkpoint',
-                      'plugin:dsh-lanya-decision-reminder', 'plugin:dsh-lanya-turn-context'}
+                      'plugin:dsh-lanya-decision-reminder', 'plugin:dsh-lanya-turn-context',
+                      'plugin:dsh-lanya-private-screen'}
 CHINA = dt.timezone(dt.timedelta(hours=8))
 
 

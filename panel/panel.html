@@ -1311,7 +1311,8 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
             <span class="kit-badge" id="kitRemoteState" role="status"></span>
           </div>
           <p id="kitRemoteHint">让目标窗口保持在最前面，用主 QQ 私聊说清程序和操作。仅限这一轮，最长 3 分钟。移动鼠标、按键或切换窗口即可收回。</p>
-          <p>支持计算器、Word、Excel 的部分按钮和读数，以及 QQ 消息与联系人切换、Edge 和 Chrome 部分导航与播放控件。不会代发消息或确认授权。</p>
+          <p id="kitDraftHint" hidden><strong>只填草稿，不发送</strong> · 把记事本或支持的编辑器放在主屏最前面，私聊说出程序名和要填的原文。开启模型看图后，也能在截图后的下一条私聊里指明图中的空框。已有内容会保留。</p>
+          <p>可操作计算器、Word、Excel 的部分按钮，切换 QQ 消息与联系人，控制 Edge 和 Chrome 的部分导航与播放。不会替你确认授权。</p>
         </div>
         <div id="kitRemoteControls" class="kit-controls"></div>
       </section>
@@ -3026,7 +3027,7 @@ const loadLeisure = (() => {
   const kitLabels = {absent:'未安装',installing:'正在安装',failed:'安装未完成',interrupted:'安装中断',update_required:'有更新',ready:'已就绪'};
   const kitStatuses = {
     running:['执行中','active'],done:['完成','good'],partial:['部分完成','warn'],
-    captured:['已截图，待发送','active'],accepted:['QQ 接口已受理','good'],unconfirmed:['发送待确认','warn'],
+    draft_unknown:['草稿待核对','warn'],captured:['已截图，待发送','active'],accepted:['QQ 接口已受理','good'],unconfirmed:['发送待确认','warn'],
     failed:['实验未通过','error'],error:['未完成','error'],interrupted:['已中断','warn']
   };
   const kitApps = {calculator:'计算器',word:'Word',excel:'Excel'};
@@ -3070,6 +3071,11 @@ const loadLeisure = (() => {
   const kitTips = new Map([
     ['handoff_required','要点按钮，请展开「临时交出一个前台窗口」，选程序后在 6 秒内切到它。截图使用上方的独立开关。'],
     ['handoff_ended','这次窗口操作已结束。要继续点按钮，请重新选择窗口。'],
+    ['draft_occupied','框里已有内容，未覆盖。请先整理好草稿。'],
+    ['draft_ambiguous','页面有多个输入框。请只保留要填写的空框。'],
+    ['draft_wrong_window','操作期间窗口有变化，请检查当前前台程序。'],
+    ['draft_field_unavailable','没有可核对的空白编辑框，本次没有填写。'],
+    ['draft_unconfirmed_no_retry','请核对输入框。不会重复填写，也不会按发送。'],
     ['screen_locked','请先解锁电脑，再从主 QQ 私聊请求截图。'],
     ['screen_cancelled','已在电脑上取消，未发送截图。'],
     ['screen_expired','请求已过期，请重新私聊请求截图。'],
@@ -3151,6 +3157,7 @@ const loadLeisure = (() => {
     $('kitSnapshot').hidden=!on||typeof c?.screen_enabled!=='boolean';
     const remote=$('kitRemoteControls'),canHandoff=c?.window_enabled===true,vision=c?.vision_enabled===true;
     $('kitRemote').hidden=!on||caps.opensky!==true||typeof c?.window_enabled!=='boolean';
+    $('kitDraftHint').hidden=c?.draft_supported!==true;
     $('kitVisionHint').hidden=!allowsShot||typeof c?.vision_enabled!=='boolean';
     for(const box of [control,quick,manage,apps,shots,remote])box.replaceChildren();
     mode.dataset.tone=on?'good':installing?'active':!available||['failed','interrupted'].includes(c?.status)?'warn':'';

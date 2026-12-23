@@ -219,6 +219,28 @@ class NativeDailyReportTests(unittest.TestCase):
         self.assertIsNone(today['total'])
         self.assertEqual(today['unclassified_count'], 1)
 
+    def test_private_picture_is_host_context_not_another_charge_origin(self):
+        rows = self.rows['private'][1]
+        rows[2]['data']['source']['kind'] = 'plugin:dsh-onebot'
+        # Exercise both projections' host context sets with the same input.
+        self.assertIn('plugin:dsh-lanya-private-screen', activity.HOST_CONTEXT_KINDS)
+        for kind in sorted(activity.HOST_CONTEXT_KINDS):
+            extra = copy.deepcopy(rows[2])
+            extra['data']['source']['kind'] = kind
+            rows.insert(3, extra)
+        for seq, row in enumerate(rows[1:]):
+            row['seq'] = seq
+        self.save('private')
+        day = self.report()['days'][-1]
+        self.assertEqual((day['private'], day['autonomy'], day['total']), (0.01, 0, 0.03))
+        self.assertTrue(day['reconciled'])
+        for source in ('plugin:dsh-lanya-private-screen', 'plugin:other-screen'):
+            rows[2]['data']['source']['kind'] = source
+            self.save('private')
+            day = self.report()['days'][-1]
+            self.assertIsNone(day['total'])
+            self.assertEqual(day['unclassified_count'], 1)
+
     def test_mismatched_ledger_is_null_not_silently_repriced(self):
         value = json.loads(self.ledger.read_text()); value['days'][self.day]['sessions'][0]['apiCost'] = 99
         self.write(self.ledger, value)

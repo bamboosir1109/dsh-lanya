@@ -35,6 +35,7 @@ class PackageTests(unittest.TestCase):
         paths = {entry["path"] for entry in json.loads(result.stdout)[0]["files"]}
         required = {
             "scripts/computer_window.py", "scripts/computer_navigation.py", "tests/test_computer_window.py",
+            "scripts/computer_draft.py", "tests/test_computer_draft.py",
             "scripts/computer_display.py", "tests/test_computer_display.py", "scripts/computer_sky.mjs",
             "scripts/panel_runtime.py", "tests/test_panel_runtime.py",
             "scripts/life_executor.py", "scripts/life_state.py", "scripts/life_guard.py", "scripts/life_reader.py",
