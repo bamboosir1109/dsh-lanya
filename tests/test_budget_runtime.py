@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,110 @@ class BudgetRuntimeTests(unittest.TestCase):
     def configure(self, autonomy=1, private=0, group=0, reserve=0.05):
         return budget.save_config({'limits': {'autonomy': autonomy, 'private': private, 'group': group}, 'reserve_cny': reserve},
                                   budget.get_snapshot(self.now)['revision'])
+
+    def test_unstarted_autonomy_settles_at_zero_without_holding_the_daily_reserve(self):
+        self.configure(autonomy=0.05)
+        self.assertTrue(self.run_op()['allowed'])
+        self.assertEqual(self.run_op(turn_key='c' * 64)['reason'], 'budget_exhausted')
+        receipt = {'budget_contract': budget.CONTRACT, 'api_cost_cny': 0, 'start_seq': 1, 'end_seq': 2,
+                   'calls': 0, 'priced': True}
+        with self.assertRaisesRegex(budget.BudgetError, 'invalid_budget_cost_receipt'):
+            self.run_op(operation='settle', receipt=dict(receipt, api_cost_cny=0.01))
+        self.assertTrue(self.run_op(operation='settle', receipt=receipt)['settled'])
+        self.assertTrue(self.run_op(operation='settle', receipt=receipt)['duplicate'])
+        self.assertTrue(self.run_op(turn_key='c' * 64)['allowed'])
+        self.run_op(turn_key='c' * 64, operation='unknown')
+        with self.assertRaisesRegex(budget.BudgetError, 'invalid_budget_cost_receipt'):
+            self.run_op(turn_key='c' * 64, operation='settle', receipt=receipt)
+        self.assertTrue(self.run_op(origin='live', turn_key='d' * 64)['allowed'])
+        with self.assertRaisesRegex(budget.BudgetError, 'invalid_budget_cost_receipt'):
+            self.run_op(origin='live', turn_key='d' * 64, operation='settle', receipt=receipt)
+
+    def test_ledger_refuses_hardlinked_wal_before_open_or_reuse(self):
+        self.configure(autonomy=3)
+        self.assertTrue(self.run_op()["allowed"])
+        other = self.root / "unrelated"
+        other.write_bytes(b"keep this intact")
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(suffix=suffix):
+                link = self.data / ("autonomy-budget.sqlite" + suffix)
+                os.link(other, link)
+                try:
+                    with self.assertRaisesRegex(budget.BudgetError, "unsafe_budget_path"):
+                        budget.LedgerWorker.binding()
+                    with self.assertRaisesRegex(budget.BudgetError, "unsafe_budget_path"):
+                        self.run_op(operation="check")
+                    self.assertEqual(other.read_bytes(), b"keep this intact")
+                finally:
+                    link.unlink()
+
+    def test_persistent_worker_rechecks_limits_owner_and_ledger_after_other_writers(self):
+        self.configure(autonomy=3)
+        budget.project_conf.load=lambda **kwargs:None
+        worker=budget.LedgerWorker()
+        self.addCleanup(worker.close)
+        def call(op="reserve",**extra):
+            return worker.run(json.dumps(dict(self.request,operation=op,**extra)).encode())
+        with patch.object(budget.time,"time",return_value=self.now/1000):
+            self.assertTrue(call()["allowed"])
+            if worker.connection is not None:
+                self.assertEqual(worker.connection.execute("PRAGMA synchronous").fetchone()[0],2)
+                self.assertEqual(worker.connection.execute("PRAGMA journal_mode").fetchone()[0],"wal")
+            self.assertTrue(call("check")["allowed"])
+            self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["reserved_cny"],0.05)
+            receipt=dict(api_cost_cny=0.9,start_seq=1,end_seq=2,calls=1,priced=True,budget_contract=budget.CONTRACT)
+            self.assertTrue(self.run_op(operation="settle",receipt=receipt)["settled"])
+            self.assertTrue(call("settle",receipt=receipt)["duplicate"])
+            self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["spent_cny"],0.9)
+            with self.assertRaisesRegex(budget.BudgetError,"owner_conflict"):
+                call("check",conversation_key="private:202")
+            self.configure(autonomy=0.9)
+            self.assertFalse(call(turn_key="f"*64)["allowed"])
+            self.configure(autonomy=3)
+            self.assertTrue(call(turn_key="f"*64)["allowed"])
+            self.configure(autonomy=0.9)
+            self.assertFalse(call(turn_key="c"*64)["allowed"])
+            worker.close()
+            self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["reserved_cny"],0.05)
+
+    def test_worker_crash_keeps_unsettled_reservation_and_never_doubles_spending(self):
+        self.configure(autonomy=3)
+        child = (
+            "import sys,os,json;sys.path.insert(0,sys.argv[1]);import budget_runtime as b;"
+            "b.project_conf.data_dir=lambda:sys.argv[2];b.project_conf.work_dir=lambda:sys.argv[3];"
+            "b.project_conf.get=lambda key,default=None:'fixture' if key=='decisions.agentPreset' else default;"
+            "b.project_conf.load=lambda **kwargs:None;b.time.time=lambda:int(sys.argv[4])/1000;"
+            "w=b.LedgerWorker();assert w.run(sys.stdin.buffer.read())['allowed'];os._exit(0)"
+        )
+        proc=subprocess.run([sys.executable,"-B","-c",child,str(REPO/"scripts"),str(self.data),str(self.root),str(self.now)],
+                            input=json.dumps(self.request).encode(),capture_output=True,timeout=15,
+                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertFalse(self.run_op(instance_id="d"*64)["allowed"])
+        info=budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]
+        self.assertEqual((info["spent_cny"],info["reserved_cny"],info["unknown_count"]),(0,0.05,1))
+        receipt=dict(api_cost_cny=0.9,start_seq=1,end_seq=2,calls=1,priced=True,budget_contract=budget.CONTRACT)
+        for again in (False,True):
+            self.assertEqual(self.run_op(operation="settle",receipt=receipt)["duplicate"],again)
+        with budget._transaction() as db:
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0],"ok")
+        self.assertEqual(budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]["spent_cny"],0.9)
+
+    def test_worker_keeps_competing_reservations_within_daily_limit(self):
+        self.configure(autonomy=0.1)
+        budget.project_conf.load=lambda **kwargs:None
+        def reserve(i):
+            worker=budget.LedgerWorker()
+            try:
+                return [worker.run(json.dumps(dict(self.request,turn_key=hashlib.sha256(
+                    str((i,j)).encode()).hexdigest())).encode())["allowed"] for j in range(2)]
+            finally:
+                worker.close()
+        with patch.object(budget.time,"time",return_value=self.now/1000), ThreadPoolExecutor(4) as pool:
+            results=list(pool.map(reserve,range(4)))
+        self.assertEqual(sum(map(sum,results)),2)
+        info=budget.get_snapshot(self.now)["usage"]["buckets"]["autonomy"]
+        self.assertEqual((info["reserved_cny"],info["unknown_count"]),(0.1,2))
 
     def test_snapshot_missing_is_read_only_and_not_historical_zero(self):
         value = budget.get_snapshot(self.now)
@@ -114,6 +219,27 @@ class BudgetRuntimeTests(unittest.TestCase):
         self.assertEqual(state['reserved_cny'], 0.1)
         self.assertTrue(state['exhausted'])
 
+    def test_reply_check_can_read_committed_reservation_while_another_turn_prepares_a_write(self):
+        live = {'origin': 'live'}
+        self.assertTrue(self.run_op(**live)['allowed'])
+        writer = sqlite3.connect(budget._paths()[1])
+        try:
+            writer.execute('BEGIN IMMEDIATE')
+            writer.execute('UPDATE budget_turns SET status=? WHERE turn_key=?', ('unknown', self.request['turn_key']))
+            self.assertTrue(self.run_op(operation='check', **live)['allowed'])
+            writer.commit()
+            self.assertFalse(self.run_op(operation='check', **live)['allowed'])
+        finally:
+            writer.close()
+
+    def test_reply_check_refuses_a_configuration_revision_that_changes_during_the_read(self):
+        live = {'origin': 'live'}
+        self.assertTrue(self.run_op(**live)['allowed'])
+        config, revision = budget._config()
+        with patch.object(budget, '_config', side_effect=[(config, revision), (config, 'changed')]):
+            with self.assertRaisesRegex(budget.BudgetError, 'budget_configuration_changed'):
+                self.run_op(operation='check', **live)
+
     def test_actual_turn_receipt_settles_once_and_conflicting_receipt_refused(self):
         self.run_op()
         receipt = {'budget_contract': budget.CONTRACT, 'api_cost_cny': 0.031, 'start_seq': 100, 'end_seq': 131, 'calls': 2, 'priced': True}
@@ -136,6 +262,20 @@ class BudgetRuntimeTests(unittest.TestCase):
         self.assertFalse(state['can_start_new_turn'])
         self.assertEqual(state['blocked_reason'], 'insufficient_reserve')
         self.assertFalse(self.run_op(turn_key='e' * 64)['allowed'])
+        probe = {'operation': 'autonomy_readiness', 'budget_contract': budget.CONTRACT}
+        self.assertEqual(budget.operate(probe, self.now), {'read_only': True, 'can_start_new_turn': False})
+        self.assertEqual(budget.operate(probe, self.now + 86400000), {'read_only': True, 'can_start_new_turn': True})
+        self.assertEqual(budget.get_snapshot(self.now)['usage']['buckets']['autonomy'], state)
+
+    def test_autonomous_readiness_uses_only_todays_autonomous_bucket_and_creates_no_files(self):
+        probe = {'operation': 'autonomy_readiness', 'budget_contract': budget.CONTRACT}
+        self.assertTrue(budget.operate(probe, self.now)['can_start_new_turn'])
+        self.assertFalse(self.data.exists())
+        self.run_op()
+        with patch.object(budget, '_bucket_summary', wraps=budget._bucket_summary) as summary:
+            self.assertTrue(budget.operate(probe, self.now)['can_start_new_turn'])
+            summary.assert_called_once()
+            self.assertEqual(summary.call_args.args[-1], 'autonomy')
 
     def test_unknown_keeps_reservation_and_restart_does_not_replay(self):
         self.run_op()

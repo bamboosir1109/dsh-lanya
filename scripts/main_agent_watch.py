@@ -240,7 +240,7 @@ def _tcp_table_api():
     return api
 
 
-def decode_listener_table(raw, family):
+def decode_listener_table(raw, family, *, owner_ports=None):
     """Decode only complete owner-PID listener tables; other states are unknown."""
     layouts = {2: (TcpTable, TcpRow), 23: (Tcp6Table, Tcp6Row)}
     if family not in layouts or not 4 <= len(raw) <= TCP_TABLE_MAX_BYTES:
@@ -259,11 +259,14 @@ def decode_listener_table(raw, family):
         port = socket.ntohs(item.local_port & 0xffff)
         if not port:
             raise ValueError('listener_table_invalid_port')
-        ports.add(port)
+        if owner_ports is None:
+            ports.add(port)
+        elif port in owner_ports:
+            ports.add((port, item.pid))
     return ports
 
 
-def listener_table(family, api=None):
+def listener_table(family, api=None, *, owner_ports=None):
     """None means unknown, including unsupported families or incomplete fetches."""
     if family not in (2, 23):
         return None
@@ -285,7 +288,7 @@ def listener_table(family, api=None):
                 continue
             if result != 0 or not 4 <= size.value <= capacity:
                 return None
-            return decode_listener_table(buffer.raw[:size.value], family)
+            return decode_listener_table(buffer.raw[:size.value], family, owner_ports=owner_ports)
     except (OSError, ValueError, OverflowError, AttributeError):
         pass
     return None

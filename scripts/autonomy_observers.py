@@ -5,22 +5,93 @@ No independent LLM, outgoing messages, seen mutation, or memory writes here.
 import hashlib
 import json
 import time
+from pathlib import Path
 
-from decision_events import project_scope, submit_project_observation, observation_review_chain
+from decision_events import (autonomous_rest_state, canonical_json, project_scope,
+                             submit_project_observation, observation_review_chain)
 from bili_social_backend import normalize_notification, has_more
 
 
+def _suggestion(day, comments, mention):
+    flags = {"comments_allowed": comments, "mention_requested": mention}
+    digest = hashlib.sha256(json.dumps(flags, sort_keys=True).encode()).hexdigest()[:16]
+    return "bili-review:" + day + ":" + digest, {"date": day, "preferences": flags}
+
+
+def _today(now):
+    # The wake instant is 08:00 in Shanghai, exactly midnight UTC.
+    rest = autonomous_rest_state(now)
+    if not rest["resting"]:
+        return time.strftime("%Y-%m-%d", time.gmtime(rest["current_day_wake_at"] // 1000))
+
+
+def _suggestions():
+    from project_conf import data_dir
+    # Reuse the immutable, bounded record format, but never put a topic into
+    # the dispatch queue. It is neither a separate turn nor a device grant.
+    return Path(data_dir()) / "leisure-suggestions"
+
+
 def entertainment_review(*, do_comment=True, mention=False):
-    day = time.strftime("%Y-%m-%d")
-    preferences = {"comments_allowed": bool(do_comment), "mention_requested": bool(mention)}
-    fingerprint = hashlib.sha256(json.dumps(preferences, sort_keys=True).encode()).hexdigest()[:16]
+    """Accept a topic from the local panel for the next ordinary primary opportunity."""
+    scope = project_scope()
+    reply = {"ok": True, "queued": False, "delivered": False, "mode": "unified"}
+    day = _today(int(time.time() * 1000))
+    if not day:
+        return dict(reply, state="autonomy_rest")
+    event_id, payload = _suggestion(day, bool(do_comment), bool(mention))
     result = submit_project_observation(
-        scope=project_scope(), kind="entertainment.review", producer="bili-opportunity",
-        event_id="bili-review:" + day + ":" + fingerprint,
-        payload={"date": day, "preferences": preferences,
-                 "instruction": "Optional entertainment opportunity. Use your persona, current plan and memory to decide whether to browse Bilibili, do something else, or idle. Use actual tools for any chosen action; do not claim you watched or posted without tool evidence."})
-    return {"ok": True, "queued": result["submitted"], "delivered": False,
-            "state": result["state"], "mode": "unified"}
+        scope=scope, kind="entertainment.review", producer="bili-opportunity", directory=_suggestions(),
+        event_id=event_id, payload=payload)
+    return dict(reply, queued=result["submitted"], state="suggested" if result["submitted"] else "already_suggested")
+
+
+def latest_suggestion(scope, now, after, *, event_id=None):
+    """Only the newest unoffered, same-day pair of booleans can reach the primary model."""
+    folder = _suggestions()
+    if not folder.is_dir() or scope != project_scope():
+        return
+    from project_conf import get, work_dir
+    from runtime_capabilities import owner_of
+    owner = owner_of(work_dir(), str(get("decisions.agentPreset", "") or ""))
+    if event_id:
+        # Publishing is atomic, but saving the producer state is a second
+        # write. A later suggestion must not change an already published turn.
+        try:
+            pinned = observation_review_chain(scope, event_id)["event"]
+        except FileNotFoundError:
+            pass
+        else:
+            original = pinned["payload"].get("optional_interest")
+            if (isinstance(original, dict) and original.get("only_for") == event_id and
+                    not any(pinned[k] != v for k, v in owner.items()) and
+                    type(original.get("suggested_at")) is int and after < original["suggested_at"] <= now and
+                    all(type(original.get(k)) is bool for k in ("comments_allowed", "mention_requested"))):
+                return original["suggested_at"], {k: original[k] for k in ("comments_allowed", "mention_requested")}
+            return
+    day = _today(now)
+    if not day:
+        return
+    latest = None
+    # There are only four possible combinations. No history scan or arbitrary
+    # user-provided text. Equal timestamps prefer the more restrictive pair.
+    for comments in (False, True):
+        for mention in (False, True):
+            note_id, payload = _suggestion(day, comments, mention)
+            try:
+                row = observation_review_chain(scope, note_id, directory=folder, limit=1)
+            except FileNotFoundError:
+                continue
+            event = row["event"]
+            at = event["created_at"]
+            if (row["completion"] is not None or event["kind"] != "entertainment.review" or
+                    event["producer"] != "bili-opportunity" or any(event[k] != v for k, v in owner.items()) or
+                    canonical_json(event["payload"]) != canonical_json(payload) or
+                    not after < at <= now or _today(at) != day):
+                continue
+            if latest is None or at > latest[0]:
+                latest = (at, payload["preferences"])
+    return latest
 
 
 def _items(response, keys):

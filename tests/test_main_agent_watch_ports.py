@@ -63,6 +63,14 @@ def evidence(hosts=0, unknown=False, ports=None, absent=None, fresh=False):
 
 
 class ListenerBuffers(unittest.TestCase):
+    def test_only_requested_panel_ports_include_owners(self):
+        for family in (2, 23):
+            sample = table(family, [19388, 19389, 19388, 17222])
+            self.assertEqual(watch.listener_table(family, FakeApi(sample)), {19388, 19389, 17222})
+            self.assertEqual(watch.listener_table(family, FakeApi(sample), owner_ports={19388, 19389}),
+                             {(19388, 100), (19389, 100)})
+            self.assertIsNone(watch.listener_table(family, FakeApi(sample[:-1]), owner_ports={19388}))
+
     def test_ipv4_wildcard_and_specific_addresses_network_order_and_duplicates(self):
         for address in (0, 0x0100007f):
             self.assertEqual(watch.decode_listener_table(table(2, [19387, 8643, 19387], address), 2), {19387, 8643})

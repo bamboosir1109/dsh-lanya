@@ -23,19 +23,22 @@ function backendAbsolute(value) {
 }
 function backendJson(file, optional = false) {
   try {
-    for (let current = file;; current = path.dirname(current)) {
-      if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) throw backendFailure()
+    // One non-following probe per path component. Still check the parents
+    // when the optional leaf is absent (e.g. a dangling directory link).
+    const before = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false })
+    for (let current = path.dirname(file);; current = path.dirname(current)) {
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) throw backendFailure()
       if (path.dirname(current) === current) break
     }
-    const before = fs.statSync(file, { bigint: true })
-    if (!before.isFile() || before.size > 4n * 1024n * 1024n) throw backendFailure()
-    const raw = fs.readFileSync(file), after = fs.statSync(file, { bigint: true })
-    if (before.ino !== after.ino || before.mtimeNs !== after.mtimeNs || before.size !== after.size) throw backendFailure()
+    if (!before && optional) return null
+    if (!before?.isFile() || before.size > 4n * 1024n * 1024n) throw backendFailure()
+    const raw = fs.readFileSync(file), after = fs.lstatSync(file, { bigint: true })
+    if (!after.isFile() || before.dev !== after.dev || before.ino !== after.ino ||
+        before.mtimeNs !== after.mtimeNs || before.size !== after.size) throw backendFailure()
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw).replace(/^\uFEFF/, ''))
     if (!backendObject(value)) throw backendFailure()
     return value
   } catch (error) {
-    if (optional && error.code === 'ENOENT') return null
     throw backendFailure()
   }
 }

@@ -1,0 +1,167 @@
+{
+  "base_sha256": "7420ae1b947b826f756290c2cc5ed32a892dce590b9a426162d58bfc4034c873",
+  "edits": [
+    {
+      "start": 0,
+      "end": 0,
+      "lines": [
+        "// LANYA_EGRESS_PATCH_V1\n",
+        "// LANYA_REPLAY_ISOLATION_V1\n",
+        "// LANYA_POLICY_PATCH_V1\n"
+      ]
+    },
+    {
+      "start": 25,
+      "end": 25,
+      "lines": [
+        "import { OneBotDecisionAdapter } from './lanya-policy-adapter.js';\n",
+        "import { isAbsolute, join } from 'node:path';\n"
+      ]
+    },
+    {
+      "start": 66,
+      "end": 67,
+      "lines": [
+        "    constructor(deps, diagnosticOptions) {\n"
+      ]
+    },
+    {
+      "start": 68,
+      "end": 68,
+      "lines": [
+        "        // Trusted replay assembly only: never taken from events or model arguments.\n",
+        "        if (diagnosticOptions !== undefined && (diagnosticOptions.offlineReplay !== true ||\n",
+        "            typeof diagnosticOptions.root !== 'string' || !isAbsolute(diagnosticOptions.root))) {\n",
+        "            throw new Error('An explicit absolute offline replay root is required');\n",
+        "        }\n",
+        "        this.diagnosticReplay = diagnosticOptions?.offlineReplay === true;\n",
+        "        this.lanyaPolicy = new OneBotDecisionAdapter(this, deps, this.diagnosticReplay ? {\n",
+        "            stateFile: join(diagnosticOptions.root, 'decision-policy.json'),\n",
+        "            pumpFactory: () => ({ start: async () => false, stop() {}, drain: async () => ({ processed: 0, status: 'offline-disabled' }) }),\n",
+        "            memoryContext: async () => null,\n",
+        "            runtimeCapabilities: async () => null,\n",
+        "        } : { configFile: new URL('./lanya-policy.config.json', import.meta.url) });\n"
+      ]
+    },
+    {
+      "start": 106,
+      "end": 106,
+      "lines": [
+        "            diagnosticReplay: this.diagnosticReplay,\n",
+        "            observeInbound: inbound => this.lanyaPolicy.observeInbound(inbound),\n"
+      ]
+    },
+    {
+      "start": 133,
+      "end": 133,
+      "lines": [
+        "        this.lanyaPolicy.attachOutbound(this.outbound);\n"
+      ]
+    },
+    {
+      "start": 157,
+      "end": 157,
+      "lines": [
+        "            void this.lanyaPolicy.start().catch(error => this.deps.log('error', 'observation_pump_start_failed:' + error.name));\n"
+      ]
+    },
+    {
+      "start": 162,
+      "end": 162,
+      "lines": [
+        "        await this.lanyaPolicy.stop();\n"
+      ]
+    },
+    {
+      "start": 287,
+      "end": 287,
+      "lines": [
+        "                inbound.lanyaInjected = injected;\n"
+      ]
+    },
+    {
+      "start": 318,
+      "end": 319,
+      "lines": [
+        "        await this.lanyaPolicy.processInbound(inbound, () => this.inbound.processInbound(inbound));\n"
+      ]
+    },
+    {
+      "start": 324,
+      "end": 325,
+      "lines": [
+        "        let final = this.prefixTurn(chatId, text);\n"
+      ]
+    },
+    {
+      "start": 327,
+      "end": 327,
+      "lines": [
+        "        final = await this.lanyaPolicy.enrichContext(chatId, final);\n"
+      ]
+    },
+    {
+      "start": 338,
+      "end": 338,
+      "lines": [
+        "        this.lanyaPolicy.queueTurn(chat);\n"
+      ]
+    },
+    {
+      "start": 344,
+      "end": 345,
+      "lines": [
+        "            source: { kind: this.lanyaPolicy.captureInbound(chatId)?.origin === 'observation' ? 'plugin:dsh-lanya-observation' : 'plugin:dsh-onebot' },\n"
+      ]
+    },
+    {
+      "start": 371,
+      "end": 371,
+      "lines": [
+        "    dispatchObservation(event) { return this.lanyaPolicy.dispatchObservation(event); }\n"
+      ]
+    },
+    {
+      "start": 533,
+      "end": 533,
+      "lines": [
+        "        return this.lanyaPolicy.dispatchEgress(action, params, chatId, (action, params) => {\n"
+      ]
+    },
+    {
+      "start": 552,
+      "end": 552,
+      "lines": [
+        "        });\n"
+      ]
+    },
+    {
+      "start": 618,
+      "end": 619,
+      "lines": [
+        "            this.lanyaPolicy.onTurnStart(chat, event.data.turn);\n"
+      ]
+    },
+    {
+      "start": 628,
+      "end": 629,
+      "lines": [
+        "            this.lanyaPolicy.onAssistantMessage(chatId, chat, event);\n"
+      ]
+    },
+    {
+      "start": 632,
+      "end": 633,
+      "lines": [
+        "            this.lanyaPolicy.onTurnEnd(chatId, chat, event);\n"
+      ]
+    },
+    {
+      "start": 727,
+      "end": 728,
+      "lines": [
+        "        registerTools(agentCtx, this, this.lanyaPolicy.connectionFacade(), {\n"
+      ]
+    }
+  ]
+}

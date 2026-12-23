@@ -228,6 +228,37 @@ class AndroidPanelTests(unittest.TestCase):
         self.assertEqual(state["shot_id"], result["shot_id"])
         self.assertEqual(self.adapter.image(self.adapter.serial, state["shot_id"]), self.image)
 
+    def test_manual_capture_omits_only_the_two_replaceable_queue_syncs(self):
+        with mock.patch("os.fsync", wraps=os.fsync) as sync:
+            ack = self.adapter.submit(self.job())
+        self.assertEqual(sync.call_count, 0)
+        self.assertEqual(self.read("panel-request.json")["seq"], ack["seq"])
+        self.assertEqual(self.read("cmd.json"), dict(self.job(), seq=ack["seq"]))
+        self.assertEqual(self.adapter.status()["status"], "pending")
+        self.assert_code("busy", self.adapter.submit, self.job())
+        self.assert_code("pending", self.adapter.image, self.adapter.serial, self.view["shot_id"])
+
+    def test_action_and_agent_queue_syncs_are_mandatory_and_not_client_options(self):
+        for option in ("durable", "ephemeral", "agent_deadline"):
+            self.assert_code("bad_job", self.adapter.submit, self.job(**{option: False}))
+        for job, agent in [(self.job("key", key="BACK"), False), (self.job("tap", x=1, y=1), True),
+                           (self.job(), True)]:
+            with self.subTest(action=job["action"], agent=agent):
+                with mock.patch("os.fsync", wraps=os.fsync) as sync:
+                    self.adapter.submit(job, agent=agent)
+                self.assertEqual(sync.call_count, 2)
+                self.assertEqual("agent_deadline" in self.read("cmd.json"), agent)
+                (self.directory / "cmd.json").unlink()
+                self.write("panel-request.json", {"seq": 1, "serial": self.adapter.serial, "submitted_at": self.clock})
+
+    def test_manual_capture_publication_failure_still_persists_failure_marker(self):
+        with mock.patch("os.fsync", wraps=os.fsync) as sync, mock.patch("os.link", side_effect=FileExistsError):
+            self.assert_code("busy", self.adapter.submit, self.job())
+        self.assertEqual(sync.call_count, 1)
+        self.assertTrue(self.read("panel-request.json")["publish_failed"])
+        self.assertEqual(self.adapter.status()["code"], "queue_failed")
+        self.assertFalse(list(self.directory.glob("panel-cmd-*")))
+
     def test_failed_action_keeps_error_and_never_serves_old_png(self):
         response = self.adapter.submit(self.job("key", key="HOME"))
         (self.directory / "cmd.json").unlink()

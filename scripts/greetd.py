@@ -33,9 +33,6 @@ import random
 import re
 import subprocess
 import time
-import urllib.request
-
-import qq_backend
 
 ADMIN = ""          # the owner; she should not "greet" him like a stranger
 # Read it from config - it is identity, not source.
@@ -60,49 +57,14 @@ STATE = os.path.join(LANYA, "greet.state.json")
 LOG = os.path.join(LANYA, "greet.log")
 SENT = os.path.join(LANYA, "sent-log.txt")
 
-# DSH install root - found, not assumed, so the repo carries no drive letter.
-DSH = ""
-try:
-    _rel = os.path.join("resources", "runtime", "cli", "bin", "dsh.cmd")
-    for _d in "CDEFG":
-        _c = _d + ":\\DSH"
-        if os.path.isfile(os.path.join(_c, _rel)):
-            DSH = os.path.join(_c, _rel)
-            break
-except Exception:
-    pass
+from daemon_io import api, cli_path, load, log_line, save
+DSH = cli_path()
 MAX_PER_DAY = 2
 DAY_START, DAY_END = 10, 22
 
 
 def log(msg):
-    line = "[%s] %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg)
-    try:
-        with open(LOG, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except Exception:
-        pass
-    print(line)
-
-
-def api(action, payload):
-    return qq_backend.call(action, payload, timeout=15)
-
-
-def load(path, default):
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except Exception:
-        return default
-
-
-def save(path, obj):
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(obj, fh, ensure_ascii=False)
-    except Exception:
-        pass
+    log_line(LOG, msg)
 
 
 def profiles():

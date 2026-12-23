@@ -6,6 +6,7 @@ Existing notes/diaries and foreign files are never adopted or overwritten.
 from contextlib import contextmanager
 import ctypes
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -143,6 +144,33 @@ def _location(workspace, agent_preset, data_directory):
     return data / 'activity-journal' / owner[:32], owner
 
 
+def _try_lock(fd, writer):
+    """Share the same first byte with existing exclusive writers on Windows."""
+    if os.name != 'nt':
+        import fcntl
+        mode = fcntl.LOCK_EX if writer else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        return lambda: fcntl.flock(fd, fcntl.LOCK_UN)
+    import msvcrt
+    from ctypes import wintypes
+    class Overlapped(ctypes.Structure):
+        _fields_ = [('internal', ctypes.c_size_t), ('high', ctypes.c_size_t),
+                    ('offset', wintypes.DWORD), ('offset_high', wintypes.DWORD), ('event', wintypes.HANDLE)]
+    api = ctypes.WinDLL('kernel32', use_last_error=True)
+    info = Overlapped()
+    handle = wintypes.HANDLE(msvcrt.get_osfhandle(fd))
+    # LOCKFILE_FAIL_IMMEDIATELY. Only the writer also uses LOCKFILE_EXCLUSIVE_LOCK.
+    if not api.LockFileEx(handle, 3 if writer else 1, 0, 1, 0, ctypes.byref(info)):
+        code = ctypes.get_last_error()
+        if code == 33:  # ERROR_LOCK_VIOLATION
+            raise BlockingIOError(errno.EAGAIN, 'journal_locked')
+        raise ctypes.WinError(code)
+    def release():
+        if not api.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    return release
+
+
 @contextmanager
 def _lock(root, create=False):
     path = _ordinary(root / '.lock')
@@ -152,29 +180,30 @@ def _lock(root, create=False):
     before = path.lstat()
     _need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size == 1)
     fd = os.open(path, os.O_RDWR if create else os.O_RDONLY)
-    acquired = False
+    release = None
     try:
         _need((os.fstat(fd).st_dev, os.fstat(fd).st_ino) == (before.st_dev, before.st_ino))
-        if os.name == 'nt':
-            import msvcrt
+        deadline = time.monotonic() + (.2 if create else 1.2)
+        while True:
             try:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1); acquired = True
-            except OSError:
-                pass
-        else:
-            import fcntl
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); acquired = True
-            except OSError:
-                pass
-        _need(acquired)
+                release = _try_lock(fd, create)
+                break
+            except OSError as error:
+                remaining = deadline - time.monotonic()
+                if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) or remaining <= 0:
+                    break
+                time.sleep(min(.01, remaining))
+        _need(release is not None)
+        actual = _ordinary(path).lstat()
+        _need((actual.st_dev, actual.st_ino) == (before.st_dev, before.st_ino) and
+              stat.S_ISREG(actual.st_mode) and actual.st_nlink == 1 and actual.st_size == 1)
         yield
     finally:
-        if acquired:
-            os.lseek(fd, 0, os.SEEK_SET)
-            if os.name == 'nt': msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            else: fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        try:
+            if release is not None:
+                release()
+        finally:
+            os.close(fd)
 
 
 def _read_index(root, owner):
@@ -231,6 +260,20 @@ def _validate_coverage(value):
 
 def _current(path):
     return _record(path)[0] if os.path.lexists(path) else None
+
+
+def _same_indexed_markdown(actual, indexed):
+    if actual == indexed:
+        return True
+    if os.name != 'nt' or actual is None or indexed is None:
+        return False
+    # Older Windows Python stat returns the low 32 bits of the volume serial.
+    # Compare the remaining file identity, content and ACL exactly. Pending
+    # transaction manifests still require byte-for-byte record equality.
+    left, right = actual['signature'], indexed['signature']
+    low, full = sorted((left[0], right[0]))
+    return (full > 0xffffffff and low == (full & 0xffffffff) and left[1:] == right[1:] and
+            actual['sha256'] == indexed['sha256'] and actual['security_sha256'] == indexed['security_sha256'])
 
 
 def _new(path, raw):
@@ -381,19 +424,30 @@ def _commit(root, owner, index, index_before, fact, now, fault=None):
     previous = index['days'].get(day)
     target = root / (day + '.md')
     before = _current(target)
-    _need(before == (previous['record'] if previous else None))
+    _need(_same_indexed_markdown(before, previous['record'] if previous else None))
     if previous is not None:
         old_coverage = previous['coverage']
-        # The UI shows only 30 decision details, while counts and all daily
-        # activity episodes remain available. Reaching that display window
-        # must not freeze a growing day's facts. Other source loss still does.
-        decision_window_only = (fact.get('status') == 'ok' and coverage.get('decisions_truncated') is True and
-                                not coverage.get('truncated') and not coverage.get('journal_text_truncated') and
-                                not coverage.get('reasons'))
-        regressed = (previous['status'] != 'partial' and status == 'partial' and not decision_window_only or
+        # An unfinished action and a missing source are different things.
+        # A verified append may introduce partial results or hit a detail
+        # window. Never replace a settled snapshot with less evidence.
+        counts = fact['counts']
+        keys = ('episodes', 'tools', 'decisions')
+        has_new_activity = any(counts[k] > previous['counts'][k] for k in ('episodes', 'tools'))
+        added_detail = (fact.get('status') == 'ok' and not coverage['reasons'] and
+                        not coverage.get('truncated') and not coverage.get('journal_text_truncated') and
+                        counts['episodes'] == len(fact['episodes']) and
+                        (has_new_activity or coverage.get('decisions_truncated') is True))
+        # Even a previous *partial* day may have had complete source coverage.
+        # Only repeat an incomplete scan when its source limitations were
+        # already recorded. A new reason always protects the prior snapshot.
+        reason_change = bool(set(coverage['reasons']) - set(old_coverage['reasons']))
+        source_loss = (fact.get('status') != 'ok' and
+                       (not coverage['reasons'] or previous['status'] != 'partial'))
+        regressed = (source_loss or reason_change or
+                     previous['status'] != 'partial' and status == 'partial' and not added_detail or
                      not old_coverage.get('truncated') and coverage.get('truncated') or
                      not old_coverage.get('journal_text_truncated') and coverage.get('journal_text_truncated') or
-                     any(fact['counts'][k] < previous['counts'][k] for k in ('episodes', 'tools', 'decisions')) or
+                     any(counts[k] < previous['counts'][k] for k in keys) or
                      any(coverage.get(k, 0) < old_coverage.get(k, 0) for k in ('owner_verified_scopes', 'mapped_scopes')))
         old_sources = {row['source']: row for row in old_coverage.get('source_windows', [])}
         new_sources = {row['source']: row for row in coverage.get('source_windows', [])}
@@ -490,7 +544,9 @@ def update_journal(*, workspace, agent_preset, data_directory, identity_file, ds
             if changed == 'degraded': blocked.append(day)
             written += int(changed == 'written')
             old_written += int(changed == 'written' and day != today)
-            index, before = _read_index(root, owner)
+            if changed == 'written':
+                index, before = _read_index(root, owner)
+        _need(_current(root / 'index.json') == before)
         _write_health(root, owner, {'status': 'degraded' if blocked or catalog['status'] == 'partial' else 'ok',
                                    'at': now, 'blocked_dates': blocked, 'reasons': ['source_coverage_regressed'] if blocked else []})
     return {'schema': SCHEMA, 'status': 'degraded' if blocked or catalog['status'] == 'partial' else 'ok', 'written_count': written, 'read_only_sources': True,
@@ -520,12 +576,12 @@ def journal_snapshot(*, workspace, agent_preset, data_directory, day=None, limit
             result['freshness'] = {key: health[key] for key in ('status', 'blocked_dates', 'reasons')}
             for selected_day in sorted(index['days'], reverse=True)[:limit]:
                 item = index['days'][selected_day]
-                _need(_current(root / (selected_day + '.md')) == item['record'])
+                _need(_same_indexed_markdown(_current(root / (selected_day + '.md')), item['record']))
                 result['days'].append(dict(date=selected_day, **{key: item[key] for key in ('status', 'updated_at', 'entries', 'coverage')}))
             if day in index['days']:
                 item = index['days'][day]
                 actual, raw = _record(root / (day + '.md'), MAX_MARKDOWN)
-                _need(actual == item['record'])
+                _need(_same_indexed_markdown(actual, item['record']))
                 result['selected'] = dict(date=day, markdown=raw.decode('utf-8'),
                                           **{key: item[key] for key in ('status', 'updated_at', 'entries', 'coverage')})
                 if health['status'] == 'degraded':
@@ -557,7 +613,7 @@ def diary_facts(*, workspace, agent_preset, data_directory, day, now=None):
         _need(not os.path.lexists(root / 'pending.json'))
         index, before = _read_index(root, owner)
         item = index['days'].get(day)
-        _need(item is not None and _current(root / (day + '.md')) == item['record'])
+        _need(item is not None and _same_indexed_markdown(_current(root / (day + '.md')), item['record']))
         _need(_record(root / (day + '.md'))[1].decode('utf-8') == selected['markdown'])
         journal_revision = item['input_digest']
         chunks = selected['markdown'].split('\n### ')[1:]

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
@@ -76,6 +77,81 @@ class JournalTests(unittest.TestCase):
     def read(self, day=TODAY):
         return journal.journal_snapshot(workspace=str(self.work), agent_preset='Fixture', data_directory=str(self.data), day=day, now=NOW)
 
+    def test_parallel_diary_readers_share_a_verified_revision_and_exclude_the_writer(self):
+        self.update()
+        result = []
+        other = threading.Thread(target=lambda: result.append(self.read()))
+        with journal._lock(self.root):
+            other.start()
+            other.join(2)
+            self.assertFalse(other.is_alive())
+            self.assertEqual(result[0]['status'], 'ok')
+            with self.assertRaises(journal.JournalError):
+                self.update()
+        self.assertEqual(self.update()['written_count'], 0)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows cross-version lock')
+    def test_windows_shared_reader_and_writer_exclude_the_existing_exclusive_lock(self):
+        import msvcrt
+        self.update()
+        with (self.root / '.lock').open('r+b') as handle:
+            for writer in (False, True):
+                with journal._lock(self.root, writer):
+                    with self.assertRaises(OSError):
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+    def test_file_limit_is_not_the_allocation_size_and_both_reads_are_checked(self):
+        self.update()
+        target = self.root / (TODAY + '.md')
+        original = Path.open
+        expected = target.stat().st_size + 1
+        sizes = []
+        def observe(path, *args, **kwargs):
+            stream = original(path, *args, **kwargs)
+            if path == target:
+                real = stream.read
+                def read(size):
+                    sizes.append(size)
+                    return real(size)
+                stream.read = read
+            return stream
+        with mock.patch.object(Path,'open',observe):
+            record, data = journal._record(target)
+            self.assertEqual(record['signature'][2], len(data))
+        self.assertEqual(sizes, [expected,expected])
+        with self.assertRaises(ValueError):
+            journal._record(target, expected-2)
+
+    def test_unchanged_days_do_not_reparse_the_full_index_for_each_draft(self):
+        self.current = catalog(facts('2026-10-20'), facts('2026-11-01'), facts())
+        self.update()
+        self.update()
+        with mock.patch.object(journal, '_read_index', wraps=journal._read_index) as count:
+            self.assertEqual(self.update()['written_count'], 0)
+            self.assertEqual(count.call_count, 1)
+        self.assertEqual(self.read()['status'], 'ok')
+
+    def test_reader_waits_for_brief_real_lock_contention_then_reads_confirmed_diary(self):
+        self.update()
+        started, done = threading.Event(), threading.Event()
+        result = []
+        def read():
+            started.set()
+            result.append(self.read())
+            done.set()
+        reader = threading.Thread(target=read)
+        with journal._lock(self.root, True):
+            reader.start()
+            self.assertTrue(started.wait(1))
+            early = done.wait(.04)
+        reader.join(2)
+        self.assertFalse(reader.is_alive())
+        self.assertFalse(early, 'Brief contention was returned as a permanent unavailable diary')
+        self.assertEqual(result[0]['status'], 'ok')
+        self.assertEqual(result[0]['selected']['date'], TODAY)
+
     def test_today_backfill_past_seven_days_and_idempotent_owned_updates(self):
         legacy = self.data / 'diary'; legacy.mkdir()
         existing = legacy / (TODAY + '.md'); existing.write_text('existing personal diary')
@@ -115,6 +191,71 @@ class JournalTests(unittest.TestCase):
             self.assertTrue(view['selected']['coverage']['latest_scan_degraded'])
             self.assertEqual(view['freshness']['status'], 'degraded')
 
+    def test_new_unsettled_episode_updates_midnight_without_claiming_success(self):
+        self.current = catalog(facts(episodes=0))
+        self.update()
+        for i, outcome in enumerate(('partial', 'pending', 'unknown'), 1):
+            grown = facts(episodes=i)
+            grown['episodes'][-1].update(status=outcome, summary='网页只打开了首页，未确认播放')
+            self.current = catalog(grown)
+            self.assertEqual(self.update()['written_count'], 1)
+            view = self.read()
+            self.assertEqual(view['freshness']['status'], 'ok')
+            selected = view['selected']
+            self.assertEqual((selected['entries'], selected['status']), (i, 'partial'))
+            self.assertIn('未确认播放', selected['markdown'])
+            self.assertNotIn('latest_scan_degraded', selected['coverage'])
+            self.assertEqual(self.update()['written_count'], 0)
+            self.current = catalog(facts(episodes=i))
+            self.assertEqual(self.update()['written_count'], 1)
+            self.assertEqual(self.read()['selected']['status'], 'open')
+
+    def test_new_tool_in_same_episode_can_be_unsettled_but_no_success_is_downgraded_in_place(self):
+        self.update()
+        fact = self.current['facts'][0]
+        fact['episodes'][0]['status'] = 'partial'
+        self.assertEqual(self.update()['status'], 'degraded')
+        self.assertEqual(self.read()['selected']['status'], 'open')
+        fact['counts']['tools'] += 1
+        fact['episodes'][0]['evidence'].append({'label': '独立浏览器', 'summary': '无法核实播放'})
+        self.assertEqual(self.update()['written_count'], 1)
+        self.assertIn('无法核实播放', self.read()['selected']['markdown'])
+        self.assertEqual(self.read()['freshness']['status'], 'ok')
+
+    def test_partial_episode_never_masks_loss_of_source_or_identity(self):
+        self.current['facts'][0]['episodes'][0]['status'] = 'pending'
+        self.update()
+        before = journal._record(self.root / (TODAY + '.md'))
+        for why in ('partial', 'new_reason', 'truncated', 'binding', 'lost_start', 'scope', 'count'):
+            with self.subTest(why=why):
+                grown = facts(episodes=2)
+                grown['episodes'][-1]['status'] = 'partial'
+                coverage = grown['coverage']
+                if why == 'partial': grown['status'] = 'partial'
+                if why == 'new_reason': coverage['reasons'] = ['native_turn_interrupted']
+                if why == 'truncated': coverage['truncated'] = True
+                if why == 'binding': coverage['source_windows'][0]['binding_sha256'] = 'f' * 64
+                if why == 'lost_start': coverage['source_windows'][0]['available_from'] += 1
+                if why == 'scope': coverage['owner_verified_scopes'] = 1
+                if why == 'count': grown['counts']['tools'] = 0
+                self.current = catalog(grown)
+                self.assertEqual(self.update()['status'], 'degraded')
+                self.assertEqual(journal._record(self.root / (TODAY + '.md')), before)
+                self.assertEqual(self.read()['selected']['entries'], 1)
+
+    def test_full_detail_window_keeps_counted_tools_but_still_marks_the_excerpt(self):
+        self.update()
+        fact = self.current['facts'][0]
+        entry = fact['episodes'][0]
+        entry.update(evidence_total=41, evidence_truncated=True, evidence=entry['evidence'] * 40)
+        fact['counts']['tools'] = 41
+        self.assertEqual(self.update()['written_count'], 1)
+        view = self.read()
+        self.assertEqual(view['freshness']['status'], 'ok')
+        self.assertEqual(view['selected']['status'], 'partial')
+        self.assertIn('41 次工具调用', view['selected']['markdown'])
+        self.assertIn('证据条目已截断', view['selected']['markdown'])
+
     def test_thirty_decision_display_window_does_not_freeze_growing_daily_facts(self):
         self.update()
         grown = facts(episodes=3)
@@ -146,6 +287,24 @@ class JournalTests(unittest.TestCase):
         with self.assertRaises(journal.JournalError): self.update()
         self.assertEqual(journal._record(path), before)
         self.assertEqual(self.read()['status'], 'error')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows volume serial')
+    def test_legacy_volume_serial_reads_the_same_facts_and_keeps_strict_file_identity(self):
+        self.update()
+        index_path = self.root / 'index.json'
+        index, _ = journal._read_index(self.root, self.owner)
+        record = index['days'][TODAY]['record']
+        serial = record['signature'][0]
+        record['signature'][0] = (serial & 0xffffffff) if serial > 0xffffffff else serial | (1 << 32)
+        index_path.write_bytes(journal._encoded(index))
+        self.assertEqual(self.read()['selected_status'], 'available')
+        result = journal.diary_facts(workspace=str(self.work), agent_preset='Fixture', data_directory=str(self.data),
+                                     day=TODAY, now=NOW)
+        self.assertEqual(result['status'], 'available')
+        self.assertEqual(self.update()['written_count'], 0)
+        self.current = catalog(facts(episodes=2))
+        self.assertEqual(self.update()['written_count'], 1)
+        self.assertEqual(self.read()['selected']['entries'], 2)
 
     def test_interruption_retains_original_backup_and_next_cycle_finishes_only_known_commit(self):
         self.update()

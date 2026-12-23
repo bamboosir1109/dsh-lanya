@@ -1,5 +1,7 @@
 # 安装与升级
 
+开发预览 v1.4.0-dev.338 支持在主 QQ 私聊里接着截图聊，也支持本人临时交出指定窗口。从 dev.337 升级只需更新 OneBot 适配器，更早版本需要同步面板和电脑任务脚本，详见[维护说明](MAINTENANCE.md)。已安装的组件和任务结果可以保留。首次使用请在[电脑工具](COMPUTER.md)页点击「一键安装」。[主屏截图](COMPUTER.md#主屏截图)需要带 Tk 的 Python。主屏截图、模型看图与私聊交接默认关闭，按需要分别开启。
+
 本文面向独立安装。所有示例均使用示例目录和占位符；现有安装先确认自己的运行工作区，再操作。
 
 ## 环境与边界
@@ -15,7 +17,7 @@
 | dsh-memento | 长期记忆 SQLite 接口 | 否 |
 | dsh-bili-scroll / B 站环境 | B 站工具 | 可选，另装 |
 | GPT-SoVITS | 本地语音合成 | 可选，另装 |
-| Playwright 及其浏览器 | 独立浏览器 | 可选，另装 |
+| Python Playwright 及 Chromium | 独立浏览器、B 站公开页面 | 可选，需支持 `route_web_socket`。公开页面也可用本机 Edge、Chrome。网页游戏和阅读器需要配套 Chromium |
 
 面板服务主要使用 Python 标准库。视频抽帧、B 站访问和浏览器分别使用额外依赖，例如 `ffmpeg`、`bilibili_api`、`aiohttp`、Pillow、Playwright；按对应服务环境安装。安装器不下载依赖、不登录账号、不注册任务，也不启动进程。
 

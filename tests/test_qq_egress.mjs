@@ -14,6 +14,29 @@ const live = (text, extra = {}) => ({ origin: 'live', text, ...extra })
 const text = (value) => ({ type: 'text', data: { text: value } })
 const chars = (value) => [...new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(value)].length
 
+test('stray model closing tags never become extra QQ bubbles or consume the actual reply', async () => {
+  const suffix = '</｜｜DSML｜｜ parameter> </｜｜DSML｜｜ invoke> </｜｜DSML｜｜ calls>'
+  assert.equal(cleanText('下雨了' + suffix), '下雨了')
+  assert.equal(cleanText('我回来了\n</||DSML|| parameter>\n</||DSML|| invoke>\n</||DSML|| calls> '), '我回来了')
+  assert.deepEqual(textParts(suffix), [])
+  const sent = []
+  const pipeline = { sendToChat: async (_, body) => { sent.push(body); return [] } }
+  await prepareAndSendReply(pipeline, 'private:101', '下雨了' + suffix, {})
+  await prepareAndSendReply(pipeline, 'group:202', suffix, {})
+  assert.deepEqual(sent, ['下雨了'])
+})
+
+test('model tag cleanup preserves code, discussion, verbatim forwarding and requested diagnostics', () => {
+  const tag = '</｜｜DSML｜｜ parameter>'
+  for (const literal of ['`' + tag + '`', '```text\n' + tag + '\n```', '他说「' + tag + '」',
+    '这里有' + tag + '，什么意思？', '写 DSML', 'a</parameter>', '示例</||DSML|| another>']) {
+    assert.equal(cleanText(literal), literal)
+  }
+  const example = '原始报错 ' + tag
+  assert.equal(cleanText(example, { ...NORMAL_STYLE, technical: true }), example)
+  assert.equal(cleanText(example, NORMAL_STYLE, true), example)
+})
+
 test('Windows path casing cannot bypass a staged meme ticket slot', { skip: process.platform !== 'win32' }, async () => {
   const media = fs.mkdtempSync(path.join(root, 'case-alias-'))
   const bytes = Buffer.from('synthetic image bytes'), sha = createHash('sha256').update(bytes).digest('hex')
@@ -196,6 +219,39 @@ test('prepared code provenance cannot be forged by JSON options or model params'
   const params = { user_id: 101, message: [text('[表情: 笑]')] }
   rememberParameters(params, { lanyaEgressVerbatim: true })
   assert.equal(planEgress('send_msg', params).length, 0)
+})
+
+test('reply controls stay with leading literal text and never escape cleaned-away content', () => {
+  const reply = { type: 'reply', data: { id: '12' } }
+  const at = { type: 'at', data: { qq: '101' } }
+  const plan = message => planEgress('send_group_msg', { group_id: 202, message }).map(part => part.params.message)
+  for (const literal of ['`node app.js`', 'https://example.invalid/' + 'a'.repeat(60)]) {
+    assert.deepEqual(plan([reply, at, text(literal), text('在这里')]), [
+      [reply, at, text(literal)], [text('在这里')],
+    ])
+  }
+  assert.deepEqual(plan([reply, at, text('[表情: 高兴]')]), [])
+  assert.deepEqual(plan([reply]), [])
+  assert.deepEqual(plan([at]), [[at]])
+})
+
+test('short chat keeps an inline command and its surrounding words in one bubble', async () => {
+  const normal = '试试 `npm test`，先看输出。'
+  const input = '（歪头）' + normal + '[表情: 高兴]'
+  assert.deepEqual(textParts(input), [{ text: normal, verbatim: true }])
+  const sent = []
+  await prepareAndSendReply({ sendToChat: async (_scope, body, options) => {
+    const params = { group_id: 202, message: [text(body)] }
+    rememberParameters(params, options)
+    sent.push(...planEgress('send_group_msg', params).flatMap(part => part.params.message))
+    return ['fixture']
+  } }, 'group:202', input, {})
+  assert.deepEqual(sent, [text(normal)])
+  const long = '先看一下'.repeat(12) + ' `npm test`'
+  assert.ok(textParts(long).length > 1)
+  assert.ok(textParts('先看\n`npm test`').length > 1)
+  const forward = '[[qq_forward]]内容[[/qq_forward]]'
+  assert.equal(textParts('转给你 ' + forward).at(-1).forward, true)
 })
 
 test('empty pseudo image has no zero-content transport; successful aggregate lists all real IDs', async () => {

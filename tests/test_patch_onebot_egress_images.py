@@ -31,7 +31,7 @@ class EgressImagesPatchTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.plugin = self.root / 'plugin'
         shutil.copytree(ROOT / 'tests/fixtures/onebot_policy', self.plugin)
-        shutil.copyfile(ROOT / 'tests/fixtures/onebot_replay/lib/replay.js', self.plugin / 'lib/replay.js')
+        shutil.copyfile(ROOT / 'tests/fixtures/onebot_egress/lib/replay.js', self.plugin / 'lib/replay.js')
         self.state = self.root / 'synthetic-production-sentinel.json'
         self.state_bytes = b'{"synthetic_production_sentinel":true}\n'
         self.state.write_bytes(self.state_bytes)

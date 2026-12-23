@@ -1,5 +1,125 @@
 # 维护与发布
 
+## v1.4.0-dev.338 截图追问校验
+
+从 dev.337 升级时备份并重新打包 OneBot 适配器，配套更新 `computer-tool.js` 与 `onebot-policy-adapter.js`。等待任务空闲再重载 DSH。核对已加载的适配器、当前账号、两个面板的截图设置和窗口状态。无需重新安装组件、切换账号或重设已选权限。
+
+## v1.4.0-dev.337 私聊看图和指定窗口
+
+从 dev.336 升级时保留本机配置与历史任务。备份控制台、OneBot 适配器、电脑任务模块和权限状态。等待电脑任务空闲，同步 `computer_tasks.py`、`computer_runtime.py`、`computer_screen.py`、`computer_sky.py`、`computer_window.py`、`computer_navigation.py` 和面板。重新打包 `computer-tool.js` 与 `onebot-policy-adapter.js`，重载已导入这些模块的服务。核对当前加载版本和主账号权限。无需重装 OpenSky。
+
+模型看图和私聊交接默认关闭。先核对本机用途，再分别启用。回退前先停止并收回，恢复成套备份，核对两处面板和 QQ 连接。不要重发此前已受理或结果未知的消息。
+
+专项验证可运行 `python -B -m unittest discover -s tests -p "test_computer*.py"` 和 `node --experimental-vm-modules --test --test-name-pattern="computer:|private screen" tests/test_onebot_live_inbox.mjs tests/test_reply_performance.mjs`。
+
+## v1.4.0-dev.329 网页跳转与日记更新
+
+从 dev.328 升级时，保存现有 `life_surface.py`、`life_brief.py`、`activity_journal.py` 和事实日记原件。等浏览器、日记写入与当前操作结束，再同步这三个文件，依次重载已导入它们的面板。主调度下一轮读取当前可信记录。不要删除索引、清空日期或补发之前的动作。
+
+确认页面跳转被拦后没有新增播放记录。日记接口的 `freshness` 反映来源状况，当天条目的 `status` 反映记录里有没有未确认的结果。前者正常、后者为 `partial` 可以同时成立。发现来源覆盖下降时保留原件，核对会话绑定、时间范围和计数。
+
+## v1.4.0-dev.328 网页弹窗与登录求助
+
+从 dev.327 升级时，等待当前轮次结束、独立浏览器退出后，备份并同步 `life_surface.py` 和 `life_brief.py`。如果常驻面板已载入活动摘要，空闲时依次重载面板，确认主机和两处面板健康。无需重装浏览器、切换 QQ 或重新授权桌面。
+
+运行 `python -B -m unittest discover -s tests -p test_life_surface.py -v`。检查弹窗持续、自然消失、转为登录、页面变化和请求去重。回退时同样等待空闲，恢复这两个文件，再重载已导入摘要的面板。不重放输入，也不清理已有活动。
+
+## v1.4.0-dev.327 窗口读数与操作结果
+
+从 dev.326 升级前先收回交接，等任务空闲，再备份和停用相关进程。同步 `computer_display.py`、`computer_sky.py`、`computer_sky.mjs`、`computer_tasks.py`、控制台 HTML 和从同版源码生成的 OneBot 适配器。正常重载宿主与两处面板，确认电脑工具返回 `readout_supported`。读数使用已校验的组件包和系统的 UI Automation，无需重新安装模型或 Office。
+
+安装检查包括不带读数的交接、主动收回、窗口更换、缺少读数、同一目标重复观察、过冲与目标达到。查看电脑任务结果与控制台历史，确认没有存入实际数字。需要回退时，收回窗口后按同一顺序停服，恢复原文件和适配器，移出本轮新加的读数模块，重新核对面板与宿主。不沿用已结束的交接，不补按按钮。
+
+## v1.4.0-dev.326 合并 B 站活动入口
+
+从 dev.325 升级时，备份并依次同步 `autonomy_observers.py`、`bili_onerun.py`、`mind.py` 和 `lanya-supervisor.ps1`。常驻调度器下次正常启动时移除独立选片项。在此之前，重复调用也只返回 `managed_by_main_agent`。已经导入建议模块的面板应在空闲时重载。QQ 与主模型适配器无需重启。使用外部 PowerShell 调度的安装不再单独安排选片，独立通知读取仍保留。
+
+用 `lanya-supervisor.ps1 -List` 核对主调度和通知观察。统一模式下，在隔离数据目录验证 `/api/bili/run` 与 `/api/bili/onerun`。日间建议只写入 `leisure-suggestions`。同一角色下，同一天相同的评论与提及偏好只受理一次。只有正常到期的主活动会读到最新一条，`queued` 仅表示建议已记录。返回 `autonomy_rest` 时没有新记录。回退要同时恢复以上四份备份，保留建议和原有活动证据。
+
+## v1.4.0-dev.325 传递控件与播放进度
+
+从 dev.324 更新时，用 `plugin/lib/onebot-policy-adapter.js` 和 `plugin/lib/computer-tool.js` 重建策略适配器。等待当前对话和浏览器任务结束，正常退出 DSH，备份并同步适配器、`life_brief.py`、`life_browser.py` 和 `life_surface.py`。重开后检查加载的适配器与构建产物一致，核对主账号的工具声明。QQ 客户端可保持在线。
+
+在隔离收件箱中调换控件顺序，验证新旧画面的编号不可混用。再以主私聊身份重新打开同一分集，区分仅定位和实际播放。回退时在 DSH 停止期间一起恢复上述四个文件，保留聊天、授权、账本与进度。
+
+## v1.4.0-dev.324 找回进度
+
+从 dev.323 升级时，等待浏览器工作进程和单步活动执行器退出，依次同步 `life_brief.py`、`life_browser.py` 和 `life_executor.py`。若按需启动这三个脚本，下一次调用即使用新代码，无需重启 QQ。若部署方式会常驻导入这些模块，空闲后重载相应进程。旧版本请同时完成下方对应的升级步骤。
+
+验证时在隔离会话中走一步，关闭浏览器进程，再发起一次新的活动。核对恢复前后棋盘、分数和步数一致。对同一视频分两次播放，核对定位后未增加观看记录，播放后才出现新的帧和时间区间。回退时按相反顺序还原三个文件，不改账本和存档。
+
+## v1.4.0-dev.323 连续观察
+
+从 dev.322 升级时，同步 `life_brief.py`、`life_browser.py` 和由本版 `computer-tool.js` 与 `onebot-policy-adapter.js` 组装的策略适配器。确认没有浏览器任务在运行，等空闲浏览进程退出后正常重载 DSH。核对两次相邻模型步骤间的画面传递和设备侧拒绝过期输入的行为。保留原有配置和账本。本次无需为页面重启服务。
+
+## v1.4.0-dev.322 模型选择与界面操作
+
+先在电脑工具页收回窗口，确认当前没有任务在执行，再备份程序与面板。成组同步 `computer_sky.py`、`computer_tasks.py`、`life_surface.py`、`life_browser.py`、`life_executor.py`、`life_android.py`、`life_brief.py`、`runtime_capabilities.py`、`mind.py`、`panel_activity.py` 和控制台 HTML。保留本机配置、会话、授权、账本与任务结果。浏览器使用支持 `route_web_socket` 的 Playwright 和兼容 Chromium，公开 B 站可使用 Edge 或 Chrome。
+
+在空闲窗口用同版 `computer-tool.js`、`onebot-policy-adapter.js` 更新策略适配器，重载 DSH、面板、安卓和仍运行的浏览器执行进程。核对实际进程、源码摘要及主私聊能力说明中的 `life_activity.driver=main-agent`。一键安装负责本机组件，不能替代宿主加载插件。日常探索的独立浏览器需要另行开启。回退时恢复整组程序和适配器，核对是否真正加载，不能回滚已经发生的操作或重放结果未知的消息。
+
+## v1.4.0-dev.321 截图编码
+
+已运行 dev.320 的机器只需在电脑任务空闲时备份并替换 `computer_screen.py`。电脑任务按请求启动 Python，新请求会加载更新，无需重装组件或重启 QQ、DSH。升级不会更改本机的主屏开关。回退时按相同步骤恢复该文件的备份。
+
+用 `python -B -m unittest discover -s tests -p "test_computer_tasks.py"` 检查。Windows 上的图像测试使用内存位图，无需打开截图权限。测试生产收件时请用新的主私聊请求，先收起不想入镜的内容。不要重放历史消息。
+
+## v1.4.0-dev.320 主屏截图
+
+空闲时备份面板、本机电脑脚本和适配器，保留个性化配置。同步 `computer_screen.py`、`computer_tasks.py`、`computer_runtime.py` 和面板 HTML。用配套的打包工具将 `computer-tool.js` 编进 OneBot 策略适配器，核对加载指纹。重载面板服务和 DSH 后，检查主屏开关默认关闭、两个入口状态一致、原有任务仍在。退回前先关闭主屏截图。
+
+专项测试为 `python -B -m unittest discover -s tests -p "test_computer*.py"` 和 `node --experimental-vm-modules --test --test-name-pattern=computer: tests/test_onebot_live_inbox.mjs`。测试用合成数据，未授权时不要向真实账号发送截图。
+
+## v1.4.0-dev.319 电脑工具页
+
+从 dev.318 升级只更新面板 HTML。核对实际提供页面的副本，保留本机定制内容和原件，再重新加载页面。无需重启常驻 QQ 进程，也无需重新安装工具。先确认侧栏和「她在干嘛」均能进入 `#/computer`。如果卡片显示状态不可用，检查同源面板的 `/api/leisure` 及其配套脚本，不要跨端口重放写入。
+
+验收命令为 `python -B -m unittest discover -s tests -p "test_computer_panel.py"` 和 `node --test tests/test_panel_records.mjs`。浏览器测试需要 Playwright 和 Chromium，在临时服务中拦截操作请求。安装、前台授权及发送到真实 QQ 分别核对。
+
+## v1.4.0-dev.318 会话工具选择
+
+已安装上一版组件时，只需更新 OneBot 策略适配器并在空闲时正常重载 DSH。无需重装 OpenSky 和实验依赖。核对主人私聊、普通好友、群聊三个入口。权限取决于实时来信，不能用不带会话身份的工具清单判断谁能操作电脑。详见[交互检查](INTERACTION-RELIABILITY.md)。
+
+## v1.4.0-dev.317 电脑工具
+
+升级时一起核对网页、面板服务、`computer_*` 脚本和 OneBot 适配器。私聊里看不到新工具时，检查实际加载的适配器与主账号绑定。遇到安装中断，核对网络与可用磁盘后在控制台继续。不要用陌生脚本顶替固定下载，也不要把角色目录中的安装状态、附件、产物或回执提交到仓库。见[操作与恢复](COMPUTER.md)。
+
+## v1.4.0-dev.316 网页资源
+
+更新面板服务器与检查脚本后，重载两个面板服务。运行下方的[本机只读检查](#页面与加载验收)。保留系统的文件关联和浏览器的安全检查。
+
+完整报告的 `checks` 包含 33 个接口，`assets` 单列控制台、手机页、样式、QQ 接入脚本和网页 2048 的三个文件。两组共同决定 `ok`。仅查询指定接口时不会额外拉取网页。若 `/qq-backend.js` 不可用，先确认返回脚本且类型为 `text/javascript`，再打开部件页，检查已选接入和实际运行状态。刷新后仍出错时，核对两个端口所用服务文件和启动时间。
+
+## v1.4.0-dev.315 面板与安卓
+
+面板核对服务身份时可以使用安装目录里的 `panel_runtime.py` 和 `main_agent_watch.py`。检查程序优先使用插件明确指定的 Python。未指定时优先用 Windows 目录中的 Python 3 启动器，没有启动器时使用系统路径中的 Python。这个选择只影响只读检查。Windows Python 能读取本地 WMI 时，快速检查两个面板各自的监听进程。命令行、进程号、端口、HTTP 角色和脚本摘要都要符合。缺少辅助程序、系统不支持或归属不清时改用完整检查。此检查不要求修改 Windows 执行策略。
+
+更新后需要核对安卓工作进程、两个面板、DSH 插件和主进程看护各自加载的副本。看护自身按程序摘要校验，维护时保留现有启动配置和单实例锁。变更文件后重新启动对应进程。
+
+安卓启用期间会保留一个只读连接。备份活动数据库仍使用 SQLite 一致性备份。替换数据库前须暂停并停止相关读写，不能单独删除 WAL 文件。遇到聊天提示未读到设备设置，先查看当前活动库和权限，不能放宽授权检查。
+
+## 日常探索上线与恢复
+
+源代码、服务目录、角色的网页资源、DSH 插件与 OneBot 模块是不同的副本。先核对 [日常探索](LEISURE.md) 的依赖，按下面的顺序升级。
+
+1. 备份正在使用的设置、记忆、授权、账本、会话索引和程序。运行中的 SQLite 使用一致性备份，并在副本上做完整性检查。记录文件摘要、当前宿主版本和 QQ 后端。
+2. 在独立目录演练安装预览、全新安装、原地升级和回退。核对 `life_*.py`、`daemon_io.py`、`panel_read_cache.py`、`budget-native-report.mjs`、网页游戏与面板。OneBot 端要同时核对适配器和 `observation-queue.js` 的配套导出。旧的单文件更新器只处理它明确支持的原件。
+3. 停用新设备并收回画板。等已有输入、发送和预算结算结束，只重载受影响的进程。面板分端口检查，安卓重载工作进程即可。不要为测试启动第二套 QQ 后端。
+4. 比对实际加载的代码摘要、唯一调度和消费者，分别读取两个端口的 `/api/service-health` 和完整状态。首屏 `/api/state?preview=1` 不作健康凭据。用自然来信或允许的测试会话核对私聊、群提及和实际收件。
+5. 逐个打开允许的设备。校验暂停、更新前的画面已失效、重启不重发提醒。需要回退时还原配套程序和兼容的设置，不能用旧数据库覆盖此后新增的会话、记忆、授权撤销或费用。
+
+自动重试某条问候时，应查询不可变事件、原生轮次、策略决定及发送记录。只在确认同一原始问候的首步因已占用的预算键被明确拒绝，且无新预留、模型步骤、发送票或交付时，记录本地 `no_decision`。不要删锁、清队列或把费用改成零。
+
+## 桌面版升级后的检查
+
+先备份桌面配置、会话映射和账本。以下现象在 DSH 0.3.0-rc.2 上复现过，其他版本以安装包自带的标准预设和加载日志为准。
+
+1. **能打开桌面，QQ 没有接入。** 检查当前配置中插件是否实际加载，确认所用版本支持该宿主。遇到缺少 `agentPresets` 或补丁目标时，核对 `dsh-base`、`dsh-web-app`、`dsh-desktop-host` 的加载顺序，确保基础服务先于依赖它们的插件。保留其他插件相对顺序。兼容例外按插件和宿主的具体版本分别评估，升级后重新检查。
+2. **新会话创建失败。** 对照安装包内 `dsh-web-app/presets/standard.patch.yml`，检查保存的标准预设是否仍引用 `tool-subagent-list-agents`。只同步受影响的工具组。遇到 `unknown prompt variable` 时检查人设后缀中是否仍引用 `{{cwd}}`。这一版由工作目录上下文提供位置。保留模型和压缩参数。
+3. **创建成功，第一轮就失败。** 如果 `system/message` 报数据无法序列化，核对实际加载的插件代码。此版本只补齐 `dsh-expression:companion`、`mnemon:strategy` 和 `mnemon:routing` 缺少的排序值。其他来源需逐项检查，勿关闭会话校验。
+4. **面板显示服务状态未知。** 桌面使用动态端口且固定端口空闲时，可在运行副本的 `config/project.json` 设置 `"panelServiceBridge": true`，重启宿主。默认关闭。它仅监听 `127.0.0.1:19387`，供本机面板服务读取 `GET /dsh-lanya/api/services` 或向 `POST /dsh-lanya/api/action` 发送 `{"target":"works","op":"ensure"}`。同机进程可调用这两项，浏览器跨源请求会被拒绝。不要把这个端口公开到网络。设回 `false` 并重启即可关闭。
+5. **重载后验收。** 使用看护时先验证新程序与变更的配置，再更新相应文件的校验值。确认仅有一份宿主在处理 QQ，分别测试已有会话和新会话。检查 QQ 登录身份、双向连接、收件记录、模型调用和实际接收。将桌面测试耗时与 QQ 端到端耗时分开记录。
+
 ## 聊天导出
 
 定时入口 `scripts/export-chats.py` 调用同目录的 `chat_export.py`。部署时一起提供模块和既有的原生读取、文件保护辅助程序。当前导出只按可信配置的工作区、角色和 QQ 映射读取原生来源；不按修改时间寻找其他工作区，也不把 GUI 会话当成 QQ 对话。
@@ -24,13 +144,15 @@
 
 每次按输入分别核对接收、准入、准备、原生入队、领取、决定、发送与客户端，不以在线状态代替回复成功。启用 native claim 时可用 `scripts/interaction_health.py --log ABSOLUTE_PRIVATE_INTERACTION_LOG` 只读汇总本机阶段日志；没有正文、不触发模型或发送，不自动重放。安静决定、拒发、未知回执与真正等待分别展示，来源达到容量或截断时保留部分状态。
 
-当前原生队列可在条件允许时接收并合并连发；非原生／诊断或拥挤边界继续按既有接收限制。独立 `patch_onebot_burst_intake.py` 只编译已审的 contextual group 层后 bridge／inbound，输出须精确输入 SHA 且独占创建，不自动安装。须与成对 adapter 受控部署，保留全部之前的准入、引用、权限和出口修改。详见 [交互可靠性检查](INTERACTION-RELIABILITY.md)。
+当前原生队列可在条件允许时接收并合并连发，非原生、诊断或拥挤边界继续按既有接收限制。独立 `patch_onebot_burst_intake.py` 编译已审的 contextual group 层后 bridge／inbound 和配套 registry。输出须精确输入 SHA 且独占创建。与 adapter 一起部署，保留既有准入、引用、权限和出口修改。详见 [交互可靠性检查](INTERACTION-RELIABILITY.md)。
+
+使用完整编译链生成 OneBot 适配器时，按生成结果核对运行副本。若当前环境还有本地兼容层，核对实际替换的方法全文。重新加载后，可用隔离队列替身调用已安装模块的原生分派入口，分别验证真人来信和自主观察能入队。语法检查无法捕获执行到该分支才出现的未定义变量。
 
 ## 人设语气与自主提示
 
 修改实际加载的人设之前，先从运行配置解析 `personaFile`，区分源码模板、正在读取的正文和作品目录里的历史副本；保留原文与完整权限，再替换与当前偏好冲突的强制顶嘴、刻薄或推责指令。只在新段落写“温柔”而保留冲突规则，会继续误导角色。身份、真实关系、私人记忆不复制进公开模板。
 
-聊天简版与自主完整说明共用温和语气；自主机会另外包含自选下一步、真实行动和适度参与的偏好。提示不提高发言配额、不缩短私聊间隔、不解除静默、不唤醒夜间任务，也不授权跨会话发送。说明只包含简洁活动摘要，不要求公开隐藏推理。
+实时私聊、群聊、群内自主判断和完整自主活动共用 `scripts/runtime_capabilities.py` 的 `conversation_tone()` 与 `QQ_CONVERSATION_FINISH`。日常回应可短可长，不按逗号、句数或字数裁剪。检查时把相邻几轮放在一起看，留意反复附和、点评、教人做事或没来由的追问。另测明确求助、多问同发、别人之间的对话和不确定的记忆。发言配额、私聊间隔、静默、夜间休息和会话归属仍由宿主检查。
 
 人设 section 使用当前文件读取回调，运行工具说明在每次 helper 调用时生成；只更新这些提示与版本元数据不需要重启主服务。核验文件哈希、实际配置路径、已注册读取回调及真实 helper 输出；自然语气和行为频率仍需后续真实对话观察，静态短语检查不是模型行为验收。
 
@@ -52,6 +174,8 @@ python -B scripts/panel_health.py --base-url http://127.0.0.1:19389
 检查实际嵌套的 B站、活动、每日花销、记忆和日记来源，不能只看 HTTP 200、顶层 `ok` 或进程在线。输出只有路由、状态和耗时；`degraded` 表示部分结果仍未知，`unavailable` 才使整体检查失败。已核验空列表、尚未写日记与读取失败分别处理。它不验证真实 QQ 收件端或平台公开可见性，也不触发模型、发送或生成日记。
 
 发现加载慢时区分冷解析与同一来源的缓存命中、预算摘要与完整日报，固定同一端口和实际来源再比较，不把一轮缓存时间宣称为所有页面都达到同样延迟。并发单元测试、自然活动和文件变化均可能影响实测。
+
+费用与活动投影会复用未变化的已核验来源。每次读取仍核对文件身份、归属与可读性，追加或替换后重新解析。费用计价只传入当前回合和最近的前置计价配置，跨日费用及未知项仍按原始回执核对。大记录页面首次读取最多等待三十秒，重新读取可复用成功结果。
 
 当前程序静态检查排除按受控安装器命名的 `.名称-original-<32位标识>`／stage 副本；它们是恢复材料，完整原件与权限仍应另行核对。要检查这些文件本身，使用 `python -B scripts/fullcheck.py --live --root ABSOLUTE_RUNTIME --include-recovery`。不要因恢复副本包含当时的问题就删除它，也不能凭文件名推断实际是否仍有引用。
 
@@ -159,6 +283,16 @@ python -B scripts/patch_onebot_live_inbox.py --bridge ABSOLUTE_INSTALLED_BRIDGE 
 已有积压必须单独维护。本机可信 adapter 配置可显式设置 `inboxRecovery` 的 `planFile` 与 `planSha256`；没有这项配置时恢复 helper 无效果。一次性私有计划须精确绑定实际群、会话、workspace／preset、原定 pending ID 和完整消息哈希，在受限目录先保存完整队列原件与意图，再由原宿主的同步 inbox API 逐项验证并归档。它不建立旧输入的回复票、不重放旧请求、不改预算、不触活动轮或观察。失败或部分执行保留证据，不在下一条消息上自动重试；完成后移除本机临时配置并保留恢复记录，不把这些私有计划提交源码仓库。
 
 若入站报 `POLICY_LOCK_UNAVAILABLE`，先检查决策锁及恢复 claim 的真实文件身份和内容。当前实现先完整写入同目录唯一 owner 候选，fsync、关闭后再以硬链接独占发布；需要支持硬链接的文件系统，失败时直接拒绝，不回退覆盖改名。已有空文件、损坏 owner 或未知 claim 不能当作死亡进程并按超时删除。常规 `repairPolicyLocks` 仍需预览、完整停写证明及原件校验；本次 Windows 零字节锁的独占句柄归档仅适用于已独立核实的特定事故，不是通用抢锁入口。崩溃候选留在本地供核查，不自动全目录清理。
+
+## 单独放置 QQ 决策账本
+
+默认继续使用原来的 `stateFile`。仅在确认磁盘影响收件时考虑以下离线迁移。请选同一用户可访问、支持原子替换和硬链接的本地私有目录。不要放到共享、同步、临时或仓库目录。原位置负责绑定工作区和角色，目标文件负责全部策略状态，两个目录都要保留。
+
+1. 先备份插件、私有配置和原账本。停下所有写入进程，确认没有活跃锁或待处理发送，核对备份和当前文件一致。每个角色创建独立的空目标位置。拒绝覆盖已有目标或通过链接跳转。
+2. 在本机配置的副本中保留原绝对路径 `stateFile`，增加 `policyLedger` 对象，其中 `file` 是新的绝对文件路径，`id` 是新生成的 16 个随机字节转成的 32 位小写十六进制字符串。不要提交配置、路径、状态或备份。
+3. 从 `plugin/lib/decision-policy.js` 导入 `preparePolicyLedger`，以 `{ stateFile, policyLedger, state }` 调用，`state` 是当前原账本解析出的对象。函数只转换数据。把输出的 `ledger` 独占写入新位置，再把 `marker` 写回原位置，最后替换配置。每步都要先完整写入同目录临时文件、同步落盘、原子发布并读回核对。更新插件与适配器后才能启用。用 `restore: true` 转换新文件，确认所得状态与迁移前完全相同。
+4. 检查每个会话的修订号、静默模式、待确认发送和去重记录，再重启。原位置的标记不提供可执行路径。任一文件缺失、路径不匹配或身份不同都会停止处理。维修文件锁时给 `repairPolicyLocks` 同时传入原 `stateFile` 和 `policyLedger`。
+5. 如需切回，重新停写并备份两处最新文件。用 `{ stateFile, policyLedger, state: 最新目标账本, restore: true }` 调用同一函数。确认输出的 `marker` 与原位置相符，将输出的 `ledger` 原子写回原位置，移除配置中的 `policyLedger` 并核对后重启。保留停写时的备份。运行过以后，直接覆盖成迁移前的备份会丢失新修订与发送预留。
 
 ## 群聊指向、引用与单表情升级
 
@@ -288,7 +422,7 @@ Windows 工具仅在本次调用内接管配置候选与数据库备份的两次
 ```powershell
 python -B scripts/fullcheck.py --quiet
 python -B -m unittest discover -s tests -p 'test_*.py'
-node --test tests/test_*.mjs
+node --experimental-vm-modules --test tests/test_*.mjs
 node --check plugin/lib/index.js
 npm pack --dry-run --ignore-scripts
 python -B scripts/privacy-scan.py
@@ -604,3 +738,11 @@ python -B scripts/privacy-scan.py
 部署记录至少写明源码 commit、更新了哪些运行文件、DSH profile 插件版本、重启对象、验证结果和备份位置。本机备份位置与真实路径留在私有运维记录，不进公开文档。
 
 回退程序用已验证的旧版本重新部署，再重启对应进程。数据回退单独决定；新版程序可能已经写入新的状态，不能只回退代码就假设数据库和配置也自动恢复。
+
+## 安装发现与截图服务
+
+同进程的配置重读和来源路径读取等待同一重读完成，错误仍清除可用授权。事实日记读锁只对短暂竞争做最多 350 毫秒等待，取得锁后重新核对锁文件身份；较长的写入或异常不显示成空日记。
+
+QQ 接入目录发现信息与账号连接结果独立。`installation.root_source` 表示配置指定或工作区约定，`root_available` 表示当前读取进程能否访问；失败时仅给异常类型和系统错误码，目录指纹不含路径明文。独立检查成功而看护进程失败时，核对进程来源和访问环境，不要清空配置或自动换供应商。
+
+Android 状态依据工作进程的操作系统锁和匹配的新截图。重启工作进程前核对唯一实例及待处理请求；已有操作结果不确定时不要重放。恢复后提交新的 `shot` 请求，核对请求序号、截图标识和新鲜度。不要用磁盘上保留的旧 PNG 证明设备在线。

@@ -17,7 +17,7 @@ Input SHA256:
 - `index.mjs`: `a05b8a2b29c0164f6524226b1dda45e47a3a58b1f574856c7f3c225b3f96f1a5`
 - `lib/extract.mjs`: `b5ef107a9de5d1fecb98988ae78ffc864b978c1849764cd08a1cb1060001494f`
 
-`native-tool.mjs` extracts the original `index.mjs` range from `function toToolError` through the end of `renderMemoryResult`. These function bytes are unchanged; only the module prelude imports the existing zero-host dependencies and supplies `defineTool` as an identity host seam. No plugin startup, profile, model or transport is included.
+`tests/native_sources.py` builds `native-tool.mjs` in each temporary test directory. It extracts the original `index.mjs` range from `function toToolError` through the end of `renderMemoryResult`. These function bytes are unchanged; only the module prelude imports the existing zero-host dependencies and supplies `defineTool` as an identity host seam. No plugin startup, profile, model or transport is included.
 
 Native makeMemoryTool consumer SHA256: `6370d02e5f5878df9453c12fcf8e6a8e8cfca552db473d52788a4becf8312878`.
 

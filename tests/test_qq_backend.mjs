@@ -137,6 +137,31 @@ test('SnowLuma complete adapter overrides, snapshots, disabled and ambiguous ada
   f.select('snowluma', 2, { snowluma: { httpServer: 'extra' } }); assert.equal(resolveOneBotEndpoint(f.root).base, 'http://127.0.0.1:8734')
 })
 
+test('a provider file disappearing after the first probe cannot authorize fallback', t => {
+  const f = fixture(t)
+  const selected = f.select('snowluma')
+  const read = fs.readFileSync
+  let changed = false
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    const bytes = read(file, ...args)
+    if (!changed && file === selected) {
+      changed = true
+      fs.unlinkSync(selected)
+    }
+    return bytes
+  })
+  assert.throws(() => readBackendSelection(f.root))
+  assert.equal(changed, true)
+})
+
+test('a linked optional config directory is rejected even without the expected file', t => {
+  const f = fixture(t)
+  const moved = path.join(f.root, 'moved')
+  fs.mkdirSync(moved)
+  fs.symlinkSync(moved, path.join(f.root,'napcat/config'), process.platform === 'win32' ? 'junction' : 'dir')
+  assert.throws(() => readBackendSelection(f.root))
+})
+
 test('selected invalid or missing SnowLuma never falls back to available NapCat', t => {
   const f = fixture(t); f.select('snowluma'); const file = path.join(f.root, 'snowluma/config/onebot.json')
   for (const raw of ['{', '[]', 'null']) { fs.writeFileSync(file, raw); assert.throws(() => resolveOneBotEndpoint(f.root)) }

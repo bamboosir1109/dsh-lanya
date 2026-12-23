@@ -86,6 +86,10 @@ export function createIntentStore({ file, botBinding, now = Date.now }) {
           CREATE TABLE IF NOT EXISTS social_sightings (owner_scope_key TEXT NOT NULL, member_id TEXT NOT NULL,
             nickname TEXT NOT NULL, last_seen_at INTEGER NOT NULL, seen_count INTEGER NOT NULL,
             last_message_key TEXT NOT NULL, PRIMARY KEY(owner_scope_key,member_id));
+          CREATE TABLE IF NOT EXISTS android_login_help (owner_scope_key TEXT NOT NULL, app TEXT NOT NULL,
+            purpose TEXT NOT NULL, state TEXT NOT NULL, request_id TEXT NOT NULL,
+            PRIMARY KEY(owner_scope_key,app));
+          CREATE TABLE IF NOT EXISTS android_checkout_guard (owner_scope_key TEXT PRIMARY KEY);
           PRAGMA user_version=1`)
         db.prepare("INSERT OR IGNORE INTO intent_meta(key,value) VALUES('bot_binding',?)").run(binding)
       }
@@ -108,6 +112,57 @@ export function createIntentStore({ file, botBinding, now = Date.now }) {
     try { const row = db.prepare('SELECT record_json FROM intent_heads WHERE owner_scope_key=? AND intent_id=?').get(key, intentId)
       return row ? parseRecord(row.record_json, owner, scope) : null
     } finally { db.close() }
+  }
+  function loginHelp(owner, scope) {
+    const key = intentOwnerScopeKey(owner, scope), db = open()
+    if (!db) return []
+    try {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='android_login_help'").get()) return []
+      return db.prepare('SELECT app,purpose,state FROM android_login_help WHERE owner_scope_key=? ORDER BY app').all(key)
+    } finally { db.close() }
+  }
+  function checkoutActive(owner, scope) {
+    const key = intentOwnerScopeKey(owner, scope), db = open()
+    if (!db) return false
+    try {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='android_checkout_guard'").get()) return false
+      return Boolean(db.prepare('SELECT 1 FROM android_checkout_guard WHERE owner_scope_key=?').get(key))
+    } finally { db.close() }
+  }
+  function setCheckout(owner, scope, active) {
+    const key = intentOwnerScopeKey(owner, scope)
+    return transaction(db => {
+      if (active) db.prepare('INSERT OR IGNORE INTO android_checkout_guard VALUES(?)').run(key)
+      else db.prepare('DELETE FROM android_checkout_guard WHERE owner_scope_key=?').run(key)
+      return active
+    })
+  }
+  function updateLoginHelp({ owner, scope, app, action, purpose, requestId, outcome }) {
+    const key = intentOwnerScopeKey(owner, scope)
+    return transaction(db => {
+      const row = db.prepare('SELECT purpose,state,request_id FROM android_login_help WHERE owner_scope_key=? AND app=?').get(key, app)
+      if (action === 'record') {
+        if (row) return { status: row.state }
+        db.prepare('INSERT INTO android_login_help VALUES(?,?,?,?,?)').run(key, app, purpose, 'pending', requestId)
+        return { status: 'pending' }
+      }
+      if (action === 'resolve') {
+        db.prepare('DELETE FROM android_login_help WHERE owner_scope_key=? AND app=?').run(key, app)
+        return { status: 'resolved' }
+      }
+      if (action === 'preview' && row?.state === 'pending') {
+        return { status: 'pending', purpose: row.purpose, requestId: row.request_id }
+      }
+      if (action === 'claim' && row?.state === 'pending' && row.request_id === requestId) {
+        db.prepare("UPDATE android_login_help SET state='attempting' WHERE owner_scope_key=? AND app=?").run(key, app)
+        return { status: 'claimed', purpose: row.purpose, requestId: row.request_id }
+      }
+      if (action === 'settle' && row?.state === 'attempting' && row.request_id === requestId) {
+        db.prepare('UPDATE android_login_help SET state=? WHERE owner_scope_key=? AND app=?').run(outcome, key, app)
+        return { status: outcome }
+      }
+      return { status: row?.state || 'missing' }
+    })
   }
   function list(owner, scope) {
     const key = intentOwnerScopeKey(owner, scope), db = open()
@@ -231,7 +286,8 @@ export function createIntentStore({ file, botBinding, now = Date.now }) {
       .all(key, now() - 7 * 86400_000)
     } finally { db.close() }
   }
-  return { file, get, list, update, prepareSocial, socialForEvent, finishSocial, rememberSighting, sighting, sightings }
+  return { file, get, list, update, prepareSocial, socialForEvent, finishSocial, rememberSighting, sighting, sightings,
+    loginHelp, updateLoginHelp, checkoutActive, setCheckout }
 }
 
 /** Publish exactly one full observation. Existing bytes must match; an older
@@ -342,6 +398,18 @@ export class AutonomyPlanner {
     finally { clearTimeout(timer) }
   }
   rows(value) { if (!Array.isArray(value) || value.length > 20000) throw new Error('Invalid bounded relationship list'); return value }
+  async friendRows() {
+    const rows = this.rows(await this.readAction('get_friend_list', {}))
+    if (this.adapter.backendGuard?.selection?.().provider !== 'snowluma') return rows
+    // SnowLuma appends three file-transfer endpoints to its roster. Match
+    // the whole synthetic record, never a person's nickname on its own.
+    const devices = ['我的电脑', '我的手机', '我的Pad']
+    return rows.filter(row => {
+      const index = Number(row?.user_id) - 0x7e000001
+      const name = Number.isInteger(index) && devices[index]
+      return !name || row.nickname !== name || row.remark !== name || Object.keys(row).length !== 3
+    })
+  }
   cache(map, key, value, max = 256) { while (map.size >= max) map.delete(map.keys().next().value); map.set(key, value); return key }
   async socialCandidates(args, exec) {
     if (!plain(args) || Object.keys(args).some(key => !['action', 'group_ref', 'limit'].includes(key)) || !['friends', 'groups', 'members'].includes(args.action)) throw new Error('Invalid candidate action')
@@ -370,7 +438,7 @@ export class AutonomyPlanner {
         rows = this.rows(await this.readAction('get_group_member_list', { group_id: group }))
         const recent = new Map(this.store.sightings(b.owner, 'group:' + group).map(row => [row.member_id, row]))
         rows = rows.map(row => ({ ...row, sighting: recent.get(peerId(row.user_id)) })).sort((a, c) => (c.sighting?.last_seen_at || 0) - (a.sighting?.last_seen_at || 0))
-      } else rows = this.rows(await this.readAction('get_friend_list', {}))
+      } else rows = await this.friendRows()
       for (const row of rows) {
         const peer = peerId(row.user_id)
         if (!peer || peer === self || 'private:' + peer === b.scope) continue
@@ -404,7 +472,7 @@ export class AutonomyPlanner {
     const state = await this.adapter.policy.snapshot(request.event.scope)
     if (state?.mode === 'silent' || state?.deliveries?.some(entry => entry.status === 'unknown' || entry.status === 'reserved' && entry.ticketId !== ticketId)) throw new Error('Recipient is silent or has an unresolved delivery')
     if (request.recipient.relation === 'friend') {
-      if (!this.rows(await this.readAction('get_friend_list', {})).some(row => peerId(row.user_id) === peer)) throw new Error('Friend relationship no longer verified')
+      if (!(await this.friendRows()).some(row => peerId(row.user_id) === peer)) throw new Error('Friend relationship no longer verified')
     } else {
       if (!group || !this.groupAllowed(group) || !this.store.sighting(request.source_owner, 'group:' + group, peer)) throw new Error('Recent known group relationship unavailable')
       if (!this.rows(await this.readAction('get_group_list', {})).some(row => peerId(row.group_id) === group)) throw new Error('Shared group unavailable')

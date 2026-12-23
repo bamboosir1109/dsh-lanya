@@ -10,6 +10,8 @@ from unittest import mock
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
+sys.path.insert(0, str(ROOT / 'tests'))
+from native_sources import picker_bridge
 import patch_meme_qq_picker as picker
 import patch_autonomy_continuity as continuity
 from patch_onebot_policy import PatchError
@@ -23,7 +25,7 @@ NATIVE=ROOT/'tests/fixtures/meme_qq_picker'
 
 class MemeLiveProviderCompilerTests(unittest.TestCase):
     def test_tagged_incremental_provider_and_registration_are_precise_and_idempotent(self):
-        generated = picker.transform('bridge.js', (NATIVE/'bridge.js').read_bytes())
+        generated = picker.transform('bridge.js', picker_bridge())
         addition = b'                    sendCandidate: (candidate, textFollows) => this.lanyaPolicy.sendSelectedMeme(candidate, textFollows, exec),\n'
         previous = generated.replace(addition, b'', 1)
         self.assertEqual(picker.extend_tagged_provider(previous), generated)
@@ -38,7 +40,7 @@ class MemeLiveProviderCompilerTests(unittest.TestCase):
 
     def test_incremental_provider_is_exact_idempotent_and_preserves_other_bytes(self):
         addition = b'                    selectionPolicy: this.lanyaPolicy.memeSelectionPolicy?.(exec),\n'
-        generated = picker.transform('bridge.js', (NATIVE/'bridge.js').read_bytes())
+        generated = picker.transform('bridge.js', picker_bridge())
         self.assertEqual(generated.count(addition), 1)
         previous = generated.replace(addition, b'', 1)
         patched = picker.extend_current_provider(previous)
@@ -168,6 +170,17 @@ class MemePickerPatchTests(unittest.TestCase):
             self.assertEqual(self.restore(result['manifest'])['status'],'restored')
         self.assertEqual(identity(self.onebot/'lib/bridge.js'),self.before_bridge)
         self.assertEqual(continuity.inspect(self.onebot)[0]['fingerprint'],self.parent_fp)
+
+    def test_restore_accepts_pre_indexed_label_picker(self):
+        current_transform=picker.transform
+        def previous_transform(name, raw):
+            return current_transform(name,raw,indexed_labels=False)
+        with mock.patch.object(picker,'transform',side_effect=previous_transform):
+            result=self.apply()
+        native_index=(self.meme/'index.js').read_bytes()
+        self.assertNotIn(b'indexedLabels',native_index)
+        self.assertEqual(self.restore(result['manifest'])['status'],'restored')
+        self.assertEqual((self.meme/'index.js').read_bytes(),(NATIVE/'index.js').read_bytes())
 
     def test_before_bridge_bytes_on_new_inode_refuse_entire_restore_before_writes(self):
         result=self.apply();manifest=Path(result['manifest'])

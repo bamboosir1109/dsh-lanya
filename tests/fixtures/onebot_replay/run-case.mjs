@@ -36,7 +36,7 @@ function guardedFs(source,promises=false){
     const result={...source};
     const writes=new Set(['writeFile','writeFileSync','appendFile','appendFileSync','mkdir','mkdirSync','mkdtemp','mkdtempSync','rm','rmSync','unlink','unlinkSync','rename','renameSync','link','linkSync','copyFile','copyFileSync']);
     const metadata=new Set(['existsSync','stat','statSync','lstat','lstatSync','realpath','realpathSync','access','accessSync']);
-    for(const name of new Set([...writes,...metadata,'readFile','readFileSync','readdir','readdirSync','open','openSync','writeSync','readSync','fsyncSync','closeSync'])){
+    for(const name of new Set([...writes,...metadata,'readFile','readFileSync','readdir','readdirSync','open','openSync','writeSync','readSync','fsync','fsyncSync','closeSync'])){
         if(typeof source[name]!=='function')continue;
         result[name]=(file,...args)=>{
             const write=name==='open'||name==='openSync'?typeof args[0]==='number'?Boolean(args[0]&3):/[wax+]/.test(String(args[0])):writes.has(name);
