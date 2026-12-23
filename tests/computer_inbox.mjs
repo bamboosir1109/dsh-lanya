@@ -1171,6 +1171,37 @@ export function registerComputerCases(fixture,repo) {
     await h.end()
   })
 
+  test('computer: offer a same-part player only for the actual waiting item and leave the choice to the model',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('这个视频能看吗',liveDm(a,623))
+    await enter(h)
+    const jobs=[]
+    const run=args=>h.tools.get('life_activity').execute({device:'browser',...args},h.exec())
+    a.readTrustedHelper=async(_,{job,call,conversation_key})=>{
+      jobs.push({...job})
+      const base={schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'web',status:'observed',receipt:call,view:call,bvid:'BV1234567890',page:2}
+      if(job.action==='player')return {...base,site:'web:player.bilibili.com',available:['observe','finish','watch'],
+        items:[{role:'video',item:0,ready:true,paused:true,seconds:0,duration:91,actions:['watch']}]}
+      return {...base,site:'web:www.bilibili.com',available:['observe','finish','player'],
+        items:[{role:'link',item:0,actions:['player','click']},
+          {role:'video',item:1,ready:false,paused:true,seconds:0,duration:91,actions:['player']}]}
+    }
+    const page=await run({action:'observe',verdict:'reply'})
+    assert.match(page.hint,/同一分集.*item 填 1/)
+    assert.doesNotMatch(page.hint,/item 填 0/)
+    assert.equal(jobs.length,1)
+    await h.preStep(undefined,2)
+    const result=await run({action:'player',item:1})
+    assert.deepEqual(jobs[1],{device:'browser',action:'player',expected:page.view,item:1})
+    assert.equal(jobs.length,2)
+    assert.ok(result.available.includes('watch'))
+    assert.doesNotMatch(result.hint,/未就绪/)
+    assert.equal(result.played,undefined)
+    assert.equal(sent(h).length,0)
+    await h.end()
+  })
+
   test('computer: an unready player exposes a fresh way back without replaying an input',async t=>{
     const h=await fixture(t),a=driven(h)
     await h.receive('挑个视频看看',liveDm(a,624))
@@ -1190,6 +1221,7 @@ export function registerComputerCases(fixture,repo) {
     const cold=await run({action:'observe',verdict:'reply'})
     assert.equal(cold.remaining_calls,11)
     assert.match(cold.hint,/未就绪/)
+    assert.doesNotMatch(cold.hint,/同一分集/)
     assert.match(cold.hint,/back/)
     assert.match(cold.hint,/observe/)
     assert.doesNotMatch(cold.hint,/watch\(item/)

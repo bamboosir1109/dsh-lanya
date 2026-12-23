@@ -264,6 +264,124 @@ class SurfaceTest(unittest.TestCase):
         self.assertTrue(player['items'][0]['paused'])
         self.assertEqual(self.call('back',player)['site'],'web:www.bilibili.com')
 
+    def waiting_view(self):
+        # A visible public player with metadata and a source, but no decodable
+        # frames. No external request or timer changes its state.
+        html = CLIP + """<script>
+          const v=document.querySelector('video')
+          let stream='first', ready=0, t=0, duration=368
+          Object.defineProperties(v,{
+            currentSrc:{get:()=>stream},readyState:{get:()=>ready},
+            currentTime:{get:()=>t},duration:{get:()=>duration}})
+          v.loaded=()=>{ready=4}
+          v.moved=()=>{t=45}
+          v.changed=()=>{stream='second';v.dispatchEvent(new Event('loadstart'))}
+          v.clearStream=()=>{stream=''}
+          v.noDuration=()=>{duration=NaN}
+          v.play=()=>{throw Error('unexpected playback')}
+        </script>"""
+        with patch.dict(globals(),CLIP=html):
+            result=self.call('browse',url=VIDEO+'?p=2')
+        self.assertEqual(result['status'],'observed',result.get('code'))
+        self.assertEqual(result['items'][0]['actions'],['player'])
+        self.assertNotIn('watch',result['available'])
+        self.assertNotIn('played',result)
+        self.assertEqual(result['progress'],[])
+        return result,html
+
+    def test_waiting_detail_only_offers_the_same_part_once_and_never_autoplays(self):
+        initial,html=self.waiting_view()
+        web=self.browser.web
+        with patch.dict(globals(),CLIP=html):
+            alternate=self.call('player',initial,item=0)
+            self.assertEqual(alternate['status'],'observed',alternate.get('code'))
+            self.assertEqual(web.page.url,'https://player.bilibili.com/player.html?bvid='+BV+
+                             '&p=2&autoplay=0&muted=1&danmaku=0')
+            self.assertEqual((alternate['bvid'],alternate['page']),(BV,2))
+            self.assertTrue(alternate['items'][0]['paused'])
+            self.assertNotIn('player',alternate['available'])
+            self.assertNotIn('played',alternate)
+            self.assertEqual(alternate['progress'],[])
+            again=self.call('back',alternate)
+        self.assertEqual(again['site'],'web:www.bilibili.com')
+        self.assertEqual(web.page.url,VIDEO+'?p=2')
+        self.assertNotIn('player',again['items'][0]['actions'])
+        self.assertEqual(self.call('player',again,item=0)['code'],'video_card_required')
+        self.assertEqual(web.page.url,VIDEO+'?p=2')
+
+    def test_late_frame_refreshes_detail_and_requires_an_explicit_watch(self):
+        initial,_=self.waiting_view()
+        web=self.browser.web
+        web.page.locator('video').evaluate('v=>v.loaded()')
+        fresh=self.call('player',initial,item=0)
+        self.assertEqual(fresh['status'],'observed',fresh.get('code'))
+        self.assertFalse(fresh['executed'])
+        self.assertNotEqual(fresh['view'],initial['view'])
+        self.assertEqual(web.page.url,VIDEO+'?p=2')
+        self.assertEqual(web.history,[])
+        self.assertEqual(fresh['items'][0]['actions'],['watch','seek'])
+        self.assertNotIn('played',fresh)
+        self.assertEqual(fresh['progress'],[])
+        self.assertEqual(self.call('player',initial,item=0)['code'],'stale_view')
+        self.assertEqual(self.call('player',fresh,item=0)['code'],'video_card_required')
+
+    def test_ready_video_skips_initial_sleep_but_a_login_is_checked_before_the_first_frame(self):
+        page=Mock()
+        page.evaluate.return_value=True
+        web=self.browser.web
+        web.page=page
+        web.expected=destination(VIDEO)
+        lease=Mock()
+        try:
+            with patch.object(web,'check_page',return_value=page) as checked:
+                web.loaded(lease)
+                checked.assert_called_once()
+                lease.check.assert_called_once()
+                page.evaluate.assert_called_once()
+                page.wait_for_timeout.assert_not_called()
+            page.reset_mock()
+            with patch.object(web,'check_page',side_effect=LifeError('web_login')):
+                with self.assertRaises(LifeError):
+                    web.loaded(lease)
+                page.evaluate.assert_not_called()
+        finally:
+            web.page=None
+
+    def test_alternate_does_not_follow_a_changed_source_or_resume_a_clip(self):
+        initial,_=self.waiting_view()
+        web=self.browser.web
+        video=web.page.locator('video')
+        video.evaluate('v=>v.changed()')
+        self.assertEqual(self.call('player',initial,item=0)['code'],'view_changed')
+        self.assertEqual(web.page.url,VIDEO+'?p=2')
+        current=self.call('observe')
+        self.assertEqual(current['items'][0]['actions'],['player'])
+        video.evaluate('v=>v.moved()')
+        self.assertEqual(self.call('player',current,item=0)['code'],'view_changed')
+        observed=self.call('observe')
+        self.assertNotIn('player',observed['available'])
+        self.assertEqual(web.history,[])
+        self.assertEqual(web.page.url,VIDEO+'?p=2')
+
+    def test_ambiguous_or_unidentified_players_are_not_alternatives(self):
+        initial,_=self.waiting_view()
+        web=self.browser.web
+        page=web.page
+        page.evaluate("()=>{const v=document.querySelector('video');v.after(v.cloneNode())}")
+        self.assertEqual(self.call('player',initial,item=0)['code'],'view_changed')
+        self.assertEqual(page.url,VIDEO+'?p=2')
+        self.assertNotIn('player',self.call('observe')['available'])
+        page.locator('video').last.evaluate('v=>v.remove()')
+        video=page.locator('video')
+        self.assertIn('player',self.call('observe')['available'])
+        web.declined.add(('player.bilibili.com',BV,2))
+        self.assertNotIn('player',self.call('observe')['available'])
+        web.declined.clear()
+        video.evaluate('v=>v.clearStream()')
+        self.assertNotIn('player',self.call('observe')['available'])
+        video.evaluate('v=>{v.changed();v.noDuration()}')
+        self.assertNotIn('player',self.call('observe')['available'])
+
     def test_waiting_player_returns_live_choices_and_never_uses_a_new_stream_without_a_fresh_choice(self):
         html=CLIP+"""<script>
         const v=document.querySelector('video')

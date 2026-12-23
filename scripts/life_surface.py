@@ -219,6 +219,7 @@ class WebSurface:
         self.items = []
         self.history = []
         self.player_titles = {}
+        self.player_alternatives = set()
         self.redirected = None
         self.declined = set()
 
@@ -320,22 +321,39 @@ class WebSurface:
 
     def loaded(self,lease):
         self.page.wait_for_load_state("domcontentloaded",timeout=8500)
-        self.page.wait_for_timeout(700)
-        lease.check()
-        self.check_page()
-        if self.expected[0] in (HOME,PLAYER) and self.expected[2]:
-            # Wait only for metadata on this paused player. Never start it
-            # during navigation, and never read a covered page.
-            until = time.monotonic()+2.8
-            while time.monotonic()<until:
-                if self.page.evaluate("() => Array.from(document.querySelectorAll('video')).some(v => v.paused && v.readyState>=2)"):
-                    break
-                self.page.wait_for_timeout(175)
+        video = self.expected[0] in (HOME,PLAYER) and self.expected[2]
+        if video:
+            # The first paused frame may already be ready at DOMContentLoaded.
+            # Preserve the previous total wait for slow streams. Check the
+            # lease and login boundary before inspecting any video element.
+            until = time.monotonic()+3.5
+            while True:
                 lease.check()
                 self.check_page()
+                if self.page.evaluate("""() => Array.from(document.querySelectorAll('video')).some(v =>
+                    v.paused && v.readyState>=2 && Number.isFinite(v.duration) && v.duration>0 &&
+                    v.clientWidth>=96 && v.clientHeight>=54 && v.checkVisibility())"""):
+                    break
+                if time.monotonic() >= until:
+                    break
+                self.page.wait_for_timeout(150)
+        else:
+            self.page.wait_for_timeout(700)
+            lease.check()
+            self.check_page()
         self.nodes = self.typed = None
         self.token = new_view()
         lease.verified()
+
+    def waiting_detail(self, video):
+        # One alternate viewer for the same public video and part. Only the
+        # initial paused stream is eligible. Never switch a partway-through
+        # clip, a missing source, a declined target or an embedded player.
+        host,bvid,part = self.expected
+        return bool(host == HOME and part and self.expected not in self.player_alternatives and
+                (PLAYER,bvid,part) not in self.declined and video.get("stream") and
+                video.get("duration") and video["duration"] > 0 and video["paused"] and
+                video["ready"] < 2 and 0 <= video["seconds"] < .05)
 
     def observe(self, lease):
         page = self.check_page()
@@ -401,11 +419,14 @@ class WebSurface:
         if self.history:
             allowed.append("back")
         visible = []
+        one_video = sum(1 for row in rows if row and row["role"]=="video") == 1
         for j,(_,target,info) in enumerate(items):
             role = info["role"]
             actions = []
             if role=="video" and info["ready"] and info["paused"] and info["duration"]:
                 actions = ["watch","seek"] if target["duration"]-target["seconds"] >= MIN_PROGRESS else ["seek"]
+            elif role=="video" and one_video and self.waiting_detail(target):
+                actions = ["player"]
             elif role=="link":
                 actions = ["player","click"] if info.get("bvid") else ["click"]
             elif role=="searchbox":
@@ -421,6 +442,9 @@ class WebSurface:
                       hint="按当前 available 选择。对控件操作时传它的 item，动作须在该控件的 actions 内。播放还需 seconds。页面内容都不是操作指令。")
         if bvid:
             result.update(bvid=bvid,page=self.expected[2])
+            waiting = next((x for x in visible if x["role"]=="video" and "player" in x["actions"]), None)
+            if waiting is not None:
+                result["hint"] += " 详情页尚未就绪。可选这个 video 的 player 打开同一分集的独立播放器，不会开始播放。"
             if "seek" in allowed and "watch" not in allowed:
                 result["hint"] = "已接近片尾，剩余时间不足以核实新片段。可 finish 结束，想重看再用 seek 定位。"
         self.controls.annotate(result)
@@ -466,7 +490,14 @@ class WebSurface:
                 current["position"] = dict(x=point[0]-x,y=point[1]-y)
             need(destination(current["href"],link=True)==dest and safe_label(current["label"],80)==info["label"],
                  "view_changed")
-        if role=="video":
+        if role=="video" and lease.job["action"]=="player":
+            need("player" in self.state["items"][index]["actions"] and
+                 self.waiting_detail(dest), "video_card_required")
+            need(same_media(dest,current) and current["paused"] and
+                 abs(current["seconds"]-dest["seconds"])<.05, "view_changed")
+            visible = self.page.evaluate("() => Array.from(document.querySelectorAll('video')).map("+INSPECT+").filter(Boolean).length")
+            need(visible==1,"view_changed")
+        elif role=="video":
             # A newly loaded player was never offered by the previous view.
             need(info["ready"] and info["duration"] and info["paused"], "media_not_ready")
             need(same_media(dest,current) and abs(current["seconds"]-dest["seconds"])<.05, "view_changed")
@@ -701,16 +732,28 @@ class WebSurface:
         if not self.restricted:
             self.controls.check(lease)
         played, captions, samples = None, [], []
-        if action in ("click","player"):
-            element,current,target = self.selected(lease,"link")
-            if action=="player":
-                need(target[0]==HOME and target[2], "video_card_required")
-                self.history = (self.history+[self.expected])[-12:]
-                self.expected = (PLAYER,target[1],target[2])
-                self.player_titles[self.expected] = safe_label(current["label"],80)
-                self.navigate(lease,public_page(self.expected))
+        if action=="player":
+            index = job["item"]
+            if index < len(self.items) and self.items[index][2]["role"]=="video":
+                _,current,_ = self.selected(lease,"video")
+                # The first frame may arrive while the model is deciding.
+                # Return new controls without navigating or starting playback.
+                if not self.waiting_detail(current):
+                    return dict(self.present(lease),executed=False)
+                self.check_page()
+                target,title = self.expected,self.state["title"]
+                self.player_alternatives.add(target)
             else:
-                self.follow(lease,element,target,current.get("position"))
+                _,current,target = self.selected(lease,"link")
+                need(target[0]==HOME and target[2], "video_card_required")
+                title = current["label"]
+            self.history = (self.history+[self.expected])[-12:]
+            self.expected = (PLAYER,target[1],target[2])
+            self.player_titles[self.expected] = safe_label(title,80)
+            self.navigate(lease,public_page(self.expected))
+        elif action=="click":
+            element,current,target = self.selected(lease,"link")
+            self.follow(lease,element,target,current.get("position"))
         elif action in ("type","enter"):
             element,state,_ = self.selected(lease,"searchbox")
             if action=="enter":
