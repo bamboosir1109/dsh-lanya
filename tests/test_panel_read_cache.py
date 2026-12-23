@@ -140,6 +140,86 @@ class NativeProjectionCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(activity.ActivityUnavailable, 'owner_mismatch'):
             self.read()
 
+    def test_verified_compressed_prefix_is_not_inflated_again(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest("requires zstandard")
+        b = self.base
+        initial = b.path.read_bytes()
+        b.call('qq_decide', {'accepted': True})
+        tail = b.write()[len(initial):]
+        b.path = b.path.with_suffix('.zstd')
+        frame = zstandard.ZstdCompressor(write_checksum=True).compress
+        b.path.write_bytes(frame(initial))
+        self.assertEqual(len(self.read()), 1)
+        # Split even inside a JSON line, not just between records.
+        extra = frame(tail[:15]) + frame(tail[15:])
+        with b.path.open('ab') as out:
+            out.write(extra)
+        sizes = []
+        decode = activity._frame_chunks
+
+        def measured(stream):
+            sizes.append(stream.seek(0, 2))
+            stream.seek(0)
+            yield from decode(stream)
+
+        with mock.patch.object(activity, '_frame_chunks', measured):
+            self.assertEqual(len(self.read()), 2)
+        self.assertEqual(sizes, [len(extra)])
+        # Growing size alone is not sufficient evidence of an append.
+        b.path.write_bytes(frame(initial.replace(b'Public fixture', b'Switched fixture')) + extra + frame(b''))
+        self.assertEqual(self.read()[0]['video']['title'], 'Switched fixture')
+
+    def test_incomplete_compressed_tail_cannot_seed_an_append(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest("requires zstandard")
+        b = self.base
+        initial = b.path.read_bytes()
+        b.call('qq_decide', {'accepted': True})
+        tail = b.write()[len(initial):]
+        pack = zstandard.ZstdCompressor(write_checksum=True).compress
+        path = b.path = b.path.with_suffix('.zstd')
+        first, second = pack(initial), pack(tail)
+        path.write_bytes(first[:-1])
+        with self.assertRaisesRegex(activity.ActivityUnavailable, 'malformed_source'):
+            self.read()
+        self.assertFalse(activity._TOOL_CACHE._values)
+        path.write_bytes(first)
+        self.assertEqual(len(self.read()), 1)
+        path.write_bytes(first + second[:-1])
+        with self.assertRaisesRegex(activity.ActivityUnavailable, 'malformed_source'):
+            self.read()
+        path.write_bytes(first + second)
+        self.assertEqual(len(self.read()), 2)
+
+    def test_crlf_and_aggregate_bytes_are_counted_across_appends(self):
+        b = self.base
+        initial = b.path.read_bytes()
+        b.call('qq_decide', {'accepted': True})
+        tail = b.write()[len(initial):].replace(b'\n', b'\r\n')
+        initial = initial.replace(b'\n', b'\r\n')
+        b.path.write_bytes(initial)
+        self.assertEqual(len(self.read()), 1)
+        with b.path.open('ab') as out:
+            out.write(tail)
+        with mock.patch.object(activity, 'MAX_EXPANDED', len(initial) + len(tail) - 1):
+            with self.assertRaisesRegex(activity.ActivityUnavailable, 'source_limit'):
+                self.read()
+        with mock.patch.object(activity, 'MAX_EXPANDED', len(initial) + len(tail)):
+            self.assertEqual(len(self.read()), 2)
+
+    def test_new_preset_after_verified_prefix_does_not_return_old_activity(self):
+        b = self.base
+        self.assertEqual(len(self.read()), 1)
+        b.event('agent-preset/selected', {'agentPreset': 'different'})
+        b.write()
+        with self.assertRaisesRegex(activity.ActivityUnavailable, 'owner_mismatch'):
+            self.read()
+
     def test_compressed_append_and_repacked_prefix_match_full_projection(self):
         try:
             import zstandard

@@ -304,6 +304,23 @@ def _scheduler_owner_verified(pid, marker_at):
 
 
 def _consumer_matches(pid):
+    # A scanner heartbeat can hold the lease database briefly. Reopen it for
+    # each read so a retry cannot certify the previous owner or a replaced file.
+    for attempt in range(3):
+        try:
+            return _read_consumer_owner(pid)
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            busy = ((code & 0xff) in (5, 6) if isinstance(code, int) else  # SQLITE_BUSY / LOCKED
+                    str(error) in ("database is locked", "database table is locked"))
+            if not busy:
+                raise
+            if attempt == 2:
+                return None
+            time.sleep(0.02 * (attempt + 1))
+
+
+def _read_consumer_owner(pid):
     file = _ordinary_metadata(os.path.join(DATA, "decision-inbox", "consumer.sqlite"))
     if not os.path.isfile(file):
         return False

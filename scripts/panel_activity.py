@@ -11,7 +11,6 @@ Only measured player intervals count as playback. No inference of completion or 
 import hashlib
 import contextlib
 import datetime as dt
-import io
 import json
 import math
 import os
@@ -20,6 +19,7 @@ import re
 import stat
 import time
 import tempfile
+import threading
 from panel_read_cache import ReadCache
 
 MAX_SOURCE = 32 * 1024 * 1024
@@ -122,11 +122,17 @@ def _pairs(values):
     return result
 
 
+_decoders = threading.local()
+
+
 def _json(raw):
     try:
         if isinstance(raw, bytes):
             raw = raw.removeprefix(b'\xef\xbb\xbf').decode('utf-8')
-        return json.loads(raw, object_pairs_hook=_pairs, parse_constant=lambda _: _require(False))
+        decoder = getattr(_decoders, 'strict', None)
+        if decoder is None:
+            decoder = _decoders.strict = json.JSONDecoder(object_pairs_hook=_pairs, parse_constant=lambda _: _require(False))
+        return decoder.decode(raw)
     except (ValueError, UnicodeError, RecursionError):
         raise ActivityUnavailable('malformed_source') from None
 
@@ -399,60 +405,102 @@ def _result_header(data):
     return hashlib.sha256(encoded.encode('ascii')).hexdigest()
 
 
-def _read_native(path, *, snapshot=None, digest=None):
-    """Read a bounded regular file once with identity checks at both ends."""
+def _read_native(path, *, snapshot=None, digest=None, prefix=None):
+    """Copy a bounded snapshot, optionally verifying all the bytes before a suffix."""
     path = ordinary(path)
     before = path.stat()
     _require(stat.S_ISREG(before.st_mode) and before.st_size <= MAX_NATIVE_SOURCE, 'source_limit')
     signature = lambda row: (row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns)
     with path.open('rb') as raw:
         _require(signature(os.fstat(raw.fileno())) == signature(before), 'source_changing')
-        remaining = before.st_size
-        while remaining:
-            chunk = raw.read(min(256 * 1024, remaining))
-            _require(chunk, 'source_changing')
-            if snapshot is not None:
-                snapshot.write(chunk)
-            if digest is not None:
-                digest.update(chunk)
-            remaining -= len(chunk)
+
+        def consume(size, output):
+            while size:
+                chunk = raw.read(min(256 * 1024, size))
+                _require(chunk, 'source_changing')
+                if output is not None:
+                    output.write(chunk)
+                if digest is not None:
+                    digest.update(chunk)
+                size -= len(chunk)
+
+        offset = 0
+        if prefix is not None:
+            offset, expected = prefix
+            _require(digest is not None and 0 < offset < before.st_size, 'source_changing')
+            consume(offset, None)
+            if digest.hexdigest() != expected:
+                return False
+        consume(before.st_size - offset, snapshot)
         _require(signature(os.fstat(raw.fileno())) == signature(before)
                  and signature(ordinary(path).stat()) == signature(before), 'source_changing')
+    return True
+
+
+def _frame_chunks(snapshot):
+    """Require a complete final frame before trusting a future compressed append."""
+    try:
+        import zstandard
+    except ImportError:
+        raise ActivityUnavailable('compression_unavailable') from None
+    decoder = zstandard.ZstdDecompressor()
+    frame = None
+    # A frame can expand far beyond one line. Feed small pieces even for a
+    # single large frame and check the expansion and line limits as we go.
+    try:
+        while data := snapshot.read(512):
+            while data:
+                if frame is None:
+                    frame = decoder.decompressobj()
+                chunk = frame.decompress(data)
+                data = frame.unused_data
+                if frame.eof:
+                    frame = None
+                if chunk:
+                    yield chunk
+    except zstandard.ZstdError as error:
+        raise ActivityUnavailable('malformed_source') from error
+    _require(frame is None)
 
 
 @contextlib.contextmanager
-def _native_lines(path, *, digest=None):
+def _native_lines(path, *, digest=None, prefix=None, totals=None):
     """Release the live file before parsing. Never retain raw data in a cache."""
-    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode='w+b') as snapshot, contextlib.ExitStack() as stack:
-        _read_native(path, snapshot=snapshot, digest=digest)
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode='w+b') as snapshot:
+        if not _read_native(path, snapshot=snapshot, digest=digest, prefix=prefix):
+            yield None  # changed prefix; caller must re-read the whole source
+            return
         snapshot.seek(0)
-        stream = snapshot
-        if path.suffix == '.zstd':
-            try:
-                import zstandard
-            except ImportError:
-                raise ActivityUnavailable('compression_unavailable') from None
-            stream = stack.enter_context(io.BufferedReader(
-                zstandard.ZstdDecompressor().stream_reader(snapshot, read_across_frames=True, closefd=False)))
+        chunks = _frame_chunks(snapshot) if path.suffix == '.zstd' else iter(lambda: snapshot.read(65536), b'')
 
         def lines():
-            total, count = 0, 0
-            while True:
-                try:
-                    line = stream.readline(MAX_LINE + 2)
-                except Exception as error:
-                    raise ActivityUnavailable('malformed_source') from error
-                if not line:
-                    break
-                total += len(line); count += 1
-                _require(total <= MAX_EXPANDED and count <= MAX_ROWS + 1, 'source_limit')
-                _require(len(line) <= MAX_LINE + 2, 'source_limit')
-                _require(line.endswith(b'\n'), 'source_limit' if len(line) > MAX_LINE else 'malformed_source')
-                line = line[:-1]
-                if line.endswith(b'\r'):
-                    line = line[:-1]
-                _require(len(line) <= MAX_LINE, 'source_limit')
-                yield line
+            total, count = totals or (0, 0)
+            _require(total <= MAX_EXPANDED and count <= MAX_ROWS + 1, 'source_limit')
+            pending = bytearray()
+            for chunk in chunks:
+                total += len(chunk)
+                _require(total <= MAX_EXPANDED, 'source_limit')
+                start = 0
+                while start < len(chunk):
+                    end = chunk.find(b'\n', start)
+                    if end < 0:
+                        _require(len(pending) + len(chunk) - start <= MAX_LINE + 1, 'source_limit')
+                        pending.extend(chunk[start:])
+                        break
+                    count += 1
+                    _require(count <= MAX_ROWS + 1 and len(pending) + end - start <= MAX_LINE + 1, 'source_limit')
+                    line = chunk[start:end]
+                    if pending:
+                        line = bytes(pending) + line
+                        pending.clear()
+                    if line.endswith(b'\r'):
+                        line = line[:-1]
+                    _require(len(line) <= MAX_LINE, 'source_limit')
+                    yield line
+                    start = end + 1
+            _require(not pending, 'source_limit' if len(pending) > MAX_LINE else 'malformed_source')
+            if totals is not None:
+                totals[:] = [total, count]
 
         yield iter(lines())
 
@@ -470,50 +518,37 @@ def native_source_key(path, *binding):
 
 
 def cached_native(cache, path, binding, project):
-    """Reuse a verified prefix across appends, including concatenated zstd.
+    """Verify the exact source prefix and parse only complete new records.
 
-    Stream the whole bounded snapshot even for a suffix. Hash normalized lines
-    (including the header and separators) before using any previous state. A
-    truncation, rewrite or changed owner must never become an append. Keep only
-    the digest and each reader's restricted metadata, not the session bytes.
+    A checkpoint ends at a newline and, for zstd, a closed frame. Rewrites,
+    repacks and truncations require a full parse. Budgets count the combined
+    stream, never just the new bytes. No session bytes enter the read cache.
     """
     key = native_source_key(path, *binding)
     identity, revision = key[:3] + key[5:], key[3:5]  # separate size + mtime
 
     def build(state):
-        # An expired projection still needs a fresh read. Identical compressed
-        # bytes under the same binding prove the entire previous parse remains
-        # valid. An append, rewrite or repack takes the normalized-line path.
-        if state and state.get('source_revision') == list(revision):
+        old_size = state['source_revision'][0] if state else 0
+        if state and state['source_revision'] == list(revision):
             current = hashlib.sha256()
             _read_native(path, digest=current)
             _require(native_source_key(path, *binding) == key, 'source_changing')
             if current.hexdigest() == state.get('source_digest'):
                 return ReadCache.UNCHANGED
+        if old_size >= revision[0]:
+            state = {}
         while True:
-            digest, source = hashlib.sha256(), hashlib.sha256()
-            count = 0
-            with _native_lines(path, digest=source) as stream:
-                def tracked():
-                    nonlocal count
-                    for line in stream:
-                        digest.update(line)
-                        digest.update(b'\n')
-                        count += 1
-                        yield line
-
-                lines = tracked()
-                if state:
-                    for _ in range(state['lines']):
-                        if next(lines, None) is None:
-                            break
-                    if count != state['lines'] or digest.hexdigest() != state['digest']:
-                        _require(native_source_key(path, *binding) == key, 'source_changing')
-                        state = {}
-                        continue
+            prefix = (old_size, state['source_digest']) if state else None
+            totals = [state['expanded'], state['lines']] if state else [0, 0]
+            source = hashlib.sha256()
+            with _native_lines(path, digest=source, prefix=prefix, totals=totals) as lines:
+                if lines is None:
+                    _require(native_source_key(path, *binding) == key, 'source_changing')
+                    state = {}
+                    continue
                 project(lines, state)
                 _require(next(lines, None) is None)
-                state.update(lines=count, digest=digest.hexdigest(),
+                state.update(expanded=totals[0], lines=totals[1],
                              source_revision=list(revision), source_digest=source.hexdigest())
                 return state
 

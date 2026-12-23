@@ -107,6 +107,39 @@ class PanelAutonomyTests(unittest.TestCase):
         self.write(self.data / "mind.json", self.mind)
         self.assertEqual(self.module.autonomy_snapshot()["observer"]["no_decision_count"], 2)
 
+    def test_busy_owner_reopens_current_database_and_never_reuses_success(self):
+        module = self.module
+        self.assertTrue(module._consumer_matches(42))
+        busy = sqlite3.OperationalError("busy")
+        busy.sqlite_errorcode = 5
+        with mock.patch.object(module, "_read_consumer_owner", side_effect=[busy, False]) as read:
+            self.assertFalse(module._consumer_matches(42))
+        self.assertEqual(read.call_count, 2)
+        with mock.patch.object(module, "_read_consumer_owner", side_effect=busy) as read:
+            state = module.autonomy_snapshot()
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(state["reason"], "consumer_owner_unverified")
+        self.assertFalse(state["can_request_check"])
+        with mock.patch.object(module, "_read_consumer_owner", side_effect=sqlite3.OperationalError("invalid")) as read:
+            self.assertRaises(sqlite3.OperationalError, module._consumer_matches, 42)
+        self.assertEqual(read.call_count, 1)
+
+    def test_exclusive_scanner_heartbeat_releases_without_losing_owner(self):
+        original = self.module._read_consumer_owner
+        with closing(sqlite3.connect(str(self.lease))) as db:
+            db.execute("BEGIN EXCLUSIVE")
+
+            def release_after_attempt(pid):
+                try:
+                    return original(pid)
+                finally:
+                    if db.in_transaction:
+                        db.rollback()
+
+            with mock.patch.object(self.module, "_read_consumer_owner", side_effect=release_after_attempt) as read:
+                self.assertTrue(self.module._consumer_matches(42))
+                self.assertEqual(read.call_count, 2)
+
     def test_stale_owner_mismatch_and_unverifiable_owner_refuse_checks(self):
         self.write(self.napcat / "scheduler-in-plugin.flag", {"version": 2, "pid": 42, "at": 700000, "jobs": ["mind"]})
         self.assertEqual(self.module.autonomy_snapshot()["status"], "offline")
