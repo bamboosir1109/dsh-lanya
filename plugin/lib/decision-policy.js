@@ -17,6 +17,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value))
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const acknowledgeBatch = Symbol('acknowledgeBatch')
 const groupedState = Symbol('groupedState')
+const guardedState = Symbol('guardedState')
 const inspectState = Symbol('inspectState')
 const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value)
 const CONTACT_INTERVAL_MS = 60 * 60_000
@@ -463,13 +464,64 @@ export function createJsonPolicyStorage({ stateFile, policyLedger, lockTimeoutMs
     return state
   }
 
-  function read() {
+  // Internal, single-conversation operations still take the same lock and
+  // read the complete file. Reuse only the *serialized* parts of an
+  // exactly matching validated snapshot. Never share mutable policy objects,
+  // clocks, decisions or permits. An external edit forces full validation.
+  let snapshot
+  const partitions = new WeakMap()
+  function reopen() {
+    const { header, parts, serialized, reviews } = snapshot
+    const scopes = {}, cold = new Map(parts)
+    for (const [key, value] of cold) {
+      Object.defineProperty(scopes, key, { enumerable: true, configurable: true, get() {
+        const current = JSON.parse(value)
+        Object.defineProperty(scopes, key, { value: current, writable: true, enumerable: true, configurable: true })
+        cold.delete(key)
+        return current
+      } })
+    }
+    const state = { ...header, scopes }
+    partitions.set(state, { cold, serialized, reviews })
+    return state
+  }
+
+  function encode(state) {
+    const partition = partitions.get(state)
+    if (!partition) return JSON.stringify(validated(state))
+    const { cold } = partition
+    const changed = {}
+    const keys = Object.keys(state.scopes)
+    for (const key of keys) if (!cold.has(key)) changed[key] = state.scopes[key]
+    validated({ ...state, scopes: changed })
+    const parts = new Map(), reviews = new Set()
+    const body = keys.map(key => {
+      const part = cold.get(key) ?? JSON.stringify(changed[key])
+      parts.set(key, part)
+      if (cold.has(key) ? partition.reviews.has(key) : changed[key].current?.replyReview) reviews.add(key)
+      return JSON.stringify(key) + ':' + part
+    }).join(',')
+    // Only native envelopes enter the fast path. Preserve
+    // its original key order and use the ordinary writer for any extensions.
+    const header = { ...state, scopes: null }
+    const serialized = '{' + Object.keys(header).map(key =>
+      JSON.stringify(key) + ':' + (key === 'scopes' ? '{' + body + '}' : JSON.stringify(header[key]))).join(',') + '}'
+    snapshot = { header, parts, serialized, reviews, bytes: Buffer.from(serialized + '\n') }
+    return serialized
+  }
+
+  function read(internal = false) {
     ordinary(file)
     try {
       verify?.()
-      const bytes = fs.readFileSync(file, 'utf8')
+      const bytes = fs.readFileSync(file)
       if (binding) baseline = bytes
-      return validated(JSON.parse(bytes.replace(/^\uFEFF/, '')))
+      if (internal && snapshot && snapshot.bytes.equals(bytes)) return reopen()
+      const state = validated(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')))
+      if (internal && Object.keys(state).sort().join(',') === (binding ? 'ledgerBinding,scopes,version' : 'scopes,version')) {
+        partitions.set(state, { cold: new Map(), reviews: new Set() })
+      }
+      return state
     } catch (error) {
       if (!binding && error.code === 'ENOENT') return { version: VERSION, scopes: {} }
       if (error instanceof PolicyStateError) throw error
@@ -487,10 +539,10 @@ export function createJsonPolicyStorage({ stateFile, policyLedger, lockTimeoutMs
       ordinary(file)
       if (binding) {
         verify()
-        if (fs.readFileSync(file, 'utf8') !== baseline) throw new PolicyStateError('Policy ledger changed during commit')
+        if (!baseline.equals(fs.readFileSync(file))) throw new PolicyStateError('Policy ledger changed during commit')
       }
       fs.renameSync(temp, file)
-      if (binding) baseline = serialized + '\n'
+      if (binding) baseline = Buffer.from(serialized + '\n')
     }
     function failed(error) {
       try { if (fd !== undefined) fs.closeSync(fd) } finally {
@@ -518,14 +570,14 @@ export function createJsonPolicyStorage({ stateFile, policyLedger, lockTimeoutMs
       batch = { store: grouped, phase, jobs: new Map(), times: phase === 'receive' ? [] : null }
       batch.result = locked(async contents => {
         const view = phase === 'read'
-        let state = read()
-        const original = view ? null : JSON.stringify(state)
+        let state = read(true)
+        const original = view ? null : partitions.get(state)?.serialized ?? encode(state)
         let saved = original
         for (const job of batch.jobs.values()) {
           try {
             job.value = job.fn(state)
             if (job.value && typeof job.value.then === 'function') throw new PolicyStateError('Storage callbacks must be synchronous')
-            if (!view) saved = JSON.stringify(validated(state))
+            if (!view) saved = encode(state)
           } catch (error) {
             // A validation failure (e.g. exhausted scope) must not consume
             // another caller's revision or leave a partly mutated scope.
@@ -559,10 +611,15 @@ export function createJsonPolicyStorage({ stateFile, policyLedger, lockTimeoutMs
   return {
     [groupedState]: grouped,
     // Read-only projections are internal. Each one still takes the cross-
-    // process lock and validates all scopes on fresh bytes. No cached permit
+    // process lock and revalidates all scopes on changed bytes. No cached permit
     // or caller-supplied callback can skip the mutation/commit contract.
     [inspectState](fn) {
-      return locked(() => fn(read()))
+      return locked(() => {
+        const state = read(true), partition = partitions.get(state)
+        // The index records only whether input evidence exists. Freshness,
+        // mode, revision and prior delivery are still checked at query time.
+        return fn(state, partition?.serialized ? partition.reviews : undefined)
+      })
     },
     [acknowledgeBatch](fn) {
       return locked(async contents => {
@@ -574,20 +631,20 @@ export function createJsonPolicyStorage({ stateFile, policyLedger, lockTimeoutMs
         return results
       })
     },
-    transact(fn) {
+    transact(fn, mode) {
       return locked(async contents => {
-        const state = read()
-        let committed = JSON.stringify(state), active = true
+        const state = read(mode === guardedState)
+        let committed = partitions.get(state)?.serialized ?? encode(state), active = true
         const commit = () => {
           if (!active) throw new PolicyStateError('Commit requires an active storage callback')
-          const next = JSON.stringify(validated(state))
+          const next = encode(state)
           persist(next, contents, true)
           committed = next
         }
         let result
         try { result = fn(state, commit) } finally { active = false }
         if (result && typeof result.then === 'function') throw new PolicyStateError('Storage callbacks must be synchronous')
-        const next = JSON.stringify(validated(state))
+        const next = encode(state)
         if (next !== committed) await persist(next, contents)
         return result
       })
@@ -617,7 +674,8 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
   const transaction = storage
     ? fn => store.transact((state, commit) => { validateState(state); return fn(state, commit) })
     : fn => store.transact(fn)
-  const inspect = storage ? transaction : fn => store[inspectState](fn)
+  const inspect = storage ? fn => transaction(state => fn(state)) : fn => store[inspectState](fn)
+  const guarded = storage ? transaction : fn => store.transact(fn, guardedState)
 
   const scoped = (phase, scope, fn, report) => storage || !phase
     ? transaction(fn) : store[groupedState](phase, scope, fn, report)
@@ -792,9 +850,9 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
     },
 
     async replyReviewCandidates() {
-      return inspect(state => {
+      return inspect((state, candidates = Object.keys(state.scopes)) => {
         const at = now()
-        return Object.entries(state.scopes).filter(([, value]) => replyReviewReady(value, at))
+        return Array.from(candidates, scope => [scope, state.scopes[scope]]).filter(([, value]) => replyReviewReady(value, at))
           .map(([scope, value]) => ({ scope, revision: value.revision, messageId: value.current.messageId,
             sender: value.current.sender, owner: clone(value.current.replyReview.owner), at: value.current.replyReview.at }))
           .sort((a, b) => a.at - b.at)
@@ -1064,7 +1122,7 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
       if (typeof socialOneOff !== 'boolean' || (autonomous !== undefined && typeof autonomous !== 'boolean') || (meme !== undefined && typeof meme !== 'boolean') ||
           (meme === true && !['media', 'forward', 'api'].includes(kind))) throw new PolicyStateError('Invalid trusted meme delivery metadata')
       let acknowledgement
-      const reservation = await transaction((state, commit) => {
+      const reservation = await guarded((state, commit) => {
         const permission = inspectTicket(state, ticket, { scope, kind })
         if (!permission.allowed) return { sent: false, status: 'suppressed', reason: permission.reason }
         const current = scopeState(state, ticket.scope)
@@ -1110,7 +1168,7 @@ export function createDecisionPolicy({ stateFile, policyLedger, storage, now = D
       if (!reservation.key) return reservation
       const outcome = await acknowledgement
       try {
-        await transaction((state) => {
+        await guarded((state) => {
           const current = scopeState(state, ticket.scope)
           const entry = current?.deliveries.find((item) => item.key === reservation.key)
           if (!entry) throw new PolicyStateError('Delivery reservation missing')

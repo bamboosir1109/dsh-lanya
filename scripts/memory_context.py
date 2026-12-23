@@ -328,9 +328,15 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
     effective_query = topics[-1][-768:] if follow_up else query
     query_mode = ('same_conversation_topic_fallback' if follow_up else
                   'current_query' if query.strip() else 'recent_memory')
-    connection = connect_readonly(db_path) if limit and os.path.isfile(db_path or DB) else None
+    # QQ already has a conversation-local surface. A writer holding the
+    # long-term store must not consume the entire live helper deadline.
+    interactive = bool(conversation_key and conversation_key.startswith(("private:", "group:")))
+    connection = None
     try:
-        if connection is not None:
+        if limit and os.path.isfile(db_path or DB):
+            connection = connect_readonly(db_path)
+            if interactive:
+                connection.execute("PRAGMA busy_timeout = 120")
             connection.execute("BEGIN")
         rows, coverage = _candidates(connection, owner, effective_query) if connection is not None else ([], dict(candidate_limit=CANDIDATE_LIMIT, candidates=0, total_visible=0, truncated=False, coverage='store_unavailable' if limit else 'store_not_requested', method='read_only_local_lexical', persistent_index=False))
         index = (_prepared.index(Index, cwd, agent_preset, rows) if _prepared is not None else
@@ -342,6 +348,18 @@ def build_context(cwd, agent_preset, query="", recent_events=(), *, conversation
         for memory, hit in zip(memories, hits): memory['retrieval'] = hit['retrieval']
         originals = (_lineage(connection, memories, owner, max(0, int(original_limit)))
                      if connection is not None and memories else [])
+    except sqlite3.OperationalError as error:
+        # BUSY / LOCKED only. Bad schemas, owner mismatches and damaged
+        # evidence must keep failing closed. Discard partial lineage too.
+        code = getattr(error, "sqlite_errorcode", None)
+        busy = ((code & 255) in (5, 6) if isinstance(code, int) else
+                str(error) in ("database is locked", "database table is locked"))
+        if not interactive or not busy:
+            raise
+        memories, originals = [], []
+        coverage = dict(candidate_limit=CANDIDATE_LIMIT, candidates=0, total_visible=None,
+                        truncated=True, coverage="store_busy", method="read_only_local_lexical",
+                        persistent_index=False)
     finally:
         if connection is not None:
             connection.close()

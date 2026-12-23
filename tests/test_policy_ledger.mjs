@@ -58,6 +58,81 @@ test('relocation keeps live silence, uncertain deliveries and later turns throug
   await assert.rejects(active.snapshot(input.scope), /anchor mismatch/)
 })
 
+test('warm missed-reply scan recomputes age, delivery and review ownership under the current lock', async t => {
+  const { config, file } = await move(t)
+  let at = Date.parse('2026-01-01T05:00:00Z')
+  const active = createDecisionPolicy({ ...config, now: () => at })
+  const owner = { cwd: 'fixture', preset: 'member', workspace_key: 'test', agent_key: 'fixture' }
+  const staging = ['private:402','private:403','private:404'].map((scope,i) => ({
+    ...input, scope, sender:scope.slice(8), messageId:'stage-' + i,
+  }))
+  await Promise.all(staging.map(e => active.recordInbound(e)))
+  await Promise.all(staging.map(e => active.rememberReplyInput({ ...e, expectedRevision:1, owner, text:'question' })))
+  assert.deepEqual(await active.replyReviewCandidates(), [])
+  at += 60_000
+  const [attempt, mute, recover] = staging
+  const { ticket } = await active.decide({ ...attempt, expectedRevision:1, verdict:'reply' })
+  await active.runGuarded(ticket, { operationId:'question' }, () => { throw Error('lost ack') })
+  await active.decide({ ...mute, expectedRevision:1, verdict:'idle' })
+  const scan = await active.replyReviewCandidates()
+  assert.deepEqual(scan.map(r => r.scope), [recover.scope])
+  scan[0].owner.preset = 'foreign'
+  const check = params => active.claimReplyReview({ ...recover, expectedRevision:1, canClaim:()=>true, ...params })
+  assert.equal((await check({ owner:scan[0].owner })).accepted, false)
+  assert.equal((await check({ owner })).accepted, true)
+  assert.deepEqual(await active.replyReviewCandidates(), [])
+  assert.equal(load(file).scopes[attempt.scope].deliveries[0].status,'unknown')
+})
+
+test('warm pinned scopes re-read foreign edits even at equal size and timestamp', async t => {
+  const { active, file, config } = await move(t)
+  const event = { ...mention, messageId: 'one more' }
+  const admitted = await active.recordInbound(event)
+  const { ticket } = await active.decide({ ...event, expectedRevision: admitted.revision, verdict: 'reply' })
+  const raw = fs.readFileSync(file, 'utf8'), at = fs.statSync(file)
+  const bad = raw.replace('"mode":"silent"', '"mode":"broken"')
+  assert.notEqual(bad, raw)
+  fs.writeFileSync(file, bad)
+  fs.utimesSync(file, at.atime, at.mtime)
+  assert.equal(fs.statSync(file).size, at.size)
+  let sends = 0
+  await assert.rejects(active.runGuarded(ticket, { operationId: 'not-allowed' }, () => { sends++ }), /Corrupt scope/)
+  assert.equal(sends, 0)
+  assert.equal(fs.readFileSync(file, 'utf8'), bad)
+  fs.writeFileSync(file, raw)
+  const other = createDecisionPolicy(config)
+  await other.recordInbound({ ...mention, messageId: 'newer' })
+  assert.equal((await active.check(ticket)).reason, 'stale_revision')
+  assert.equal((await active.runGuarded(ticket, { operationId: 'now-stale' }, () => { sends++ })).reason, 'stale_revision')
+  assert.equal(sends, 0)
+})
+
+test('warm ledger preserves untouched history, fresh snapshots, capacity and unrecognized data', async t => {
+  const { active, file, config } = await move(t)
+  const expected = load(file).scopes[input.scope]
+  const next = { ...mention, messageId: 'later' }
+  const { revision } = await active.recordInbound(next)
+  const { ticket } = await active.decide({ ...next, expectedRevision: revision, verdict: 'reply' })
+  const copy = await active.snapshot(input.scope)
+  copy.mode = 'open'; copy.seen.length = 0
+  assert.deepEqual(await active.snapshot(input.scope), expected)
+  const sent = await active.runGuarded(ticket, { operationId: 'reserved' }, () => {
+    assert.equal(load(file).scopes[mention.scope].deliveries.at(-1).status, 'reserved')
+  })
+  assert.equal(sent.status, 'sent')
+  const frozen = load(file)
+  assert.deepEqual(frozen.scopes[input.scope], expected)
+  assert.deepEqual(frozen.scopes[mention.scope].deliveries.map(x => x.status), ['unknown', 'sent'])
+  const limited = createDecisionPolicy({ ...config, maxScopes: 2 })
+  await limited.recordInbound({ ...next, messageId: 'warm' })
+  await assert.rejects(limited.recordInbound({ ...next, scope: 'group:303' }), /Scope capacity/)
+  const extension = { scopes: 'not a scope map', symbols: '杯子 " \\ \n' }
+  save(file, { extension, ...load(file) })
+  await active.recordInbound({ ...next, messageId: 'extension' })
+  assert.deepEqual(load(file).extension, extension)
+  assert.deepEqual(load(file).scopes[input.scope], expected)
+})
+
 test('a missing, wrong or partly migrated ledger cannot bootstrap an empty policy', async t => {
   const { active, policy, file, config, stateFile, ledger, marker, before } = await move(t)
   await assert.rejects(policy.snapshot(input.scope), /corrupt/)

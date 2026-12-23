@@ -22,9 +22,9 @@ const contract = { schema: 'unified-budget/v2', currency: 'CNY', basis: 'owner_c
 const hex = () => randomBytes(32).toString('hex')
 const instance = hex()
 const rows = []
-async function round(kind) {
+async function round(kind, id = 42) {
   const start = performance.now()
-  const request = { cwd, agent_preset: '', conversation_key: kind + ':42' }
+  const request = { cwd, agent_preset: '', conversation_key: kind + ':' + id }
   const ledger = { ...request, instance_id: instance, origin: 'live', turn_key: hex(), budget_contract: contract }
   const budget = (operation, extra) => adapter.readTrustedHelper(config.budgetRuntimeScript,
     { ...ledger, operation, ...extra }, { timeout: 7000 })
@@ -38,6 +38,7 @@ async function round(kind) {
   assert.equal(context.memories[0].id, 'match')
   assert.equal(context.retrieval.total_visible, 91)
   assert.equal(guide.conversation_key, request.conversation_key)
+  assert.equal(context.conversation_key, request.conversation_key)
   assert.equal((await budget('reserve', { meter_available: true })).allowed, true)
   assert.equal((await budget('check')).allowed, true)
   const local = performance.now() - start
@@ -61,8 +62,22 @@ try {
   db.exec('COMMIT')
   db.close()
   const cold = await round('private')
-  for (let i = 0; i < 10; i++) for (const kind of ['private', 'group']) rows.push(await round(kind))
-  console.log(JSON.stringify({ cold, rows }))
+  const width = Number(process.argv[2] || 1)
+  if (![1, 3, 6].includes(width)) throw new Error('Set simultaneous conversations to 1, 3 or 6')
+  if (width === 1) {
+    for (let i = 0; i < 10; i++) for (const kind of ['private', 'group']) rows.push(await round(kind))
+    console.log(JSON.stringify({ cold, rows }))
+  } else {
+    // Include both private lanes and group mentions. Each row measures time
+    // until all independent conversations in that burst reached a phase.
+    for (let i = -1; i < 12; i++) {
+      const burst = await Promise.all(Array.from({ length: width }, (_, j) =>
+        round(j % 3 === 2 ? 'group' : 'private', 42 + j)))
+      if (i >= 0) rows.push(Object.fromEntries(['lookup', 'prepare', 'local', 'total'].map(phase =>
+        [phase, Math.max(...burst.map(row => row[phase]))])))
+    }
+    console.log(JSON.stringify({ cold, width, rows }))
+  }
 } finally {
   await adapter.closeHelpers?.()
   fs.rmSync(cwd, { recursive: true, force: true })

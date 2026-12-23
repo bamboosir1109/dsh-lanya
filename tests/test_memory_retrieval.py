@@ -48,6 +48,35 @@ class MemoryRetrievalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.context._request('{"cwd":"x","agent_preset":"y","_prepared":1}')
 
+    def test_busy_store_keeps_current_chat_only_and_recovers_after_unlock(self):
+        self.insert('one', text='蓝色雨伞')
+        cache = self.context.PreparedFacts()
+        event = dict(self.owner, id='here', role='user', text='我的雨伞', source='fixture',
+                     conversation_key='private:101', created_at=self.now)
+
+        def read():
+            return self.context_for("雨伞", conversation_key="private:101", _prepared=cache,
+                                    recent_events=[event, dict(event, id='other', conversation_key='group:202')])
+
+        self.assertEqual(read()['memories'][0]['text'], '蓝色雨伞')
+        with contextlib.closing(sqlite3.connect(self.db)) as writer:
+            writer.execute("PRAGMA journal_mode=DELETE")
+            writer.execute("BEGIN EXCLUSIVE")
+            writer.execute("UPDATE entries SET text='绿色雨伞'")
+            try:
+                packet = read()
+                self.assertEqual(packet['retrieval']['coverage'], 'store_busy')
+                self.assertIsNone(packet['retrieval']['total_visible'])
+                self.assertTrue(packet['retrieval']['truncated'])
+                self.assertEqual(packet['memories'] + packet['originals'], [])
+                self.assertEqual([r['id'] for r in packet['recent_events']], ['here'])
+            finally:
+                writer.commit()
+        self.assertEqual(read()['memories'][0]['text'], '绿色雨伞')
+        self.sql("ALTER TABLE entries RENAME TO broken")
+        with self.assertRaises(sqlite3.OperationalError):
+            read()
+
     def test_worker_metadata_changes_and_corruption_are_checked_on_every_query(self):
         row=self.insert("one", text="蓝色雨伞")
         cache=self.context.PreparedFacts()

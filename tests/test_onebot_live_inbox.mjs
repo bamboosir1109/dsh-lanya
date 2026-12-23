@@ -487,6 +487,59 @@ test('owner changes during recovery dispatch never transfer historical input to 
   assert.equal(h.followups.length, before)
 })
 
+test('native live guidance keeps current tools, original evidence and permissions without repeating the manuals', async t => {
+  const h = await fixture(t), adapter = h.bridge.lanyaPolicy
+  const tools = {
+    qq_expression: { fast_meme:'a'.repeat(1200), expression_decision:'b'.repeat(1200), tone:{voice:'温和'}, private_reply:'连发合并' },
+    voice: { protocol:{ send:'c'.repeat(1000) }, expression:{}, reference_audio:'missing', delivered:false, executor:'internal-location' },
+    memory: { diary_scope:'unavailable_in_this_conversation', retrieval:'d'.repeat(1000), diary:'e'.repeat(500) },
+    android: { worker:'unverified' }, browser: { worker:'unverified' },
+    entertainment: { primary_identity_valid:false, primary_internal_leisure:false, limits:'fixture' },
+    future: { decision:'not_granted' },
+  }
+  const before = structuredClone(tools)
+  adapter.memoryContext = async () => ({ memories:[{text:'图里有一只小狗',source:'quoted',text_truncated:true}] })
+  adapter.runtimeCapabilities = async (scope, owner) => ({ schema:'dsh-runtime-capabilities/v1', read_only:true,
+    context_mode:'live_chat', conversation_key:scope, owner, tools })
+  await h.receive('what did the picture show?')
+  h.start()
+  const text = adapter.nativeCapabilityContext(h.agent)
+  const live = JSON.parse(text.split('<trusted_runtime_capabilities>\n')[1].split('\n</trusted_runtime_capabilities>')[0]).tools
+  assert.ok(JSON.stringify(live).length < JSON.stringify(tools).length / 2)
+  assert.equal(live.qq_expression.tone.voice, '温和')
+  assert.equal(live.qq_expression.private_reply, '连发合并')
+  assert.equal(live.voice.reference_audio, 'missing')
+  assert.equal(live.voice.delivered, false)
+  assert.match(live.voice.protocol, /qq_synthesize_voice.*delivered=false.*qq_send_voice/)
+  assert.equal(live.memory.diary_scope, 'unavailable_in_this_conversation')
+  assert.doesNotMatch(live.memory.diary, /qq_diary/)
+  assert.equal(live.entertainment.primary_internal_leisure, false)
+  for (const k of ['android','browser','future']) assert.deepEqual(live[k], before[k])
+  assert.doesNotMatch(text, /internal-location/)
+  assert.match(text, /图里有一只小狗.*"source":"quoted".*"text_truncated":true/)
+  assert.match(text, /qq_decide.*qq_send_meme.*text_follows/)
+  assert.deepEqual(tools, before)
+})
+
+test('interruptible group delay releases aborted and completed waiters without leaving a wake callback', async t => {
+  const { bridge } = await fixture(t)
+  const pause = bridge.lanyaPolicy.groupBufferPause
+  const buffer = {}, controller = new AbortController()
+  const p = pause(60_000, controller.signal, buffer)
+  const wake = buffer.wake
+  wake()
+  await p
+  assert.equal(buffer.wake, undefined)
+  const q = pause(60_000, controller.signal, buffer)
+  wake()
+  assert.equal(typeof buffer.wake, 'function')
+  controller.abort(new Error('fixture stop'))
+  await assert.rejects(q, /fixture stop/)
+  assert.equal(buffer.wake, undefined)
+  await pause(1, new AbortController().signal, buffer)
+  assert.equal(buffer.wake, undefined)
+})
+
 test('protocol context follows the actual claim and never accumulates in queued QQ inputs', async t => {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy
   let generation = 0
@@ -2854,10 +2907,30 @@ test('a buffered group cannot delay private chat and verified mentions use the s
   assert.equal(dm.requests.filter(row => row.operation === 'reserve').length, 1)
   assert.equal(h.requests.length, 0)
   const before = h.bridge.lanyaPolicy.now()
+  const buffer = h.bridge.lanyaPolicy.state(h.chat).groupBuffer
+  let woke = 0
+  buffer.wake = () => { woke++ }
   await h.receive('direct mention', 202, {message:[{type:'at',data:{qq:'999'}},{type:'text',data:{text:'direct mention'}}]})
   h.agent.step = async () => { await h.decide('idle'); return {kind:'completed'} }
   h.release.resolve(); await driverSettled(h)
-  assert.ok(h.bridge.lanyaPolicy.now() - before <= 600)
+  assert.equal(woke, 1, 'interrupt a pending ordinary pause after durable replacement')
+  assert.equal(h.bridge.lanyaPolicy.now() - before, 250, 'the fixture already simulated a full in-flight tick')
+})
+
+test('only a verified direct mention shortens the initial passage buffer', async t => {
+  for (const [qq, wait] of [['999', 120], ['all', 2000], [null, 2000]]) await t.test(String(qq), async t => {
+    const h = await bufferedGroupFixture(t), adapter = h.bridge.lanyaPolicy
+    const before = adapter.now(), text = '@999 one question'
+    const message = [{ type: 'text', data: { text } }]
+    if (qq) message.unshift({ type: 'at', data: { qq } })
+    h.agent.step = async () => { await h.decide('idle'); return { kind: 'completed' } }
+    h.release.resolve()
+    await h.receive(text, 202, { message })
+    await driverSettled(h)
+    assert.equal(adapter.now() - before, wait)
+    assert.equal(adapter.groupBuffers.size, 0)
+    assert.equal(h.requests.filter(row => row.operation === 'reserve').length, 1)
+  })
 })
 
 test('continuous group input is released within the bounded buffer without a model call per message', { timeout: 20000 }, async t => {
@@ -4814,6 +4887,13 @@ test('native burst stops stale model steps and waits for old accounting before w
   assert.deepEqual(h.nativeEvents.filter(e=>e.type==='turn/end').map(e=>e.data.reason.kind),['blocked','completed'])
   assert.equal(h.agent.inbox.hasPending,false)
 })
+
+if (process.env.LANYA_BENCH_LIVE === '1') {
+  test('isolated native live latency', { timeout:180000 }, async t => {
+    const { measureLive } = await import('./bench_live_inbox.mjs')
+    await measureLive(t, nativeDriverFixture, repo)
+  })
+}
 
 test('DSH 0.3 concurrent activity pressure on three QQ scopes', async t => {
   const { pressure } = await import('./leisure_pressure.mjs')

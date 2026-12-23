@@ -119,6 +119,34 @@ test('concurrent replies are isolated, helpers retire on code change and oversiz
   assert.equal((await read(scope)).conversation_key, scope)
 })
 
+test('warm three-way helper bursts never cross scopes or replay a failed frame', async t => {
+  const { dir, script, adapter, read } = helpers(t)
+  fs.writeFileSync(script, [
+    'import json, sys, time, uuid',
+    'from reply_worker import serve',
+    'def run(raw):',
+    '    key = json.loads(raw)["conversation_key"]',
+    '    with open("seen-" + uuid.uuid4().hex, "x", encoding="ascii") as log: log.write(key)',
+    '    if key.startswith("hold"): time.sleep(.2)',
+    '    if key == "uncertain": raise ValueError("fixture")',
+    '    return {"scope": key}',
+    'if sys.argv[1] == "--reply-worker": serve(run, 262144)',
+    'else: print(json.dumps(run(sys.stdin.buffer.read())))',
+  ].join('\n'))
+  const ask = key => read(key, { cwd:dir })
+  await Promise.all(['warm-a','warm-b'].map(ask))
+  const pool = adapter.replyHelpers.get('memory_context.py')
+  assert.equal(pool.size, 2)
+  assert.ok([...pool].every(worker => worker.warm))
+  const keys = ['group:42','private:42','private:43','private:44','group:43','hold-a','hold-b']
+  assert.deepEqual((await Promise.all(keys.map(ask))).map(row => row.scope), keys)
+  const failed = await Promise.allSettled(['ordinary','other','uncertain'].map(ask))
+  assert.deepEqual(failed.map(r => r.status), ['fulfilled','fulfilled','rejected'])
+  const seen = fs.readdirSync(dir).filter(name => name.startsWith('seen-'))
+    .map(name => fs.readFileSync(path.join(dir, name), 'utf8'))
+  assert.deepEqual(seen.sort(), ['warm-a','warm-b',...keys,'ordinary','other','uncertain'].sort())
+})
+
 test('timeout and mismatched response never trigger a transparent second request', async t => {
   const { dir, script, read } = helpers(t)
   fs.writeFileSync(script, "import sys,time\nline=sys.stdin.buffer.readline()\nopen('calls','a').write('x')\nprint('wrong {}',flush=True)\ntime.sleep(5)\n")
