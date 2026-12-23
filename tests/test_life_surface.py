@@ -1,6 +1,7 @@
 """The model chooses actions. Fixtures exercise a real browser without network or personal profiles."""
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -20,6 +21,154 @@ HOME = 'https://www.bilibili.com/'
 BV = 'BV1234567890'
 VIDEO = HOME + 'video/' + BV + '/'
 VIEW = 'a'*32
+
+
+@unittest.skipUnless(importlib.util.find_spec('playwright'), 'Requires Playwright')
+class SegmentTest(unittest.TestCase):
+    primary = "https://sample.edge.mountaintoys.cn:4483/video/clip-1.m4s?part=A"
+    alternate = "https://sample.mcdn.bilivideo.cn:8082/audio/sound.m4s?part=B"
+    info = "https://api.bilibili.com/x/player/wbi/playurl"
+
+    def setUp(self):
+        self.surface = WebSurface(None)
+        self.surface.expected = destination(VIDEO)
+        page = self.surface.page = Mock(url=VIDEO)
+        page.is_closed.return_value = False
+        self.surface.context = Mock(pages=[page])
+        self.track = {"baseUrl":self.primary,"backupUrl":[self.alternate]}
+        self.body = {"code":0,"data":{"dash":{"video":[self.track]}}}
+
+    def request(self, url, **kwargs):
+        fields = dict(method='GET',resource_type='xhr',frame=self.surface.page.main_frame,
+                      post_data_buffer=None,redirected_from=None,headers={'range':'bytes=0-127'})
+        req = Mock(url=url,**{**fields,**kwargs})
+        req.header_value.return_value = None
+        return req
+
+    def response(self, **kwargs):
+        request = self.request(self.info,**kwargs)
+        route = Mock(request=request)
+        self.surface.intercept(route)
+        reply = Mock(request=request,url=request.url,status=200,headers={'content-type':'application/json'})
+        reply.body.return_value = json.dumps(self.body).encode()
+        return reply
+
+    def test_only_listed_range_requests_can_use_the_two_edge_ports(self):
+        self.assertFalse(self.surface._segment_request(self.request(self.primary)))
+        reply = self.response()
+        self.surface._track_response(reply)
+        for url in (self.primary, self.alternate):
+            self.assertFalse(permits('GET',url,'xhr',self.surface.expected))
+            route = Mock(request=self.request(url))
+            self.surface.intercept(route)
+            route.continue_.assert_called_once_with()
+            route.fetch.assert_not_called()
+        self.assertNotIn(self.primary,repr(self.surface.segments))
+        for url in (self.primary+'x',self.primary.replace('clip','other'),self.alternate+'#a'):
+            route = Mock(request=self.request(url))
+            self.surface.intercept(route)
+            route.abort.assert_called_once_with()
+        self.surface.close()
+        self.assertIsNone(self.surface.segments)
+
+    def test_range_has_no_credentials_body_or_redirect(self):
+        self.surface._track_response(self.response())
+        for bad in (dict(method='POST'),dict(resource_type='document'),dict(resource_type='script'),
+                    dict(redirected_from=Mock()),dict(post_data_buffer=b'x'),dict(frame=Mock())):
+            self.assertFalse(self.surface._segment_request(self.request(self.primary,**bad)))
+        for region in ('','bytes=1-','bytes=12-0','bytes=-1','bytes=0-8388608','bytes=0-1,3-4'):
+            self.assertFalse(self.surface._segment_request(self.request(self.primary,headers={'range':region})))
+        for key in ('authorization','cookie'):
+            req = self.request(self.primary)
+            req.header_value.side_effect = lambda k: 'fixture' if k==key else None
+            self.assertFalse(self.surface._segment_request(req))
+
+    def test_exact_page_and_time_limit(self):
+        self.surface._track_response(self.response())
+        req = self.request(self.primary)
+        self.assertTrue(self.surface._segment_request(req))
+        self.surface.expected = destination(VIDEO+'?p=2')
+        self.assertFalse(self.surface._segment_request(req))
+        self.surface.expected = destination(VIDEO)
+        self.surface.restricted = 'web_login'
+        self.assertFalse(self.surface._segment_request(req))
+        self.surface.restricted = None
+        self.surface.page.url = HOME
+        self.assertFalse(self.surface._segment_request(req))
+        self.surface.page.url = VIDEO
+        self.surface.context.pages.append(Mock())
+        self.assertFalse(self.surface._segment_request(req))
+        self.surface.context.pages.pop()
+        with patch('life_surface.time.monotonic',return_value=self.surface.segments[1]+121):
+            self.assertFalse(self.surface._segment_request(req))
+
+    def test_late_response_cannot_reopen_same_url_or_supersede_a_new_playlist(self):
+        prior = self.response()
+        latest = self.response()
+        self.surface._track_response(prior)
+        prior.body.assert_not_called()
+        self.surface._track_response(latest)
+        self.assertTrue(self.surface.segments)
+        late = self.response()
+        doc = Mock(request=self.request(VIDEO,resource_type='document'))
+        doc.fetch.return_value.headers = {'content-type':'text/html'}
+        self.surface.intercept(doc)
+        self.surface._track_response(late)
+        late.body.assert_not_called()
+        self.assertIsNone(self.surface.segments)
+        self.assertIsNone(self.surface.playlist)
+
+    def test_unrelated_requests_cannot_supply_tracks(self):
+        for bad in (dict(redirected_from=Mock()),dict(frame=Mock()),dict(method='POST')):
+            reply = self.response(**bad)
+            self.surface._track_response(reply)
+            reply.body.assert_not_called()
+        with patch.object(self,'info',self.info+'-preview'):
+            self.surface._track_response(self.response())
+        self.assertIsNone(self.surface.segments)
+        for bad in (dict(status=403),dict(headers={'content-type':'text/html'}),
+                    dict(url=self.info+'-changed'),dict(headers={'content-type':'application/json',
+                                                               'content-length':'2000000'})):
+            reply = self.response()
+            for key,value in bad.items():
+                setattr(reply,key,value)
+            self.surface._track_response(reply)
+            reply.body.assert_not_called()
+            self.assertIsNone(self.surface.segments)
+
+    def test_mismatched_video_or_part_does_not_arm_the_player(self):
+        for query in ('?bvid=BV3098765432','?bvid='+BV+'&bvid='+BV,'?p=3','?p=1&p=1','?bvid='):
+            with patch.object(self,'info',self.info+query):
+                reply = self.response()
+                self.surface._track_response(reply)
+                reply.body.assert_not_called()
+                self.assertIsNone(self.surface.segments)
+        with patch.object(self,'info',self.info+'?bvid='+BV+'&p=1'):
+            self.surface._track_response(self.response())
+        self.assertTrue(self.surface._segment_request(self.request(self.primary)))
+        self.surface._track_response(self.response())
+        denied = self.response()
+        denied.body.return_value = b'{"code":1}'
+        self.surface._track_response(denied)
+        self.assertFalse(self.surface._segment_request(self.request(self.primary)))
+
+    def test_untrusted_manifests_never_add_origins(self):
+        from life_surface import _segment_keys, _segment_key
+        for u in (self.primary.replace('https:','http:'),self.alternate.replace(':8082',':8080'),
+                  self.primary.replace('sample','a.b'),self.primary.replace('edge','unknown'),
+                  self.primary.replace('clip-1','..'),self.alternate.replace('sound','../sound'),
+                  self.primary.replace('sample','guest@sample'),self.primary.replace('m4s','js'),
+                  self.primary.split('?')[0],self.alternate.replace('audio/','audio\\')):
+            self.assertIsNone(_segment_key(u))
+        for data in (b'not-json',b'[]',b'{"code":0,"data":{"dash":{}}}',b'{"code":NaN}',b'{}'*600000,
+                     json.dumps(self.body).replace('"code": 0','"code": 1,"code": 0').encode(),
+                     json.dumps({**self.body,'code':5}).encode()):
+            self.assertFalse(_segment_keys(data))
+        for key in ('need_login','need_pay','is_preview','is_drm'):
+            obj = {'code':0,'data':{**self.body['data'],key:True}}
+            self.assertFalse(_segment_keys(json.dumps(obj).encode()))
+        self.track['base_url'] = self.alternate
+        self.assertFalse(_segment_keys(json.dumps(self.body).encode()))
 
 
 class BoundaryTest(unittest.TestCase):
@@ -92,7 +241,7 @@ class BoundaryTest(unittest.TestCase):
             policy = route.fulfill.call_args.kwargs['headers']['content-security-policy']
             self.assertTrue(policy.startswith("img-src 'self', "))
             directives = policy.split(';')
-            for domain in ('v.smtcdns.com', 'yirujs.com'):
+            for domain in ('v.smtcdns.com', 'yirujs.com', 'mcdn.bilivideo.cn:8082', 'edge.mountaintoys.cn:4483'):
                 self.assertEqual([s.strip().split()[0] for s in directives if 'https://*.'+domain in s],
                                  ['connect-src'] if page[2] else [])
                 for kind in ('xhr', 'document', 'media', 'script', 'fetch'):

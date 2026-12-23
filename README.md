@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.342 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.343 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.342 开发预览** · 在主 QQ 私聊里，可以让她发来刚看的 B 站画面，也可以请她把看过的内容写进 Word。遇到详情页卡住，主模型能选择同一分集的官方播放器。发网页截图无需交出桌面。[查看回传边界与耗时实测](docs/INTERACTION-RELIABILITY.md)
+> **v1.4.0-dev.343 开发预览** · 在主 QQ 私聊里，可以让她发来刚看的 B 站画面，也可以请她把看过的内容写进 Word。已修复部分视频有时长却没有画面的问题。详情页仍卡住时，主模型可选同一分集的官方播放器。发网页截图无需交出桌面。[查看回传边界与耗时实测](docs/INTERACTION-RELIABILITY.md)
 >
 > **从选片到交稿** · 在主 QQ 私聊说想看什么，或让她自己挑。她可以从公开视频卡片打开 [B 站官方播放器](https://player.bilibili.com/)，对照播放中的画面写下具体观察，再用本机 Word 核对排版。你明确要文件时，她可以把 [观看笔记](docs/COMPUTER.md#从公开视频整理文档) 发回原私聊。需开启独立浏览器和电脑工具，核对排版需安装桌面版 Word。
 >

@@ -3,9 +3,12 @@
 The browser has its own empty profile. It cannot log in, post, download or access the
 operator's tabs. Site rules describe reachable public origins, not a viewing itinerary.
 """
+import hashlib
+import json
 import re
 import time
 from urllib.parse import parse_qs, quote_plus, urlsplit
+from weakref import ref
 
 from computer_sky import SurfaceMap
 from life_guard import frame, new_view, require_view
@@ -131,6 +134,72 @@ def public_page(identity):
     return "https://" + host + path
 
 
+# Some anonymous video players advertise only non-default HTTPS edge ports.
+# These names alone grant no access. The browser must ask for an exact DASH
+# segment from the current response, with a bounded byte range.
+_PLAYER_EDGES = ("mcdn.bilivideo.cn:8082", "edge.mountaintoys.cn:4483")
+_EDGE_SOURCES = " ".join("https://*." + host for host in _PLAYER_EDGES)
+_SEGMENT = re.compile(
+    r"https://[a-z0-9][a-z0-9-]{0,62}\.(?:" + "|".join(map(re.escape, _PLAYER_EDGES)) +
+    r")/(?:[\w-]+/)*[\w-]+\.m4s\?[^\\\s#]+", re.ASCII)
+_PLAYLISTS = frozenset(("https://api.bilibili.com/x/player/wbi/playurl",
+                        "https://api.bilibili.com/x/player/playurl"))
+
+
+def _segment_key(url):
+    if (isinstance(url, str) and len(url) <= 8192 and url.isascii() and url.isprintable()
+            and _SEGMENT.fullmatch(url)):
+        return hashlib.sha256(url.encode("ascii")).digest()
+
+
+def _segment_keys(body):
+    """Only transient fingerprints leave this parser. Never return a URL to the model."""
+    if not body or len(body) > 1_048_576:
+        return set()
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError
+        return obj
+
+    def invalid(_):
+        raise ValueError
+
+    try:
+        info = json.loads(body.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid)
+    except (ValueError, RecursionError, OverflowError):
+        return set()
+    if not isinstance(info, dict) or type(info.get("code")) is not int or info["code"] != 0:
+        return set()
+    data = info.get("data")
+    if not isinstance(data, dict) or any(data.get(k) for k in
+            ("is_preview", "is_drm", "drm_type", "drm_tech_type", "need_login", "need_pay", "pay")):
+        return set()
+    dash = data.get("dash")
+    if not isinstance(dash, dict):
+        return set()
+    keys = set()
+    for kind in ("video", "audio"):
+        rows = dash.get(kind)
+        if not isinstance(rows, list):
+            continue
+        for row in rows[:32]:
+            if not isinstance(row, dict) or row.get("drm") or row.get("content_protection"):
+                continue
+            primary = row.get("baseUrl", row.get("base_url"))
+            other = row.get("backupUrl", row.get("backup_url"))
+            if (not isinstance(primary, str) or primary != row.get("base_url", primary)
+                    or other != row.get("backup_url", other)
+                    or other is not None and not isinstance(other, list)):
+                continue
+            for url in (primary, *(other or [])[:6]):
+                key = _segment_key(url)
+                if key:
+                    keys.add(key)
+    return keys
+
+
 def permits(method, url, kind, expected):
     try:
         if method not in ("GET","HEAD","OPTIONS") or not url.startswith("https://"):
@@ -220,6 +289,7 @@ class WebSurface:
         self.history = []
         self.player_titles = {}
         self.player_alternatives = set()
+        self.playlist = self.segments = None
         self.redirected = None
         self.declined = set()
 
@@ -230,12 +300,78 @@ class WebSurface:
         finally:
             self.__init__(self.data)
 
+    def _current_player(self, req):
+        return (self.page and self.expected and self.expected[0] in (HOME, PLAYER) and self.expected[2]
+                and not self.restricted and len(self.context.pages) == 1 and not self.page.is_closed()
+                and req.method == "GET" and req.resource_type in ("fetch", "xhr")
+                and not req.redirected_from and req.post_data_buffer is None
+                and req.frame == self.page.main_frame and self.page.url == public_page(self.expected))
+
+    def _playlist_request(self, req):
+        if req.url.partition("?")[0] not in _PLAYLISTS:
+            return False
+        from playwright.sync_api import Error
+        try:
+            if not self._current_player(req):
+                return False
+            args = parse_qs(urlsplit(req.url).query, keep_blank_values=True, max_num_fields=96)
+            # Some players send numeric identifiers only. A BVID or part
+            # supplied alongside them must agree with the bound page.
+            return (("bvid" not in args or args["bvid"] == [self.expected[1]])
+                    and ("p" not in args or args["p"] == [str(self.expected[2])]))
+        except (Error, ValueError):
+            return False
+
+    def _track_response(self, response):
+        # Observe only requests admitted on this document. A late response
+        # must not revive a grant after navigation, including a same-URL reload.
+        pending = self.playlist
+        if not pending or pending[0] != self.expected or pending[1]() is not response.request:
+            return
+        from playwright.sync_api import Error
+        request = response.request
+        try:
+            if (response.status != 200 or response.url != request.url or not self._current_player(request)
+                    or response.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"):
+                return
+            size = response.headers.get("content-length")
+            if size and not 0 < int(size) <= 1_048_576:
+                return
+            keys = _segment_keys(response.body())
+            if keys and self.playlist is pending and self._current_player(request):
+                self.segments = (self.expected, time.monotonic(), keys)
+        except (Error, ValueError):
+            pass  # The page was closed or the response is unavailable.
+        finally:
+            if self.playlist is pending:
+                self.playlist = None
+
+    def _segment_request(self, req):
+        if not self.segments:
+            return False
+        from playwright.sync_api import Error
+        expected, stamp, keys = self.segments
+        if (expected != self.expected or not 0 <= time.monotonic() - stamp <= 120
+                or _segment_key(req.url) not in keys):
+            return False
+        try:
+            region = re.fullmatch(r"bytes=([0-9]{1,12})-([0-9]{1,12})", req.headers.get("range", ""))
+            return bool(region and 0 <= int(region[2]) - int(region[1]) < 8 * 1024 * 1024
+                        and not req.header_value("authorization") and not req.header_value("cookie")
+                        and self._current_player(req) and self.segments and self.segments[2] is keys)
+        except Error:
+            return False
+
     def intercept(self, route):
         req = route.request
         if not permits(req.method,req.url,req.resource_type,self.expected):
-            return route.abort()
+            return route.continue_() if self._segment_request(req) else route.abort()
         if req.resource_type!="document":
+            if self._playlist_request(req):
+                self.playlist = (self.expected, ref(req))
+                self.segments = None
             return route.continue_()
+        self.playlist = self.segments = None
         # A Playwright route normally covers only the first request in a
         # redirect chain. Keep top-level navigation bound to the approved
         # destination and constrain resource redirects in the document too.
@@ -258,8 +394,8 @@ class WebSurface:
                     sources += " https://player.bilibili.com"
                 # On a public video page, bilivideo redirects media XHRs to
                 # these CDN origins. Only the connection policy follows them.
-                # permits() still refuses direct requests and document changes.
-                media = (" https://*.v.smtcdns.com https://*.yirujs.com"
+                # Edge requests additionally need a current playlist entry.
+                media = (" https://*.v.smtcdns.com https://*.yirujs.com " + _EDGE_SOURCES
                          if self.expected[0] in (HOME, PLAYER) and self.expected[2] else "")
                 policy = (f"default-src 'self' {sources} data: blob: 'unsafe-inline' 'unsafe-eval'; "
                           f"connect-src {sources}{media} blob:; object-src 'none'; base-uri 'self'; "
@@ -290,6 +426,7 @@ class WebSurface:
             viewport=dict(width=1136,height=730),reduced_motion="reduce")
         self.context.set_default_timeout(3200)
         self.context.route("**/*", self.intercept)
+        self.context.on("response", self._track_response)
         # Do not connect sockets to a server. A synchronous close in the event
         # handler would block the Python Playwright dispatcher on some players.
         self.context.route_web_socket("**/*",lambda ws:None)
@@ -661,6 +798,7 @@ class WebSurface:
             return self.blocked(lease, exc.code)
 
     def blocked(self, lease, code):
+        self.playlist = self.segments = None
         """Keep the same deadline and disclose only the kind of obstacle, never its contents."""
         lease.verified()
         if not self.restricted:
