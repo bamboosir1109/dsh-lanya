@@ -75,16 +75,25 @@ def latest(store, job, step):
     return path, row
 
 
-def note(store, job, step, action, status, outputs=(), code=None):
+def note(store, job, step, action, status, outputs=(), code=None, *, started=None):
     base = folder(store)
     directory = mkdir(jobs(store) / job)
     rows = receipts(store, job)
     entry = dict(job=job, step=step, action=action, label=TITLES[action], status=status,
                  at=int(time.time()*1000), outputs=list(outputs), code=code)
+    if started is not None:
+        entry["elapsed_ms"] = max(0,round((time.perf_counter()-started)*1000))
     rows = [entry] + [r for r in rows if r["step"] != step]
     save(directory / "steps.json", {"steps": rows})
     recent = [entry] + [r for r in list_jobs(store) if r["job"] != job]
     save(base / "recent.json", {"items": recent[:20]})
+
+
+def timing(row):
+    # A tool step, excluding model inference and QQ delivery. Earlier
+    # receipts with no measurement must not show a fictitious zero.
+    elapsed = row.get("elapsed_ms")
+    return {"elapsed_ms":elapsed} if type(elapsed) is int and 0 <= elapsed < 86400000 else {}
 
 
 def active_state(store):
@@ -106,7 +115,7 @@ def active_state(store):
             for result in receipts(store,row["job"]):
                 if result["status"] not in ("done","partial","failed") or result["action"] not in ("experiment","report","collect","table"):
                     continue
-                row["results"].append({k:result[k] for k in ("step","label","at","status")})
+                row["results"].append({k:result[k] for k in ("step","label","at","status")} | timing(result))
                 if len(row["results"]) >= 8:
                     break
         except (LifeError, OSError, ValueError):
@@ -119,7 +128,7 @@ def active_state(store):
                 vision_enabled=value["enabled"] and all(type(value.get(k)) is int for k in ("screen_since","vision_since")),
                 window_enabled=value["enabled"] and type(value.get("window_since")) is int,
                 providers=REFS, recent=[{k:row[k] for k in
-                    ("job","label","status","at","code","results")} for row in latest_jobs])
+                    ("job","label","status","at","code","results")} | timing(row) for row in latest_jobs])
 
 
 def control(store, body):
@@ -344,6 +353,7 @@ def mutate(store, request, args, check, revision):
         check()
         outputs.append(document_result(work, file, raw))
     check()
+    started = time.perf_counter()
     note(store,job,step,action,"running")
     try:
         materials = selected(store, request,args,check)
@@ -388,13 +398,14 @@ def mutate(store, request, args, check, revision):
             check()
             need(not (destination/step).exists(), "step_already_used")
             work.rename(destination/step)
-            note(store, job, step, action, status, outputs)
+            note(store, job, step, action, status, outputs, started=started)
         if reading:
             overview["reading"] = reading
         return value
     except Exception as err:
         code = err.code if isinstance(err,LifeError) else "step_failed"
-        note(store,job,step,action,"interrupted" if code in ("computer_stopped","computer_disabled") else "error",code=code)
+        note(store,job,step,action,"interrupted" if code in ("computer_stopped","computer_disabled") else "error",
+             code=code,started=started)
         raise
 
 
@@ -476,7 +487,14 @@ def dispatch(store, request):
     if "window_proof" in request:
         need(action in ("observe","press") and type(request["window_proof"]) is dict, "invalid_computer_action")
     if action=="status":
-        return active_state(store)
+        info = active_state(store)
+        if info["enabled"] and info["status"] == "ready":
+            try:
+                from computer_bench import glance
+                info.update(glance(store, info["revision"]))
+            except (ImportError, OSError, LifeError, ValueError, KeyError, TypeError, AttributeError):
+                pass  # A missing optional diagnostic must not block the primary task.
+        return info
     revision = require(store,request.get("revision"))
     check = lambda: require(store,revision)
     if action=="list":

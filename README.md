@@ -26,7 +26,7 @@
 
 **[观看 48 秒卡通短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)** &nbsp; · &nbsp; **[体验控制台](https://bamboosir1109.github.io/dsh-lanya/#demo)** &nbsp; · &nbsp; **[开始部署](#quick-start)** &nbsp; · &nbsp; **[阅读文档](#documentation)** &nbsp; · &nbsp; **[反馈问题](https://github.com/bamboosir1109/dsh-lanya/issues)**
 
-<sub>v1.4.0-dev.345 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
+<sub>v1.4.0-dev.346 · 一个主 LLM 统一决策 · 工具与服务按需集成 · Windows 本地控制台</sub>
 
 </div>
 
@@ -41,7 +41,9 @@
 <p align="center"><sub>↑ 无需登录，点击体验。画面全部使用示例数据，不代表真实活动或发送结果。</sub></p>
 
 > [!NOTE]
-> **v1.4.0-dev.345 开发预览** · QQ 在线时也会分批核对普通好友的近期来信。遇到漏收，主模型结合原会话判断是否还要回答。已答过、明确选择安静或发送结果不明时不重发。控制台可以查看[最近一次巡检](docs/INTERACTION-RELIABILITY.md#在线好友私聊)。
+> **v1.4.0-dev.346 开发预览** · [电脑工具](docs/COMPUTER.md#操作验证)可以按项目、轮数和耗时目标实测 Windows 操作。查看每轮结果，核对真实按键、Excel 计算、Word 导出和独立浏览器。选装 [Persona](docs/PERSONA.md) 后，可预览并分享任务统计，或在已配对设备上阅读验证摘要。没有选装也能使用其他电脑工具。
+>
+> **好友私聊** · QQ 在线时也会分批核对普通好友的近期来信。遇到漏收，主模型结合原会话判断是否还要回答。已答过、明确选择安静或发送结果不明时不重发。控制台可以查看[最近一次巡检](docs/INTERACTION-RELIABILITY.md#在线好友私聊)。
 >
 > **留一份草稿** · 从主 QQ 让她把一句原文填进前台编辑器，留给你检查。刚收到主屏截图时，下一条私聊可以直接指图中的空框。不会覆盖已有草稿或按发送。[支持范围和示例](docs/COMPUTER.md)
 >
@@ -94,6 +96,10 @@
   <tr>
     <td valign="top"><h3>🎭 真实表情与自然接话</h3>按已有标签选择真实表情，可只发图，一轮最多一张。合并近期输入判断接话或安静，支持引用理解、持续静默和恢复。<br><br><a href="docs/INTERACTION-RELIABILITY.md">了解会话链路 →</a></td>
     <td valign="top"><h3>🌤 自主活动与工具</h3>从最近的兴趣出发，读文章、在模拟器里探索应用，或继续一局 2048。控制台能看到实际棋盘、动作结果和待办，随时可以暂停。<br><br><a href="docs/LEISURE.md">了解日常探索 →</a></td>
+  </tr>
+  <tr>
+    <td valign="top"><h3>🖥️ 电脑操作验证</h3>八项可选测试，自己定轮数和耗时目标。看每次是否真的完成，区分执行错误和耗时超标。<br><br><a href="docs/COMPUTER.md#操作验证">查看操作与结果 →</a></td>
+    <td valign="top"><h3>📱 Persona 只读接入</h3>通过官方 Runtime SDK 在本机展示已分享的检查报告和电脑任务统计。发布前先预览，近况可撤回。<br><br><a href="docs/PERSONA.md">了解安装和隐私范围 →</a></td>
   </tr>
   <tr>
     <td valign="top"><h3>🧩 按需组合与扩展</h3>DSH 插件、QQ 连接、本机执行器与外部插件分别接入。复用同一主 LLM、可信能力上下文和会话边界，为自己的角色增添工具与服务。<br><br><a href="#integrations">查看集成方式 →</a></td>

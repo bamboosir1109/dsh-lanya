@@ -70,12 +70,92 @@ def publisher(path):
     return app
 
 
+def calculator_package(path, package):
+    """The signed Store family, not just the name of a process or window."""
+    return bool(re.fullmatch(r"Microsoft\.WindowsCalculator_[0-9.]+_(?:x64|x86|arm64|neutral)__8wekyb3d8bbwe",
+                             package, re.I) and
+                path.parent == Path(os.environ["ProgramFiles"]) / "WindowsApps" / package and
+                path.name.lower() in ("calculatorapp.exe", "calculator.exe"))
+
+
+def calculator_frame(user, kernel, identity):
+    """Unwrap only an unambiguous, visible UWP Calculator in the OS frame.
+
+    Keep the real top-level HWND/PID for foreground and input guards. The
+    second pair binds controls and readout and must survive every recheck.
+    """
+    path = Path(identity["exe"])
+    framed = path == Path(os.environ["SystemRoot"]) / "System32" / "ApplicationFrameHost.exe"
+    if not framed and not calculator_package(path, path.parent.name):
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    def class_name(handle):
+        buf = ctypes.create_unicode_buffer(128)
+        need(user.GetClassNameW(handle, buf, len(buf)), "window_unavailable")
+        return buf.value
+
+    host = wintypes.HWND(identity["hwnd"])
+    if framed and class_name(host) != "ApplicationFrameWindow":
+        return
+    candidates = []
+    owners = set()
+    failed = False
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(raw, _):
+        nonlocal failed
+        try:
+            handle = wintypes.HWND(raw)
+            if user.IsWindowVisible(handle):
+                pid = wintypes.DWORD()
+                need(user.GetWindowThreadProcessId(handle, ctypes.byref(pid)) and pid.value, "window_unavailable")
+                if pid.value != identity["pid"]:
+                    owners.add(pid.value)
+                    if class_name(handle) == "Windows.UI.Core.CoreWindow":
+                        candidates.append((raw, pid.value))
+            return True
+        except Exception:
+            failed = True
+            return False
+
+    if framed:
+        user.EnumChildWindows(host, visit, 0)
+        if failed or len(owners) != 1 or len(candidates) != 1:
+            return
+        child, pid = candidates[0]
+    else:
+        child, pid = identity["hwnd"], identity["pid"]
+    proc = kernel.OpenProcess(0x1000, False, pid)
+    if not proc:
+        return
+    handle = wintypes.HANDLE(proc)
+    try:
+        name, n = ctypes.create_unicode_buffer(512), wintypes.UINT(512)
+        if kernel.GetPackageFullName(handle, ctypes.byref(n), name) != 0:
+            return
+        binary, size = ctypes.create_unicode_buffer(4096), wintypes.DWORD(4096)
+        if not kernel.QueryFullProcessImageNameW(handle, 0, binary, ctypes.byref(size)):
+            return
+        if not calculator_package(Path(binary.value), name.value):
+            return
+        if not framed and path != Path(binary.value):
+            return
+        if (not framed or user.IsChild(host, wintypes.HWND(child))) and user.GetForegroundWindow() == identity["hwnd"]:
+            return dict(hwnd=child, pid=pid)
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def application(store, expected, identity, check):
     from computer_sky import OFFICE, locate, runtime
     path = Path(identity["exe"])
     if expected in OFFICE:
         need(path.name.upper()==OFFICE[expected] and path==locate(runtime(store),expected,check), "wrong_window")
     elif expected == "calculator":
+        if identity.get("calculator") and path == Path(os.environ["SystemRoot"]) / "System32" / "ApplicationFrameHost.exe":
+            return expected
         need(path.parent.parent == Path(os.environ["ProgramFiles"]) / "WindowsApps"
              and path.parent.name.startswith("Microsoft.WindowsCalculator_")
              and path.name.lower() in ("calculatorapp.exe","calculator.exe"), "wrong_window")

@@ -99,6 +99,57 @@ class OperatorTest(unittest.TestCase):
             with e:
                 return e.code,json.load(e)
 
+    def test_validation_protocol_requires_local_proof_and_ignores_corrupt_optional_history(self):
+        import computer_runtime as kit
+        root=kit.folder(self.store,create=True)
+        kit.save(root/"state.json",dict(enabled=True,revision=3,status="ready",actor=self.store.actor,
+                                        progress=100,version=kit.VERSION))
+        payload=dict(action="computer_bench",revision=3,previous="",tests=["files"],rounds=1,goal=5000)
+        first=self.get()
+        self.assertEqual(first["leisure"]["checks"]["runs"],[])
+        self.assertEqual(self.post(payload,"")[0],403)
+        self.assertEqual(self.post(payload,first["proof"],Origin="https://example.com")[0],403)
+        self.assertFalse((root/"validation.json").exists())
+        ran=threading.Event()
+        with patch("computer_bench.worker",side_effect=lambda *_:ran.set()) as worker:
+            code,reply=self.post(payload,first["proof"])
+            self.assertEqual(200,code)
+            row=reply["leisure"]["checks"]["runs"][0]
+            self.assertEqual(row["status"],"running")
+            self.assertTrue(ran.wait(2))
+            worker.assert_called_once()
+            self.assertEqual(self.post(payload,reply["proof"])[0],409)
+        kit.save(root/"validation.json",{"runs":[dict(row,status="unknown",note="untrusted")]})
+        out=self.get()
+        self.assertIsNone(out["leisure"]["checks"])
+        self.assertNotIn("untrusted",json.dumps(out))
+        self.assertEqual("ready",out["leisure"]["computer"]["status"])
+
+    def test_persona_requires_local_proof_and_exact_operator_action(self):
+        import computer_runtime as kit
+        root = kit.folder(self.store, create=True)
+        kit.save(root/"state.json",dict(enabled=True,revision=3,status="ready",actor=self.store.actor,
+                                        progress=100,version=kit.VERSION))
+        with patch("persona_bridge.start") as start, patch("persona_bridge._call", return_value=0) as call:
+            first = self.get()
+            self.assertEqual(first["leisure"]["persona_link"],1)
+            call.assert_not_called()
+            body = dict(action="computer_persona_start",revision=3)
+            proof = first["proof"]
+            self.assertEqual(self.post(body,"")[0],403)
+            self.assertEqual(self.post(body,proof,Origin="https://example.com")[0],403)
+            self.assertEqual(self.post(body|dict(revision=2),proof)[0],409)
+            self.assertGreaterEqual(self.post(body|dict(command="other"),proof)[0],400)
+            start.assert_not_called()
+            call.assert_not_called()
+            code, reply = self.post(body,proof)
+            self.assertEqual(code,200)
+            self.assertTrue(reply["persona"]["online"])
+            start.assert_called_once_with()
+            call.assert_called_once_with("inspect")
+            self.assertNotIn("leisure",reply)
+            self.assertNotIn(self.store.actor,json.dumps(reply))
+
     def test_readonly_and_local_proof(self):
         info=self.get()
         self.assertEqual(info["leisure"]["revision"],0)

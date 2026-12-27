@@ -66,8 +66,14 @@ def operate(handler, *, write=False, factory=None):
         need(proof.isascii() and any(hmac.compare_digest(proof,token(origin,store.actor,slot))
                                     for slot in (now,now-1)), "refresh_required",403)
         body=handler._settings_body()
+        if str(body.get("action","")).startswith("computer_persona_"):
+            from persona_bridge import control
+            return dict(ok=True, persona=control(store, body), proof=token(origin,store.actor))
         if str(body.get("action","")).startswith("computer_"):
-            from computer_tasks import control
+            if body["action"].startswith("computer_bench"):
+                from computer_bench import control
+            else:
+                from computer_tasks import control
             control(store, body)
         elif body.get("action")=="open_pad":
             open_window(store, body)
@@ -75,6 +81,7 @@ def operate(handler, *, write=False, factory=None):
             store.manage(body)
     from life_brief import describe
     data=store.snapshot()
+    data["persona_link"] = 1 if Path(__file__).with_name("persona_bridge.py").is_file() else 0
     from life_board import valid_board
     for row in data["activity"]:
         row["description"]=describe(row)
@@ -93,6 +100,11 @@ def operate(handler, *, write=False, factory=None):
         data["computer"]=active_state(store)
     except Exception:
         data["computer"]={"status":"unavailable"}
+    try:
+        from computer_bench import visible
+        data["checks"]=visible(store,data["computer"]["revision"])
+    except Exception:
+        data["checks"]=None
     return dict(ok=True, leisure=data, proof=token(origin,store.actor))
 
 

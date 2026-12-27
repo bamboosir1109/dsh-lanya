@@ -307,6 +307,145 @@ class ComputerPanelTest(unittest.TestCase):
         self.assertTrue(panel.is_hidden())
         self.assertEqual(len(self.posts),2)
 
+    def test_persona_probe_start_preview_and_removal_are_deliberate(self):
+        from playwright.sync_api import expect
+        p = self.page
+        self.projection["leisure"]["persona_link"] = 1
+        self.open(sample())
+        metrics = dict(active=1, done=2, failed=1, other=0, timed=2, median=425, worst=540)
+        info = dict(online=True, available=True, previous=0, stats=metrics, preview="d"*64)
+        def reply(route):
+            if len(self.posts)==1:
+                return route.fulfill(status=503, json={"ok":False, "code":"persona_offline"})
+            return route.fulfill(json=dict(ok=True, persona=info))
+        self.reply = reply
+        self.assertEqual(self.posts, [])
+        p.locator("#peerProbe").evaluate("b=>b.click()")
+        self.assertEqual(self.posts, [])
+        self.assertTrue(p.locator("#peerShare").is_hidden())
+        self.assertTrue(p.locator("#peerStart").is_hidden())
+        p.locator("#peerProbe").click()
+        p.locator("#peerStart").click()
+        expect(p.locator("#peerDetails")).to_contain_text("425 ms")
+        self.assertEqual(self.posts, [dict(action="computer_persona_"+op, revision=12)
+                                     for op in ("probe", "start")])
+        self.assertEqual(p.locator("#peerOpen a").count(), 2)
+        p.locator("#peerGuide summary").focus()
+        p.keyboard.press("Enter")
+        expect(p.locator("#peerGuide")).to_contain_text("未关联待办")
+        self.assertTrue(p.locator("#peerGuide p").first.is_visible())
+        self.assertEqual(len(self.posts), 2)
+        self.assertTrue(p.locator("#peerRemove").is_hidden())
+        info["previous"] = 1700000000100
+        p.locator("#peerShare").click()
+        p.locator("#peerRemove").wait_for()
+        self.assertEqual(self.posts[-1], dict(action="computer_persona_share", revision=12,
+                                              preview="d"*64, previous=0))
+        for width in (1366,1040,768,390,320):
+            p.set_viewport_size(dict(width=width,height=895))
+            self.assertTrue(p.locator("#kitPeer").evaluate("""el=>{
+              const r=[...el.querySelectorAll('button,a')].map(b=>b.getBoundingClientRect()).filter(b=>b.width>0);
+              return el.scrollWidth<=el.clientWidth+1 && r.every((a,i)=>a.left>=0 && a.right<=innerWidth+1 &&
+                r.slice(i+1).every(b=>a.left>=b.right-1||a.right<=b.left+1||a.top>=b.bottom-1||a.bottom<=b.top+1))
+            }"""),width)
+        info["previous"] = 0
+        p.locator("#peerRemove").click()
+        expect(p.locator("#peerReceipt")).to_contain_text("已移除")
+        self.assertEqual(self.posts[-1], dict(action="computer_persona_remove", revision=12, previous=1700000000100))
+        self.refresh(sample(revision=13))
+        expect(p.locator("#peerReview")).to_be_hidden()
+        self.assertEqual(len(self.posts),4)
+        self.assertTrue(all("18660" not in r for r in self.requests))
+
+    def test_validation_is_manual_and_revision_bound(self):
+        p=self.page
+        data=dict(v=1,runs=[])
+        self.projection["leisure"]["checks"]=data
+        self.open(sample())
+        p.locator("#checkToggle").click()
+        options=p.locator("#checkCases input:checked")
+        selected=lambda:options.evaluate_all("els=>els.map(e=>e.value)")
+        self.assertEqual(selected(),["map","files"])
+        p.locator("#checkApps").click()
+        self.assertEqual(selected(),["map","files","browser","lab","excel","word"])
+        p.locator("#checkCases input[value=calculator]").check()
+        self.assertTrue(p.locator("#checkCalc").is_visible())
+        p.locator("#checkQuick").click()
+        self.assertTrue(p.locator("#checkCalc").is_hidden())
+        p.locator("#checkRounds").select_option("3")
+        p.locator("#checkGoal").fill("99")
+        self.assertTrue(p.locator("#checkStart").is_disabled())
+        p.locator("#checkGoal").fill("1250")
+        p.evaluate("loadLeisure()")
+        self.assertEqual(p.locator("#checkGoal").input_value(),"1250")
+        self.assertEqual(self.posts,[])
+        self.assertTrue(p.locator("#checkShare").is_hidden())
+        self.assertTrue(p.locator("#checkLink").is_hidden())
+        run=dict(at=1700000000000,id="b"*32,revision=12,goal=1250,rounds=3,tests=selected(),
+                 status="running",samples=[],shared="none")
+        data["runs"]=[run]
+        p.locator("#checkStart").click()
+        p.locator("#checkStop").wait_for()
+        self.assertEqual(self.posts,[dict(action="computer_bench",revision=12,previous="",
+                                          goal=1250,tests=run["tests"],rounds=3)])
+        self.assertTrue(p.locator("#checkRounds").is_disabled())
+        run.update(status="stopped")
+        p.locator("#checkStop").click()
+        p.locator("#checkStart").wait_for()
+        self.assertEqual(self.posts[1],dict(action="computer_bench_stop",revision=12,previous=run["id"]))
+        run["tests"]=["calculator","map"]
+        self.refresh(sample())
+        p.wait_for_function("document.getElementById('checkSummary').textContent.includes('/6')")
+        p.locator("#checkReuse").click()
+        self.assertEqual(selected(),["map"])
+        self.assertFalse(p.locator("#checkCases input[value=calculator]").is_checked())
+        self.assertTrue(p.locator("#checkShare").is_hidden())
+        self.assertTrue(all("18660" not in r for r in self.requests))
+
+    def test_validation_history_share_and_responsive_layout(self):
+        p=self.page
+        latest=dict(at=1700000003000,id="a"*32,revision=12,goal=500,rounds=2,shared="none",
+                    tests=["map","persona"],status="partial",
+                    samples=[dict(test=t,code="ok",ms=ms) for t,ms in
+                             [("map",150),("map",160),("persona",900)]]+
+                            [dict(test="persona",code="persona_offline",ms=800)])
+        earlier=dict(latest,id="c"*32,at=1700000000000,tests=["map"],status="complete",
+                     samples=latest["samples"][:2])
+        self.projection["leisure"]["checks"]=dict(v=1,runs=[latest,earlier])
+        self.open(sample(recent=[dict(record(1),elapsed_ms=1430)]))
+        self.assertIn("1.43 秒",p.locator("#kitJobs").inner_text())
+        p.locator("#checkToggle").click()
+        chart=p.locator("#checkChart")
+        self.assertIn("155 ms",chart.inner_text())
+        self.assertIn("P95 160 ms",chart.inner_text())
+        self.assertIn("请启动本机 Persona",chart.inner_text())
+        self.assertTrue(p.locator("#checkLink").is_hidden())
+        p.locator("#checkHistory").select_option(earlier["id"])
+        self.assertTrue(p.locator("#checkShare").is_hidden())
+        self.assertEqual(chart.locator("details").count(),1)
+        p.locator("#checkReuse").click()
+        self.assertEqual(p.locator("#checkGoal").input_value(),"500")
+        self.assertEqual(p.locator("#checkRounds").input_value(),"2")
+        self.assertEqual(p.locator("#checkCases input:checked").count(),1)
+        p.locator("#checkHistory").select_option(latest["id"])
+        p.locator("#checkCases input[value=calculator]").check()
+        p.add_style_tag(content="#kitBench :is(button,summary,p){font-size:17px!important}")
+        for width in (1440,1181,1024,950,768,540,390,320):
+            p.set_viewport_size(dict(width=width,height=830))
+            self.assertTrue(p.locator("#kitBench").evaluate("""el=>{
+              const rects=[...el.querySelectorAll('button,select,input,summary,a')].map(b=>b.getBoundingClientRect()).filter(b=>b.width>0)
+              return el.scrollWidth<=el.clientWidth+1 && el.closest('main').scrollWidth<=el.closest('main').clientWidth+1 &&
+                 rects.every((a,i)=>a.right<=innerWidth+1 && a.left>=-1 && rects.slice(i+1).every(b=>
+                    a.left>=b.right-1||a.right<=b.left+1||a.top>=b.bottom-1||a.bottom<=b.top+1))
+            }"""),width)
+        self.assertEqual(self.posts,[])
+        latest["shared"]="listed"
+        p.locator("#checkShare").click()
+        p.locator("#checkLink").wait_for()
+        self.assertEqual(self.posts,[dict(action="computer_bench_share",previous=latest["id"],revision=12)])
+        self.assertTrue(p.locator("#checkShare").is_disabled())
+        self.assertTrue(all("18660" not in r for r in self.requests))
+
     def test_reflow_and_keyboard_navigation(self):
         p = self.page
         item = record(1,"partial",2)

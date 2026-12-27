@@ -588,6 +588,52 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 #kitShortcut p{margin:2px 0 0;font-size:13px;color:var(--fg2)}
 .kit-link{display:inline-flex;gap:10px;align-items:center;justify-content:center;padding:7px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--card);font-size:13px;font-weight:600;text-decoration:none;color:var(--acc)}
 .kit-link:hover{background:var(--card2);border-color:var(--acc)}
+#kitBench,#kitPeer{padding:22px 24px;margin-bottom:18px}
+#peerReview{margin-top:17px;padding:16px;background:var(--card2);border:1px solid var(--line);border-radius:15px}
+#peerNumbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,116px),1fr));gap:10px}
+#peerNumbers div{padding:9px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+#peerNumbers strong{font-size:20px;font-weight:610;display:block;line-height:1.55}
+#peerNumbers span{color:var(--fg2);font-size:12px}
+#peerReview .kit-controls{margin-top:12px}
+#peerOpen{display:flex;flex-wrap:wrap;gap:8px}
+#kitPeer .kit-line>h2{display:inline-flex;align-items:center;gap:8px}
+#kitPeer .kit-controls>*{max-width:100%}
+#peerGuide{margin-top:14px;color:var(--fg2);font-size:13px;line-height:1.75;overflow-wrap:anywhere}
+#peerGuide summary{cursor:pointer;color:var(--acc);width:fit-content;max-width:100%}
+#peerGuide summary:focus-visible{outline:2px solid var(--acc);outline-offset:3px;border-radius:4px}
+#peerGuide p{margin:8px 0 0}
+#kitBench strong,#checkChoices legend{color:var(--fg);font-size:14px;font-weight:650}
+#kitBench :is(fieldset,legend){border:0;padding:0;margin:0;min-width:0}
+#kitBench legend{margin-bottom:12px}
+#checkBody{padding-top:17px}
+.check-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:20px}
+.check-columns>div{min-width:0}
+#checkCases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;margin:14px 0}
+#checkCases label{border:1px solid var(--line);border-radius:12px;padding:11px;display:flex;align-items:start;gap:8px;cursor:pointer}
+#checkCases label:has(:checked){border-color:color-mix(in srgb,var(--acc) 52%,var(--line));background:color-mix(in srgb,var(--acc) 6%,var(--card))}
+#checkCases input{width:16px;height:16px;margin:2px 0 0;accent-color:var(--acc);flex:none}
+#checkCases b{font-size:13px;color:var(--fg);display:block;font-weight:600;line-height:1.6}
+#checkCases small{font-size:11.5px;display:block;line-height:1.65;color:var(--fg2);margin-top:3px}
+#kitBench :is(select,input[type=number]){padding:6px 10px;min-height:36px;max-width:100%;font-size:13px;width:auto}
+.check-settings label{flex:1 1 110px;font-size:12px;line-height:1.8;color:var(--fg2);min-width:0}
+#kitBench .check-settings :is(input,select){display:block;margin-top:3px;width:100%}
+.check-actions{margin-top:14px}
+#checkOutput{padding:18px;background:var(--card2);border:1px solid var(--line);border-radius:16px}
+#checkProgress,.check-bar{width:100%;height:7px;display:block;margin-top:10px;accent-color:var(--acc)}
+.check-bar{appearance:none;border:0;border-radius:8px;overflow:hidden;background:var(--line)}
+.check-bar::-webkit-progress-bar{background:var(--line)}
+.check-bar::-webkit-progress-value{background:var(--bar,var(--acc));border-radius:8px}
+.check-bar::-moz-progress-bar{background:var(--bar,var(--acc))}
+.check-bar[data-slow="true"]{--bar:var(--attention)}
+#checkChart details{margin-top:14px}
+#checkChart summary{padding:4px 0;cursor:pointer;font-size:13px;color:var(--fg)}
+#checkChart summary span{color:var(--fg2);margin-inline-start:6px;font-size:12px}
+#checkChart p{margin-top:6px;font-size:12px}
+#checkChart p[data-tone="error"]{color:var(--negative)}
+.check-persona{gap:12px 18px;border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+.check-persona>div{flex:1 1 300px;min-width:0}
+#checkConnection{font-weight:400;margin-left:6px}
+@media(max-width:600px){#kitBench,#checkOutput,#kitPeer,#peerReview{padding:15px}.check-columns{gap:16px}}
 #computerKit .kit-hero{position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 28%;gap:18px;padding:24px 32px;background:linear-gradient(110deg,var(--card) 5%,color-mix(in srgb,var(--acc) 8%,var(--card)) 80%,color-mix(in srgb,var(--positive) 9%,var(--card)));border-color:color-mix(in srgb,var(--acc) 13%,var(--line))}
 .kit-main{min-width:0}
 #computerKit h1{margin:0;font-size:29px;line-height:1.35;font-weight:730;letter-spacing:-.03em}
@@ -1318,6 +1364,88 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
       </section>
     </div>
     <div class="kit-feedback" id="kitMessage" role="status" aria-live="polite"></div>
+    <section class="card" id="kitPeer" aria-labelledby="peerHeading" hidden>
+      <div class="kit-line kit-head">
+        <div class="kit-line">
+          <h2 id="peerHeading">Persona</h2>
+          <span class="kit-badge" id="peerState" role="status">本机连接</span>
+        </div>
+        <div class="kit-controls">
+          <div id="peerOpen" hidden>
+            <a class="kit-link" id="peerHome" href="http://127.0.0.1:18660/" target="_blank" rel="noopener noreferrer">打开 Persona ↗</a>
+            <a class="kit-link" id="peerAdmin" target="_blank" rel="noopener noreferrer">本机管理 ↗</a>
+          </div>
+          <button type="button" class="sm" id="peerProbe">检查连接</button>
+          <button type="button" class="sm primary" id="peerStart" hidden>启动并连接</button>
+        </div>
+      </div>
+      <p id="peerHint">从本机查看电脑工具近况。检查连接只生成预览，分享时只发送统计数据。</p>
+      <details id="peerGuide">
+        <summary>如何在 Persona 查看记录</summary>
+        <p>检查连接后，选择分享近况，或在下方验证完成后分享测试摘要。打开 Persona，展开侧栏 Agents 下的“未关联待办”，查看“Lanya · 电脑近况”或“电脑实测”。</p>
+        <p>首次访问请在自己的电脑上使用一次性配对链接。本机管理的首次设置码只用于管理页面。查看记录不需要配置另一个模型。不要把配对链接发到聊天里。</p>
+      </details>
+      <div id="peerReview" hidden>
+        <div id="peerNumbers" aria-label="本机预览"></div>
+        <p id="peerDetails"></p>
+        <p id="peerPolicy">只保留一份近况，撤回或节点停止后移除。已配对设备可能已读。不会分享聊天内容、路径和截图。</p>
+        <div class="kit-controls">
+          <button type="button" class="sm" id="peerShare" aria-describedby="peerDetails peerPolicy" hidden>分享这份近况</button>
+          <button type="button" class="sm" id="peerRemove" hidden>撤回近况</button>
+          <span class="kit-hint" id="peerReceipt" role="status"></span>
+        </div>
+      </div>
+    </section>
+    <section class="card" id="kitBench" aria-labelledby="checkHeading" hidden>
+      <div class="kit-line kit-head">
+        <div class="kit-line"><h2 id="checkHeading">操作验证</h2><span id="checkState" class="kit-badge" role="status"></span></div>
+        <button type="button" id="checkToggle" class="sm" aria-expanded="false" aria-controls="checkBody">配置与结果</button>
+      </div>
+      <p id="checkSummary"></p>
+      <div id="checkBody" hidden>
+        <div class="check-columns">
+          <div>
+            <fieldset id="checkChoices">
+              <legend>选择实测项目</legend>
+              <div class="kit-line">
+                <button type="button" class="sm" id="checkQuick">快速检查</button>
+                <button type="button" class="sm" id="checkApps">包含浏览器和 Office</button>
+                <button type="button" class="sm" id="checkReuse" hidden>复用所选记录</button>
+              </div>
+              <div id="checkCases"></div>
+              <div class="kit-line check-settings">
+                <label>每项轮数<select id="checkRounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+                <label>单轮目标 / 毫秒<input type="number" id="checkGoal" min="100" max="60000" step="1" value="5000" inputmode="numeric"></label>
+              </div>
+            </fieldset>
+            <p id="checkAdvice" class="kit-hint"></p>
+            <p id="checkCalc" data-tone="warn" hidden>请先打开显示 0 的空白标准计算器。点击开始后，6 秒内切到它并松开键鼠。仅实按 7 + 8 =，每轮会留下计算历史。切窗或动键鼠即停止。</p>
+            <div class="kit-line check-actions">
+              <button type="button" id="checkStart" class="pri">开始验证</button>
+              <button type="button" id="checkStop" class="dan" hidden>停止验证</button>
+            </div>
+          </div>
+          <div id="checkOutput">
+            <div class="kit-line kit-head">
+              <strong>实测耗时</strong>
+              <select id="checkHistory" aria-label="最近五次验证" hidden></select>
+            </div>
+            <progress id="checkProgress" max="1" value="0" aria-label="验证进度" hidden></progress>
+            <p id="checkCaption" class="kit-hint"></p>
+            <div id="checkChart"></div>
+          </div>
+        </div>
+        <div class="kit-line check-persona">
+          <div>
+            <strong>Persona <span id="checkConnection" class="kit-hint"></span></strong>
+            <p class="kit-hint" id="checkPrivacy">仅在本机运行。连接测试不会分享结果。手动分享会将本次时间、项目、轮数、目标、通过数和耗时统计提供给本机 Persona，已配对设备可读。</p>
+          </div>
+          <a class="kit-link" href="http://127.0.0.1:18660/" target="_blank" rel="noopener noreferrer" id="checkLink" hidden>打开本机 Persona ↗</a>
+          <button type="button" id="checkShare" aria-describedby="checkPrivacy" hidden>分享本次摘要</button>
+        </div>
+        <p id="checkMessage" role="status" data-tone="warn" hidden></p>
+      </div>
+    </section>
     <div class="kit-grid" id="kitGrid">
       <section class="card kit-history" aria-labelledby="kitHistoryHeading">
         <div class="kit-line kit-head">
@@ -3099,6 +3227,14 @@ const loadLeisure = (() => {
     const label=node('span','kit-badge',name);label.dataset.tone=tone;
     return label;
   }
+  const duration=ms=>ms<1000?ms+' ms':(ms/1000).toFixed(2)+' 秒';
+  function stepTiming(parent,item){
+    if(Number.isSafeInteger(item.elapsed_ms)&&item.elapsed_ms>=0){
+      const label=node('span','kit-hint','这一步 '+duration(item.elapsed_ms));
+      label.title='只计本机这一步的执行时间，不含模型推理或 QQ 投递。';
+      parent.append(label);
+    }
+  }
   function jobTime(at){
     return node('time','',Number.isSafeInteger(at)&&at>0&&at<8640000000000000 ? stepDate.format(at) : '时间待确认');
   }
@@ -3117,7 +3253,7 @@ const loadLeisure = (() => {
     const content=document.createDocumentFragment();
     for(const item of rows){
       const row=node('article','kit-job'),head=node('div','kit-line kit-head'),title=node('div','kit-line');
-      title.append(node('strong','',item.label),badge(item.status));
+      title.append(node('strong','',item.label),badge(item.status));stepTiming(title,item);
       head.append(title,jobTime(item.at));row.append(head);
       const hint={partial:'已有部分文件，Office 核验或导出未完成。',interrupted:'本次操作已中断，之前生成的结果仍可查看。',failed:'请查看实验记录，核对输入和计算步骤。',error:'本次操作未完成，请核对资料和工具状态。'};
       if(kitTips.has(item.code))row.append(node('p','',kitTips.get(item.code)));
@@ -3131,7 +3267,7 @@ const loadLeisure = (() => {
         details.open=opened.has(item.job);
         for(const r of item.results){
           const line=node('div','kit-line kit-result'),info=node('div','kit-line');
-          info.append(node('span','',r.label),badge(r.status),jobTime(r.at));
+          info.append(node('span','',r.label),badge(r.status),jobTime(r.at));stepTiming(info,r);
           const open=kitButton(r.status==='failed'?'打开诊断':'打开结果','open',{job:item.job,step:r.step});
           open.title='在这台电脑上打开「'+r.label+'」的结果文件夹';
           open.dataset.focus=r.step;
@@ -3242,9 +3378,282 @@ const loadLeisure = (() => {
     kitItems=rows;
     renderJobs();
   }
+  // No connection, service startup or transmission on page load. Recheck the
+  // preview at the server before publishing. Leave Stop available during startup.
+  const peerView=(()=>{
+    const card=$('kitPeer'),state=$('peerState'),probe=$('peerProbe'),start=$('peerStart');
+    if(!card)return ()=>{};
+    const share=$('peerShare'),remove=$('peerRemove'),links=$('peerOpen'),review=$('peerReview');
+    const initial=$('peerHint').textContent;
+    let version=null,enabled=false,pending=false,shown=null;
+    const labels=[
+      ['done','已完成'],['active','进行中'],['failed','失败或中断'],['other','其他状态']
+    ];
+    function reset(){
+      shown=null;
+      links.hidden=review.hidden=share.hidden=remove.hidden=start.hidden=true;
+      state.textContent='本机连接';state.dataset.tone='';
+      setText('peerHint',initial);
+      $('peerNumbers').replaceChildren();
+      setText('peerReceipt','');setText('peerDetails','');
+    }
+    function present(d,op){
+      shown=d;
+      $('peerAdmin').href=new URL('admin/',$('peerHome').href).href;
+      links.hidden=review.hidden=false;start.hidden=true;
+      state.textContent='已核对 · '+stepDate.format(Date.now());state.dataset.tone='good';
+      setText('peerHint','本机预览 · 最多取最近 8 个任务，每个任务只看最后一步。');
+      const numbers=$('peerNumbers'),s=d.stats;
+      numbers.replaceChildren();
+      for(const [id,label] of labels){
+        const block=node('div');
+        block.append(node('strong','',String(s[id])),node('span','',label));
+        numbers.append(block);
+      }
+      const n=labels.reduce((a,[key])=>a+s[key],0);
+      setText('peerDetails',s.timed?'有耗时的 '+s.timed+' 步 · 中位 '+duration(s.median)+' · 最慢 '+duration(s.worst)+
+        '。不含模型等待和 QQ 传输。':n?'这批任务没有可用的步骤耗时。':'还没有电脑任务，可以先运行下方的操作验证。');
+      setText('peerReceipt',!d.available?'当前节点由其他工作区分享。':d.previous?'上次分享 '+stepDate.format(d.previous)+
+        ' · 节点可读':op==='remove'?'本机节点已移除近况。':'尚未分享近况。');
+      share.hidden=!enabled||!d.available||!n;
+      share.textContent=d.previous?'替换已分享的近况':'分享这份近况';
+      remove.hidden=!d.available||!d.previous;
+    }
+    async function send(op,event){
+      if(!event.isTrusted||pending||busy||card.hidden||event.currentTarget.hidden||event.currentTarget.disabled)return;
+      const revision=version,body={action:'computer_persona_'+op,revision};
+      if(op==='share'||op==='remove'){
+        if(!shown?.available)return;
+        body.previous=shown.previous;
+        if(op==='share')body.preview=shown.preview;
+      }
+      pending=true;
+      const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),op==='start'?180000:20000);
+      for(const b of [probe,start,share,remove])b.disabled=true;
+      state.textContent=({start:'正在启动',share:'正在核对并分享',remove:'正在撤回'})[op]||'正在核对';
+      state.dataset.tone='active';
+      try{
+        const res=await fetch('/api/leisure',{mode:'same-origin',method:'POST',cache:'no-store',referrerPolicy:'same-origin',
+          headers:{'X-Lanya-Panel':'operator','Content-Type':'application/json','X-Lanya-Proof':proof},
+          body:JSON.stringify(body),signal:ctrl.signal});
+        const data=await res.json();
+        if(revision!==version||card.hidden)return;
+        if(!res.ok||!data.ok||data.persona?.online!==true||!data.persona.stats)throw new Error(data.code||'unknown');
+        present(data.persona,op);
+      }catch(err){
+        if(revision!==version||card.hidden)return;
+        reset();
+        const offline=err.message==='persona_offline';
+        state.dataset.tone='warn';state.textContent=offline?'未连接':'需重新核对';
+        start.hidden=!enabled||!offline;
+        const why={persona_offline:enabled?'请启动已安装的本机服务。':'请启用电脑工具后再启动本机服务。',
+          persona_not_installed:'请先安装专用 WSL 实例。',persona_start_failed:'启动未完成，请核对专用实例、组件版本和本机端口。',
+          persona_changed:'近况已变化，请重新检查连接并核对预览。',computer_busy:'另一处正在处理，请稍后检查。',
+          computer_disabled:'请先启用电脑工具。',refresh_required:'请刷新页面后再试。'};
+        setText('peerHint',why[err.message]||'这次操作还没有确认。请检查连接，核对分享状态。');
+      }finally{
+        clearTimeout(timer);pending=false;
+        for(const b of [probe,start,share,remove])b.disabled=false;
+      }
+    }
+    for(const [button,op] of [[probe,'probe'],[start,'start'],[share,'share'],[remove,'remove']]){
+      button.addEventListener('click',event=>send(op,event));
+    }
+    return (available,kit)=>{
+      const valid=available===1&&Number.isSafeInteger(kitRevision)&&kit?.status==='ready';
+      const next=valid?kitRevision:null,active=valid&&kit.enabled===true;
+      if(next!==version||active!==enabled)reset();
+      version=next;enabled=active;card.hidden=!valid;
+    };
+  })();
+  // Only trusted local clicks can start a test. Loading the page reads its last snapshot.
+  const checks=(()=>{
+    const section=$('kitBench');
+    if(!section)return {view(){},message(){},active:()=>false};
+    const cases={
+      map:['OpenSky 定位','排除重叠的按钮'],
+      files:['文件读写','回读表格和文档'],
+      browser:['独立浏览器','离线页面点击两次'],
+      lab:['离线实验','计算并核对平方和'],
+      excel:['Excel 实算','核对直线斜率和截距'],
+      word:['Word 导出','读取 PDF 核对内容'],
+      calculator:['桌面计算器','切换窗口实按'],
+      persona:['Persona 连接','核对本机节点和 Hub']
+    };
+    const states={countdown:'请切到计算器',running:'验证中',stopping:'正在停止',complete:'已完成',partial:'部分未通过',interrupted:'已中断',stopped:'已停止'};
+    const reasons={
+      calculator_required:'请打开 Windows 标准计算器并置于前台',calculator_not_empty:'请准备空白计算器',
+      handoff_ended:'窗口已收回',wrong_window:'窗口不匹配',observe_again:'按钮已变化',
+      press_unconfirmed_no_retry:'按键结果不明，已停止',calculator_unavailable:'无法读取计算器',
+      browser_unavailable:'缺少独立浏览器',office_unavailable:'请检查桌面 Office 安装',
+      office_instance_busy:'Office 实例正忙',office_path_mismatch:'Office 安装路径不匹配',
+      persona_not_installed:'未找到 WSL',persona_offline:'请启动本机 Persona 和验证节点',
+      result_mismatch:'结果与样本不符',application_timeout:'应用超时',computer_busy:'电脑工具正忙',
+      lab_unavailable:'离线实验未就绪',opensky_unavailable:'请核对 OpenSky 组件',
+      window_in_use:'请先收回窗口',stale_test:'验证已在别处更新，请核对最新结果',
+      publication_unknown:'未确认分享结果，请在 Persona 核对',invalid_test:'请核对项目、轮数与目标'
+    };
+    const history=$('checkHistory'),choices=$('checkChoices'),start=$('checkStart'),stop=$('checkStop');
+    const goal=$('checkGoal'),rounds=$('checkRounds'),share=$('checkShare'),toggle=$('checkToggle');
+    const inputs=[],quick=['map','files'],apps=[...quick,'browser','lab','excel','word'];
+    let rows=[],enabled=false,lent=false,last='',selected='',running=false,choicesKey='';
+    const newest=()=>rows[0];
+    const live=row=>['running','countdown','stopping'].includes(row?.status);
+    const done=row=>['partial','complete'].includes(row?.status);
+    const selectedTests=()=>inputs.filter(x=>x.checked).map(x=>x.value);
+    const status=row=>states[row.status]||'暂不可用';
+    const fmt=duration;
+    function message(code){
+      const el=$('checkMessage');el.textContent=code?(reasons[code]||errors[code]||'暂时无法确认，请核对页面状态。'):'';
+      el.hidden=!code;
+    }
+    function expand(open){
+      $('checkBody').hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+      toggle.textContent=open?'收起':'配置与结果';
+    }
+    toggle.addEventListener('click',()=>expand($('checkBody').hidden));
+    function config(){
+      const tests=selectedTests(),n=tests.length*Number(rounds.value),valid=goal.value!==''&&goal.validity.valid;
+      const shareBusy=newest()?.shared==='sending';
+      const hint=!enabled?'请先启用电脑工具。':lent?'请先收回交接中的窗口。':
+        !tests.length?'至少选择一项。':!valid?'目标需为 100 到 60000 的整数。':
+        '共 '+n+' 次。'+(tests.some(x=>['word','excel'].includes(x))?'Office 需要本机安装，启动时间计入耗时。':'')+
+        '使用临时样本。超过目标会标出，任务继续。';
+      setText('checkAdvice',hint);
+      $('checkCalc').hidden=!tests.includes('calculator');
+      choices.disabled=running||shareBusy||!enabled;
+      start.hidden=running;stop.hidden=!running;
+      start.disabled=running||!enabled||lent||!tests.length||!valid||shareBusy;
+      start.textContent=tests.includes('calculator')?'开始验证，6 秒后操作计算器':'开始验证';
+      stop.disabled=newest()?.status==='stopping';
+    }
+    function preset(list){
+      inputs.forEach(el=>{el.checked=list.includes(el.value);});config();
+    }
+    for(const [key,[title,hint]] of Object.entries(cases)){
+      const label=node('label'),box=node('input'),copy=node('span');
+      box.type='checkbox';box.value=key;box.checked=quick.includes(key);inputs.push(box);
+      copy.append(node('b','',title),node('small','',hint));label.append(box,copy);$('checkCases').append(label);
+    }
+    $('checkQuick').addEventListener('click',()=>preset(quick));
+    $('checkApps').addEventListener('click',()=>preset(apps));
+    $('checkReuse').addEventListener('click',()=>{
+      const row=rows.find(r=>r.id===selected);
+      if(!row||running)return;
+      rounds.value=String(row.rounds);goal.value=String(row.goal);
+      // A historical choice must never re-arm a real foreground operation.
+      preset(row.tests.filter(t=>t!=='calculator'));
+      if(row.tests.includes('calculator'))setText('checkAdvice','已复用轮数和目标。要操作计算器，请重新勾选。');
+    });
+    choices.addEventListener('input',config);
+    function send(event,suffix,params={}){
+      if(!event.isTrusted||busy||!enabled)return;
+      message('');
+      load({action:'computer_bench'+suffix,previous:newest()?.id||'',...params});
+    }
+    start.addEventListener('click',event=>{
+      config();if(start.disabled)return;
+      send(event,'',{tests:selectedTests(),rounds:Number(rounds.value),goal:Number(goal.value)});
+    });
+    stop.addEventListener('click',event=>send(event,'_stop'));
+    share.addEventListener('click',event=>{if(!share.hidden&&!share.disabled)send(event,'_share');});
+    function readings(row,test){
+      const all=row.samples.filter(x=>x.test===test),ok=all.filter(x=>x.code==='ok');
+      const ms=ok.map(x=>x.ms).sort((a,b)=>a-b),len=ms.length;
+      const median=len?Math.round((ms[(len-1)>>1]+ms[len>>1])/2):null;
+      return {all,ms,median,p95:ms[Math.ceil(.95*len)-1]};
+    }
+    function draw(){
+      const row=rows.find(r=>r.id===selected)||newest(),latest=row&&row===newest();
+      const chart=$('checkChart'),bar=$('checkProgress');
+      const opened=new Set([...chart.querySelectorAll('details[open]')].map(el=>el.dataset.key));
+      chart.replaceChildren();bar.hidden=!live(row);
+      $('checkReuse').hidden=!row;
+      share.hidden=!(latest&&done(row)&&enabled&&row.revision===kitRevision);
+      share.disabled=['sending','listed'].includes(row?.shared);
+      share.textContent=({sending:'正在分享',listed:'已交给本机节点',unknown:'重新分享同一摘要'})[row?.shared]||'分享本次摘要';
+      if(!row){
+        setText('checkCaption','选择项目开始验证。这里会保留最近五次结果，可展开查看每轮耗时和失败原因。');
+        return;
+      }
+      const total=row.tests.length*row.rounds;
+      bar.max=total;bar.value=row.samples.length;
+      const ok=row.samples.filter(x=>x.code==='ok'),slow=ok.filter(x=>x.ms>row.goal).length;
+      const prior=rows.slice(rows.indexOf(row)+1).find(r=>done(r)&&r.rounds===row.rounds&&r.tests.join()===row.tests.join());
+      const limit=Math.max(1,...ok.map(v=>v.ms));
+      const headline=status(row)+' · '+row.samples.length+'/'+total+' 次 · '+ok.length+' 通过'+(slow?' · '+slow+' 次超过目标':'');
+      setText('checkCaption',headline+'。目标 '+fmt(row.goal)+'，条形表示成功轮次的中位耗时。'+(prior?'对比上次同项目、同轮数的结果。':''));
+      for(const test of row.tests){
+        const {all,ms,median,p95}=readings(row,test),title=cases[test]?.[0]||'其他';
+        const wrap=node('details'),summary=node('summary','',title);
+        wrap.dataset.key=row.id+test;wrap.open=opened.has(wrap.dataset.key);
+        const timing=ms.length?fmt(median)+' · P95 '+fmt(p95):all.length?'未通过':live(row)?'待验证':'未执行';
+        const late=ms.filter(ms=>ms>row.goal).length;
+        summary.append(node('span','',timing+' · '+ms.length+'/'+row.rounds+' 通过'+(late?' · '+late+' 次超标':'')));
+        summary.title='展开每轮耗时。P95 表示第 95 百分位，少量样本下取最慢一次。';
+        wrap.append(summary);
+        if(ms.length){
+          const value=node('progress','check-bar');value.max=limit;value.value=median;
+          value.dataset.slow=String(median>row.goal);value.setAttribute('aria-label',title+'中位耗时 '+fmt(median));
+          summary.append(value);
+          const earlier=prior&&readings(prior,test);
+          if(earlier?.median&&ms.length===row.rounds&&earlier.ms.length===row.rounds){
+            const change=Math.round(100*(median/earlier.median-1));
+            wrap.append(node('p','','中位耗时比上次'+(change?(change>0?'增加 ':'减少 ')+Math.abs(change)+'%':'相近')));
+          }
+        }
+        all.forEach((s,i)=>{
+          const fail=s.code!=='ok';
+          const p=node('p','','第 '+(i+1)+' 轮 · '+fmt(s.ms)+(fail?' · '+(reasons[s.code]||'未完成，请检查组件'):s.ms>row.goal?' · 超过目标':' · 通过')+
+            (s.steps?.length?' · 按键 '+s.steps.map(fmt).join(' / '):''));
+          if(fail||s.ms>row.goal)p.dataset.tone=fail?'error':'warn';
+          wrap.append(p);
+        });
+        if(all.some(s=>s.code!=='ok')){wrap.open=true;summary.dataset.tone='error';}
+        chart.append(wrap);
+      }
+    }
+    history.addEventListener('change',()=>{selected=history.value;draw();});
+    function view(data,kit){
+      section.hidden=!(data?.v===1&&Array.isArray(data.runs)&&Number.isSafeInteger(kitRevision));
+      if(section.hidden){running=false;last='';enabled=false;return;}
+      const key=JSON.stringify([data,kitRevision,kit.status,kit.enabled,kit.window?.status]);
+      if(key===last)return;
+      last=key;
+      const was=newest()?.id;
+      rows=data.runs;
+      const r=newest();running=live(r);
+      enabled=kit.status==='ready'&&kit.enabled===true;
+      lent=['selecting','lent'].includes(kit.window?.status);
+      if(was!==r?.id||!rows.some(x=>x.id===selected))selected=r?.id||'';
+      if(running&&was!==r?.id)expand(true);
+      const labels=rows.map(x=>stepDate.format(x.at)+' · '+status(x));
+      const menu=JSON.stringify(rows.map((x,i)=>[x.id,labels[i]]));
+      if(menu!==choicesKey){
+        history.replaceChildren(...rows.map((x,i)=>new Option(labels[i],x.id)));
+        history.hidden=rows.length<2;history.value=selected;choicesKey=menu;
+      }
+      const badge=$('checkState');
+      badge.textContent=r?status(r):'按需运行';
+      badge.dataset.tone=running?'active':r?.status==='complete'?'good':r?'warn':'';
+      const passed=r?.samples.filter(s=>s.code==='ok').length;
+      const description=!r?'选择测试项目，核对真实结果和每一步用时。':
+        r.status==='countdown'?'6 秒内把空白标准计算器切到最前，暂时不要操作键鼠。':
+        stepDate.format(r.at)+' · '+passed+'/'+(r.tests.length*r.rounds)+' 次通过 · 目标 '+fmt(r.goal)+
+          (r.shared==='unknown'?' · 分享回执待核对':'');
+      setText('checkSummary',description);
+      const peer=rows.find(x=>x.samples.some(s=>s.test==='persona'));
+      const connected=peer?.samples.filter(s=>s.test==='persona').at(-1)?.code==='ok';
+      setText('checkConnection',peer?(connected?'最近检测可用':'最近检测未连通')+' · '+time.format(peer.at):'尚未检测');
+      $('checkLink').hidden=!(connected||r?.shared==='listed');
+      config();draw();
+    }
+    return {view,message,active:()=>running};
+  })();
   function watchKit(c){
     clearTimeout(kitTimer);
-    const active=c?.status==='installing'||['selecting','lent'].includes(c?.window?.status)||c?.recent?.some?.(r=>r?.status==='running');
+    const active=(currentPage==='computer'&&checks.active())||c?.status==='installing'||['selecting','lent'].includes(c?.window?.status)||c?.recent?.some?.(r=>r?.status==='running');
     if(active||(currentPage==='computer'&&c?.enabled===true)){
       kitTimer=setTimeout(()=>{
         if(!document.hidden&&(currentPage==='computer'||(active&&currentPage==='activity')))load();
@@ -3353,7 +3762,7 @@ const loadLeisure = (() => {
   async function request(change){
     const write=!!change,seq=++sequence,ctrl=new AbortController();
     const computer=!!change?.action?.startsWith('computer_');
-    const timer=setTimeout(()=>ctrl.abort(),5000);
+    const timer=setTimeout(()=>ctrl.abort(),change?.action==='computer_bench_share'?11000:5000);
     const headers={'X-Lanya-Panel':'operator'};
     if(write){
       busy=true;
@@ -3366,9 +3775,10 @@ const loadLeisure = (() => {
       const data=await res.json(); if(seq!==sequence) return;
       if(!res.ok||!data.ok||data.leisure?.schema!=='dsh-leisure/v1'||!data.proof) throw new Error(data.code||'unavailable');
       proof=data.proof; revision=data.leisure.revision;
-      const {computer:kit,...leisure}=data.leisure;
+      const {computer:kit,checks:results,persona_link:peer,...leisure}=data.leisure;
       const next=JSON.stringify(kit??null);
       if(kitSeen!==next){kitView(kit);kitSeen=next;}
+      checks.view(results,kit);peerView(peer,kit);
       watchKit(kit);
       if(currentPage==='activity'||(write&&!computer)){
         const key=JSON.stringify(leisure);
@@ -3389,11 +3799,12 @@ const loadLeisure = (() => {
       seen='';kitSeen=undefined;
       noteRecord('/leisure','error');
       if(write){
+        if(change?.action?.startsWith('computer_bench'))checks.message(err.message);
         const kitErrors={node_not_found:'未找到标准目录中的 Node.js，请先安装 Node.js。',computer_busy:'已有操作在处理，请稍后重试。',computer_disabled:'请先启用电脑工具。',no_result:'结果目录不可用，请核对本机文件。',install_required:'请先完成安装或校验。'};
         tell(computer,errors[err.message]||kitErrors[err.message]||'当前状态未确认，请刷新后核对。');
         setTimeout(()=>load(),100);
       }else{
-        recentExploration=[];showPlanProgress();kitView(null);
+        recentExploration=[];showPlanProgress();kitView(null);checks.view(null);peerView(null);
         $('expHistory').replaceChildren();$('expReviews').replaceChildren();$('expStop').replaceChildren();
         $('expDevices').replaceChildren();$('expHandoff').hidden=true;
         setText('expState','无法核对本机状态，画板可直接在窗口中收回。');

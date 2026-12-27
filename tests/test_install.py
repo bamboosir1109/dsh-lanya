@@ -49,6 +49,8 @@ class InstallTests(unittest.TestCase):
                          "panel_activity.py", "activity_journal.py", "life_executor.py", "life_android.py",
                          "life_state.py", "life_brief.py", "life_browser.py", "life_surface.py", "life_board.py", "life_guard.py",
                          "computer_display.py", "computer_draft.py", "computer_window.py", "computer_navigation.py", "computer_sky.py", "computer_sky.mjs",
+                         "computer_bench.py", "computer_controls.py", "computer_probes.py",
+                         "persona_bridge.py", "persona_runtime.mjs", "persona_service.py",
                          "life_reader.py", "life_desktop.py", "life_panel.py"):
             self.assertTrue((runtime / relative).is_file(), relative)
         for name in ("lanya-panel.html", "theme-light.css", "phone.html"):

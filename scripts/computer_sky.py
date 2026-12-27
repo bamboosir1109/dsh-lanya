@@ -1,5 +1,7 @@
 """Local adapter boundary. No shell, free coordinates, clipboard or injected keys."""
+from collections import OrderedDict
 import ctypes
+import hashlib
 from ctypes import wintypes
 import json
 import os
@@ -13,7 +15,7 @@ import time
 
 from computer_runtime import PINNED, checked, folder, locked, mkdir, require, runtime, save, load, state
 from life_state import LifeError, key, need, ordinary
-from computer_window import NAVIGATION, application, temporary
+from computer_window import NAVIGATION, application, calculator_frame, temporary
 
 OFFICE = {"word": "WINWORD.EXE", "excel": "EXCEL.EXE"}
 BUTTONS = {
@@ -42,7 +44,7 @@ def child_env():
         "commonprogramw6432","comspec","username","userdomain","homedrive","homepath","os","processor_architecture"}}
 
 
-def process(args, request, check, timeout, *, commit=None):
+def process(args, request, check, timeout, *, commit=None, cleanup_timeout=2):
     """Line protocol with live revocation while a bounded helper is working."""
     check()
     stream = Queue(maxsize=16)
@@ -89,17 +91,42 @@ def process(args, request, check, timeout, *, commit=None):
         finally:
             child.stdin.close()
             try:
-                child.wait(timeout=2)
+                child.wait(timeout=cleanup_timeout)
             except subprocess.TimeoutExpired:
                 child.kill()
 
 
-def sky(root, action, check, **kw):
+# Only geometry is pure. Never cache a foreground window, grant, view, label
+# or input. Every use still validates the component pins and current lease.
+_GEOMETRY = OrderedDict()
+_GEOMETRY_LOCK = threading.Lock()
+
+
+def sky(root, action, check, *, map_binding=None, **kw):
     hashes = {k: PINNED[k][1] for k in ("windows.js", "map.js", "windows-apps.js")}
     for name, digest in hashes.items():
         checked(root / name, digest=digest)
-    return process([node(), Path(__file__).with_suffix(".mjs")],
-                   dict(root=str(root), hashes=hashes, action=action, **kw), check, 24)
+    args = [node(), Path(__file__).with_suffix(".mjs")]
+    request = dict(root=str(root), hashes=hashes, action=action, **kw)
+    if action != "map" or map_binding is None:
+        return process(args, request, check, 24)
+    check()
+    encoded = json.dumps([map_binding,request], allow_nan=False, separators=(",", ":")).encode()
+    index = hashlib.sha256(encoded).digest()
+    with _GEOMETRY_LOCK:
+        found = _GEOMETRY.get(index)
+        if found is not None:
+            _GEOMETRY.move_to_end(index)
+    if found is None:
+        result = process(args, request, check, 24)
+        found = tuple(tuple(point) for point in result["points"])
+        check()
+        with _GEOMETRY_LOCK:
+            _GEOMETRY[index] = found
+            if len(_GEOMETRY) > 16:
+                _GEOMETRY.popitem(last=False)
+    check()
+    return {"points":[list(point) for point in found]}
 
 
 class SurfaceMap:
@@ -128,7 +155,8 @@ class SurfaceMap:
         def validate():
             lease.check()
             self.check(lease)
-        result = sky(runtime(lease.store), "map", validate, target=dict(size=size, boxes=self.boxes))
+        result = sky(runtime(lease.store), "map", validate, map_binding=self.identity,
+                     target=dict(size=size, boxes=self.boxes))
         validate()
         for index, x, y in result["points"]:
             need(all(type(n) is int for n in (index,x,y)) and 0 <= index < len(boxes)
@@ -188,7 +216,11 @@ def foreground():
         buf, n = ctypes.create_unicode_buffer(4096), wintypes.DWORD(4096)
         need(kernel.QueryFullProcessImageNameW(wintypes.HANDLE(proc), 0, buf, ctypes.byref(n)), "window_unavailable")
         need(user.GetLastInputInfo(ctypes.byref(last)) and handle == user.GetForegroundWindow(), "window_changed")
-        return dict(hwnd=handle, pid=pid.value, exe=buf.value, last=last.time)
+        identity = dict(hwnd=handle, pid=pid.value, exe=buf.value, last=last.time)
+        child = calculator_frame(user, kernel, identity)
+        if child:
+            identity["calculator"] = child
+        return identity
     finally:
         kernel.CloseHandle(wintypes.HANDLE(proc))
 
@@ -200,7 +232,7 @@ def lend(store, app, revision, *, current=foreground, delay=6, readout=False):
     base = folder(store)
     nonce = os.urandom(16).hex()
     record = base / "window.json"
-    with locked(base, "control"):
+    with locked(base, "foreground"), locked(base, "control"):
         require(store, revision)
         start = dict(nonce=nonce, app=app, revision=revision, status="selecting", expires=time.time()+delay+4,
                      readout=readout is True)
@@ -267,11 +299,13 @@ def reading(root, grant, guard):
         return
     helper = Path(__file__).with_name("computer_display.py")
     identity = {k:grant["identity"][k] for k in ("hwnd", "pid", "last")}
+    if grant["app"] == "calculator" and "calculator" in grant["identity"]:
+        identity["calculator"] = grant["identity"]["calculator"]
     guard()
     try:
         ordinary(helper)
         return process([sys.executable, "-I", "-S", "-B", helper],
-                       dict(root=str(root), identity=identity, app=grant["app"]), guard, 2.5)
+                       dict(root=str(root), identity=identity, app=grant["app"]), guard, 2.5 if grant["app"] == "calculator" else 4)
     except (OSError, LifeError, ValueError):
         return
     finally:
@@ -296,7 +330,31 @@ def navigate(root, grant, target, guard):
                    app=app,control=match[0]),guard,5)
 
 
+def native(root, grant, guard, target=None, *, test_empty=False):
+    helper = Path(__file__).with_name("computer_controls.py")
+    ordinary(helper)
+    return process([sys.executable, "-I", "-S", "-B", helper],
+                   dict(root=str(root), app=grant["app"], identity=grant["identity"], readout=grant.get("readout") is True,
+                        action="press" if target else "observe", target=target, test_empty=test_empty),
+                   guard, 7 if grant["app"] == "calculator" else 14)
+
+
+def needs_zoom(app, view):
+    if app not in OFFICE:
+        return False
+    if view.get("truncated"):
+        return True
+    names = [c["name"].lower() for c in view["controls"] if c["role"] == "button"]
+    return (not any(re.fullmatch(BUTTONS[app], label, re.I) for label in names) or
+            any(names.count(label) > 1 for label in ("放大", "缩小", "zoom in", "zoom out")))
+
+
 def operate(store, revision, action, button, check, *, app=None, job=None, proof=None, text=None):
+    with locked(folder(store), "foreground"):
+        return _operate(store, revision, action, button, check, app=app, job=job, proof=proof, text=text)
+
+
+def _operate(store, revision, action, button, check, *, app, job, proof, text):
     grant = handoff(store, revision)
     if proof is not None:
         grant = temporary(store,revision,foreground,grant,action,job,proof,text,check)
@@ -310,9 +368,19 @@ def operate(store, revision, action, button, check, *, app=None, job=None, proof
         need(handoff(store, revision) == grant, "handoff_ended")
     directory = mkdir(folder(store) / "views")
     file = directory / (grant["nonce"] + ".json")
-    def observe():
+    framed = actual == "calculator" and "calculator" in grant.get("identity", {})
+
+    def observe(frame=None):
         guard()
-        view = sky(runtime(store), "observe", guard)["view"]
+        if frame is None:
+            frame = (native(runtime(store), grant, guard) if framed
+                     else sky(runtime(store), "observe", guard))
+        if needs_zoom(actual, frame["view"]):
+            # Discard every row in an incomplete or ambiguous tree. An
+            # independent worker can still verify the specific +/- pair.
+            frame = native(runtime(store), grant, guard)
+        narrow = actual in OFFICE and frame.get("zoom") is True
+        view = frame["view"]
         need(not view.get("truncated"), "incomplete_controls")
         if actual in NAVIGATION:
             from computer_navigation import candidates
@@ -321,13 +389,14 @@ def operate(store, revision, action, button, check, *, app=None, job=None, proof
         else:
             rows = [c for c in view["controls"] if c["role"]=="button" and
                     re.fullmatch(BUTTONS[actual],c["name"],re.I)]
-            value = reading(runtime(store), grant, guard)
+            value = (frame.get("reading") if grant.get("readout") is True else None) if framed or narrow else reading(
+                runtime(store), grant, guard)
         # The same window can expose the same button after a click. An earlier
         # reference must not authorize it again, even for an identical snapshot.
         generation = os.urandom(16).hex()
         controls = {key(grant["nonce"], generation, view["window"], c): c for c in rows}
         guard()
-        save(file, dict(window=view["window"], controls=controls))
+        save(file, dict(window=view["window"], controls=controls, zoom=narrow))
         result = dict(application=grant["app"], buttons=[dict(id=i, name=c["name"]) for i,c in controls.items()])
         if value:
             result["reading"] = value
@@ -349,18 +418,26 @@ def operate(store, revision, action, button, check, *, app=None, job=None, proof
         need(not marker.exists(),"handoff_ended")
         save(marker,{"used":True})
     try:
-        result = (navigate(runtime(store),grant,target,guard) if actual in NAVIGATION
-                  else sky(runtime(store), "press", guard, target=target))
+        if actual in NAVIGATION:
+            result = navigate(runtime(store), grant, target, guard)
+        elif framed or (actual in OFFICE and view.get("zoom") is True):
+            result = native(runtime(store), grant, guard, target)
+        else:
+            result = sky(runtime(store), "press", guard, target=target)
     except Exception as exc:
         raise LifeError("press_unconfirmed_no_retry") from exc
     if actual in NAVIGATION and result.get("pressed") is False and result.get("unavailable") is True:
         raise LifeError("navigation_unavailable")
+    if (framed or actual in OFFICE) and result.get("pressed") is False and result.get("unavailable") is True:
+        raise LifeError("observe_again")
     need(result.get("pressed") is True, "press_unconfirmed_no_retry")
     # An Invoke receipt never proves a document changed. Give the model the
     # new UI, never repeat Invoke if looking at the result fails.
     completed = dict(application=grant["app"], invoked=target["control"]["name"])
     try:
-        refreshed = observe()
+        if "after" in result and not result["after"]:
+            return dict(completed, observe_again=True)
+        refreshed = observe(result.get("after"))
     except Exception:
         return dict(completed, observe_again=True)
     return dict(refreshed, invoked=completed["invoked"], observed_after=True)

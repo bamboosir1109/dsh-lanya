@@ -19,7 +19,10 @@ def verify(root, directory, app, check, *, fit=False):
     digest = sha(checked(target))
     request = dict(root=str(root), directory=str(directory), binary=str(binary),
                    app=app, digest=digest, fit=bool(fit))
-    result = process([sys.executable, "-I", "-B", Path(__file__)], request, check, 45)
+    # Let an in-flight COM call unwind and close its own hidden instance on
+    # cancellation. The next confirmation will see EOF and refuse further work.
+    result = process([sys.executable, "-I", "-S", "-B", Path(__file__)], request, check, 45,
+                     cleanup_timeout=16)
     checked(target, digest=digest)
     if app == "word":
         raw = checked(directory / "report.pdf")
@@ -28,10 +31,16 @@ def verify(root, directory, app, check, *, fit=False):
     return result
 
 
+def permission():
+    print('{"guard":true}', flush=True)
+    need(sys.stdin.buffer.readline(32) == b"continue\n", "computer_stopped")
+
+
 def calculate(app, docs, source, fit):
     app.EnableEvents = False
     book = docs.Open(str(source), 0, True)
     try:
+        permission()
         sheet = book.Worksheets.Item(1)
         area = sheet.UsedRange
         n = int(area.Rows.Count)
@@ -55,6 +64,7 @@ def publish(docs, source):
     try:
         pages = int(doc.ComputeStatistics(2))
         # Disable opening the PDF and exporting personal document properties.
+        permission()
         doc.ExportAsFixedFormat(str(target), 17, False, 0, 0, 1, 1, 0, False, False)
         return dict(pages=pages)
     finally:
@@ -69,6 +79,7 @@ def office(req):
     excel = req["app"] == "excel"
     source = directory / ("table.xlsx" if excel else "report.docx")
     checked(source, digest=req["digest"])
+    permission()
     app = CreateObject("Excel.Application" if excel else "Word.Application", dynamic=True)
     docs = app.Workbooks if excel else app.Documents
     # Never attach to a document the user is working on, or quit their instance.
@@ -78,6 +89,7 @@ def office(req):
         app.AutomationSecurity = 3
         app.DisplayAlerts = 0
         checked(source, digest=req["digest"])
+        permission()
         if excel:
             return calculate(app, docs, source, req["fit"])
         return publish(docs, source)

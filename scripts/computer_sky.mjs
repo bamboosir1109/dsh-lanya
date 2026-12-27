@@ -78,9 +78,13 @@ async function main({root, hashes, action, app, target}) {
     return {binary};
   }
   if (!['observe','press'].includes(action) || !await ask()) throw Error();
-  const adapter = load('./windows.js').createAdapter(undefined, {timeout: 9500});
+  const windows = load('./windows.js');
+  // Reuse a read-only worker within one click, never across grants. The
+  // actual invocation still uses OpenSky's independent point-bound check.
+  const names = action === 'press' ? windows.createKeys(undefined, 12000) : undefined;
+  const adapter = windows.createAdapter(undefined, {timeout: 9500, names});
   try {
-    const view = await adapter.snapshot({named: true});
+    const view = await adapter.snapshot({named: true, signal: AbortSignal.timeout(9500)});
     if (!view || !await ask()) throw Error();
     if (action === 'observe') return {view};
     if (view.truncated || target.window !== view.window ||
@@ -88,7 +92,15 @@ async function main({root, hashes, action, app, target}) {
       return {pressed: false};
     // OpenSky performs a point-bound re-read and asks for one last grant before Invoke.
     const value = await adapter.press({...target, check: ask});
-    return {pressed: value === true};
+    if (value !== true) return {pressed: false};
+    try {
+      if (await ask()) {
+        const fresh = await adapter.snapshot({named: true, signal: AbortSignal.timeout(4800)});
+        if (fresh && !fresh.truncated && fresh.window === view.window && await ask())
+          return {pressed: true, after: {view: fresh}};
+      }
+    } catch { /* The button has already been invoked. Do not retry it. */ }
+    return {pressed: true, after: null};
   } finally {
     adapter.close();
   }
