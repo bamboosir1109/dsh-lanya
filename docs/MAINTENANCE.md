@@ -1,5 +1,36 @@
 # 维护与发布
 
+## 同步到 main
+
+`main` 是仓库首页、安装示例与 GitHub Pages 的共同来源。每批已验收的改动都在这里交付，文档和图片也要更新版本。预览分支可以保留开发历史，不能代替主分支交付。以下工具位于 Git 源码的 `tools/`，不随运行包分发。
+
+1. 取回远端最新提交，在本地 `main` 整合并复测。对齐 `package.json`、README、CHANGELOG、开发日志和 `docs/index.html`。检查仓库作者和提交者邮箱是否使用 GitHub 提供的隐私地址。
+2. 按[提交与隐私](#提交与隐私)检查新增内容和打包清单。只提交审核过的文件。检查截图、历史差异和提交说明，确保其中没有私有内容。
+3. 在干净的 `main` 运行下方预检。它会读取远端，检查快进关系、版本、邮箱、历史新增文本和打包范围。核对输出的完整提交 ID，再执行发布。
+
+```powershell
+python -B tools/publish_main.py
+$reviewed = git rev-parse HEAD
+python -B tools/publish_main.py --publish $reviewed
+```
+
+需要同时更新一个已有预览分支时，两条 Python 命令都加 `--also BRANCH`，将 `BRANCH` 换成分支名。该分支必须包含待发的主分支提交，且文件树相同。工具先试跑并核对写入端识别的分支，只接受快进或已同步状态，再请求原子推送并逐项读回。工具不强推、不拉取或自动解冲突，不创建标签。网络异常后先读回远端，不重复写入。
+
+4. 在 GitHub 核对默认分支、提交 ID、版本和 README。改动展示页时，还要确认 Pages 从 `main /docs` 构建到同一提交，打开[线上页面](https://bamboosir1109.github.io/dsh-lanya/)验证资源与交互。若有相关 PR，同步说明与实际验收范围。
+
+### 更新演示素材
+
+在装有 Python Playwright 和 Chromium 的环境中执行。脚本用独立浏览器读取仓库内的演示页面，拦截外部请求。它会重建两种尺寸的昼夜封面、分享图和五张示例截图。提交前仍需目视检查。
+
+```powershell
+python -B tools/render_readme.py
+python -B -m unittest discover -s tools -p "test_*.py"
+```
+
+## v1.4.0-dev.347 升级范围
+
+从 dev.346 更新时只需同步仓库，QQ、本机服务和 Persona 都可以保持运行。若从更早的主分支跨版本升级，先按[安全升级](#安全升级)备份工作区、插件原件与设置，再按[安装说明](INSTALL.md)逐项核对外部组件。需要电脑操作验证或只读摘要时，分别查看[电脑工具](COMPUTER.md#操作验证)和 [Persona](PERSONA.md)。下方按版本保留的局部升级步骤仅适用于各自标注的起始版本。
+
 ## v1.4.0-dev.338 截图追问校验
 
 从 dev.337 升级时备份并重新打包 OneBot 适配器，配套更新 `computer-tool.js` 与 `onebot-policy-adapter.js`。等待任务空闲再重载 DSH。核对已加载的适配器、当前账号、两个面板的截图设置和窗口状态。无需重新安装组件、切换账号或重设已选权限。
@@ -725,11 +756,11 @@ python -B scripts/privacy-scan.py
 
 `package.json` 的入口是 `plugin/lib/index.js`，bundle patch 是根目录 `cordis.patch.yml`。打包白名单包括后台程序、前端、提示词、默认配置和公开说明，不包含历史完整 profile 示例。用 `npm pack --dry-run --ignore-scripts` 检查最终清单，不要仅检查 Git 中的目录是否存在。
 
-每次开发更新都先对齐版本与日志，通过适当检查和隐私审阅后提交、推送开发分支，读回远端 commit 并同步现有 PR。版本号和推送不等于生产重载或正式发布；仅更新版本与文档无需重启业务服务。
+每次开发更新按[同步到 main](#同步到-main)交付并回读。更新版本与文档无需重启业务服务。
 
 正式发布另需对齐 `package.json` 版本、CHANGELOG、Git tag 和 GitHub Release。未完成正式验收时保留 `-dev.N` 开发版本，不为已推送源码伪造稳定版、tag 或 Release 状态。
 
-发布流程：审核差异与隐私 → 离线检查 → 隔离安装/界面验证 → 确定版本与说明 → 创建对应提交和 tag → 推送 → 创建 Release → 用 GitHub API 或网页核对 commit、tag 和 Release。推送、发布和生产部署是独立动作，执行前要有对应授权。
+正式发布前审核差异与隐私，完成离线检查、隔离安装和界面验证。核实主分支提交、正式版本和说明后再创建对应 tag 与 Release，并用 GitHub API 或网页回读核对。源码推送、正式发布和生产部署分别授权。
 
 2026-10-27 的公开状态核对曾发现：源码包版本为 1.3.7，最新 tag/Release 为 v1.3.6。这是一次历史检查结果，发布前应重新核对 [GitHub Releases](https://github.com/bamboosir1109/dsh-lanya/releases)；不要因为本地版本号较新就直接补发未经验证的版本。
 

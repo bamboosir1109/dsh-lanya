@@ -1,7 +1,7 @@
 {
   "name": "dsh-lanya",
-  "version": "1.4.0-dev.346",
-  "description": "Modular QQ character integration kit for DSH: NapCatQQ/SnowLuma, Bilibili, GPT-SoVITS voice, revisable memory and autonomy. Companion services required.",
+  "version": "1.4.0-dev.347",
+  "description": "A modular QQ character kit for DeepSeek Harness with NapCatQQ or SnowLuma, revisable memory, Bilibili, GPT-SoVITS, Android and desktop tools. Companion services required.",
   "type": "module",
   "main": "plugin/lib/index.js",
   "exports": {
@@ -116,6 +116,7 @@
     "llm-agent",
     "digital-life",
     "control-panel",
+    "computer-use",
     "gpt-sovits",
     "memory",
     "autonomy",

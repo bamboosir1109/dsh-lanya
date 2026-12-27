@@ -1,6 +1,8 @@
 # 安装与升级
 
-开发预览 v1.4.0-dev.338 支持在主 QQ 私聊里接着截图聊，也支持本人临时交出指定窗口。从 dev.337 升级只需更新 OneBot 适配器，更早版本需要同步面板和电脑任务脚本，详见[维护说明](MAINTENANCE.md)。已安装的组件和任务结果可以保留。首次使用请在[电脑工具](COMPUTER.md)页点击「一键安装」。[主屏截图](COMPUTER.md#主屏截图)需要带 Tk 的 Python。主屏截图、模型看图与私聊交接默认关闭，按需要分别开启。
+从 `main` 获取[当前开发预览](../package.json)。已有部署先看[维护说明](MAINTENANCE.md)，保留自己的身份、配置和任务记录。首次安装可以先接通 QQ，再按需要添加[电脑工具](COMPUTER.md)和 [Persona 只读报告](PERSONA.md)。
+
+要启用本机操作，在「电脑工具」页点击「一键安装」，按需选择[操作验证](COMPUTER.md#操作验证)项目。[主屏截图](COMPUTER.md#主屏截图)需要带 Tk 的 Python。主屏截图、模型看图与私聊交接默认关闭，按需要分别开启。
 
 本文面向独立安装。所有示例均使用示例目录和占位符；现有安装先确认自己的运行工作区，再操作。
 
@@ -28,7 +30,7 @@
 ```powershell
 $workspace = Join-Path $env:USERPROFILE 'qq-character-work'
 $repo = Join-Path $workspace 'dsh-lanya'
-git clone https://github.com/bamboosir1109/dsh-lanya.git $repo
+git clone --branch main https://github.com/bamboosir1109/dsh-lanya.git $repo
 Set-Location -LiteralPath $repo
 .\install.ps1 -Target $workspace -DataDir 'character' -WhatIf
 .\install.ps1 -Target $workspace -DataDir 'character'

@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 454" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">岚娅的书桌</title>
+  <desc id="desc">岚娅戴着薄荷色耳机坐在电脑前。窗外飞过一架纸飞机，桌上还有书、热茶和一盆绿植。</desc>
+  <style>
+    .sky-top{stop-color:#9bdcd9}.sky-end{stop-color:#fff4d9}.rim{stroke:#fffdf8}.haze{fill:#fff}.night{display:none}
+    .dots{stroke:#398b91}.far{fill:#98ccc3}.near{fill:#68b0ad}.line{stroke:#344864;stroke-linecap:round;stroke-linejoin:round}
+    @media(prefers-color-scheme:dark){
+      .sky-top{stop-color:#293859}.sky-end{stop-color:#747ca7}.rim{stroke:#455a76}.haze{fill:#c9c9eb}
+      .night{display:inline}.day{display:none}.dots{stroke:#8fdad3}.far{fill:#425f81}.near{fill:#2f4c65}
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop class="sky-top"/><stop offset="1" class="sky-end"/></linearGradient>
+    <linearGradient id="hair" x2=".2" y2="1"><stop stop-color="#a8b8ef"/><stop offset=".55" stop-color="#809cd8"/><stop offset="1" stop-color="#5776ad"/></linearGradient>
+    <linearGradient id="skin" x2="0" y2="1"><stop stop-color="#ffd6c0"/><stop offset="1" stop-color="#ffebd8"/></linearGradient>
+    <linearGradient id="iris" x2=".12" y2="1"><stop stop-color="#2e405f"/><stop offset=".62" stop-color="#38668f"/><stop offset="1" stop-color="#6ecac7"/></linearGradient>
+    <linearGradient id="lid" x1=".1" x2=".8" y2="1"><stop stop-color="#eff7ff"/><stop offset="1" stop-color="#bdd2ea"/></linearGradient>
+    <linearGradient id="fabric" x1=".5" x2=".7" y2="1"><stop stop-color="#a1ded6"/><stop offset="1" stop-color="#52aaa8"/></linearGradient>
+    <clipPath id="window"><path d="M105 394V229a210 210 0 0 1 420 0v165Z"/></clipPath>
+    <path id="glint" d="M0-13C1-4 4-1 12 0 4 1 1 5 0 13-1 5-4 1-12 0-4-1-1-4 0-13Z"/>
+    <g id="eye">
+      <ellipse rx="16" ry="22" fill="#fffaf7"/>
+      <ellipse cy="-1" rx="13.8" ry="20" fill="url(#iris)" stroke="#36496b" stroke-width="2.4"/>
+      <ellipse cy="-4" rx="7" ry="12" fill="#243858"/>
+      <path d="M-19-13Q-5-31 17-14" stroke="#30405c" stroke-width="5.5" stroke-linecap="round"/>
+      <path d="M-8 12Q0 18 8 11" stroke="#b0f7de" stroke-width="2.7" stroke-linecap="round"/>
+      <circle cx="-5.6" cy="-9.5" r="5.8" fill="white"/><circle cx="6.8" cy="1" r="2.7" fill="white"/>
+    </g>
+    <g id="cup" class="line" stroke-width="3.2">
+      <rect x="17" y="12" width="27" height="29" rx="12" fill="#ffe3ae"/>
+      <rect x="22" y="19" width="15" height="15" rx="6" fill="#d2ede3"/>
+      <path d="M-31 4V37Q-31 51-17 51H14Q28 51 28 36V4Z" fill="#ffcf89"/>
+      <path d="M-27 9V37Q-27 47-17 47H0" stroke="#ffebb9" stroke-width="5"/>
+      <ellipse cx="-1.5" cy="4" rx="29.5" ry="6" fill="#fff3ce"/>
+      <ellipse cx="-1.5" cy="5" rx="22" ry="3.2" fill="#946254" stroke="none"/>
+      <path d="M-12 26q4 5 8 0m6 0q4 5 8 0" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <!-- A single arched window, with a different sky in dark mode. -->
+  <g clip-path="url(#window)">
+    <path d="M103 15H528V397H103Z" fill="url(#sky)"/>
+    <g class="day">
+      <circle cx="441" cy="127" r="63" fill="#ffeab9" opacity=".48"/>
+      <circle cx="441" cy="127" r="47" fill="#ffe2a0"/><circle cx="441" cy="127" r="39" fill="#ffefbb"/>
+    </g>
+    <g fill="#fff3ce" class="night">
+      <path d="M447 81a46 46 0 1 0 38 69 43 43 0 0 1-38-69Z"/>
+      <use href="#glint" transform="translate(362 50) scale(.6)"/><use href="#glint" transform="translate(189 117) scale(.5)"/>
+      <path stroke="#fff" stroke-width="4" stroke-linecap="round" d="M207 93h.1m48-27h.1m63-21h.1m58 32h.1m80 28h.1m25 33h.1"/>
+    </g>
+    <path class="haze" opacity=".75" d="M70 210q12-39 55-32 17-40 59-27 35 6 47 59ZM410 181q27-26 49-15 40-38 75 4l10 11Z"/>
+    <path class="haze" opacity=".56" d="M378 245q20-18 44-16 32-41 70-5 26-8 62 21ZM95 265q6-25 26-24 13-26 48-12 13 5 20 36Z"/>
+    <path class="far" d="M88 279q44-31 88-17 135 43 219 27 80-36 139-30V408H88Z"/>
+    <path class="near" d="M87 302q60 3 119 44l149 8q113-62 193-69v125H88Z"/>
+    <path class="rim" stroke-width="6" opacity=".72" d="M98 222H530M207 39V413M427 39V414"/>
+    <path class="rim" stroke-width="14" d="M105 394V229a210 210 0 0 1 420 0v165"/>
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path class="dots" d="M32 248c58-5 92-66 60-79-31-12-25 43 15 18 25-15 37-51 65-78" stroke-width="2.6" stroke-dasharray="4 8"/>
+    <g class="line" stroke-width="3.2" transform="rotate(-9 151 103)">
+      <path d="m80 87 130-34-61 93-14-35-55-24Z" fill="#fffdf1"/>
+      <path d="m135 111 75-58-92 48-8 33Z" fill="#89cbc8"/>
+      <path d="m110 134 8-33 92-48" stroke-width="2.6"/>
+    </g>
+    <g transform="translate(526 130) rotate(9)" class="line" stroke-width="3.4">
+      <path d="M-32-32H26Q51-32 51-8V8Q51 31 27 31H-8L-29 45V31Q-52 31-52 9V-9Q-52-32-32-32Z" fill="#fffdf6"/>
+      <path d="M-26-1h.1m25 0h.1m25 0h.1" stroke="#268d90" stroke-width="11"/>
+    </g>
+    <use href="#glint" transform="translate(74 141) scale(.72)" fill="#edac57"/>
+    <use href="#glint" transform="translate(522 211) scale(1.05)" fill="#edac57"/>
+    <use href="#glint" transform="translate(550 193) scale(.5)" fill="#edac57"/>
+    <use href="#glint" transform="translate(212 37) scale(.8)" fill="#5cb5b2"/>
+    <use href="#glint" transform="translate(462 51) scale(1.2)" fill="#87c7c3"/>
+    <path d="M140 278q14-4 19-19m-24 0q12-5 14-14" stroke="#fffbec" stroke-width="4"/>
+    <!-- The speaker from the short film, with the same star pin and mint headphones. -->
+    <g class="line" stroke-width="4">
+      <path d="M174 365q2-54 52-68l50-18h82l66 22q33 9 41 67l-16 27H191Z" fill="url(#fabric)"/>
+      <path d="M207 339q-39-43 9-57 55-18 93 11 82-31 104-8 26 24-10 51Z" fill="#daeee8"/>
+      <path d="M270 272q-2 38 44 55 42-11 53-55Z" fill="#ffd3ba"/>
+      <path d="M262 289q3 22 49 40m63-40q-19 26-62 40" stroke="#fdf9eb" stroke-width="11"/>
+    </g>
+    <g transform="rotate(-5 307 199)">
+      <g class="line" stroke-width="4.4">
+        <path d="M205 261q-32-40-12-104 18-62 104-72 91-6 126 62 24 53 3 103l7 27-17-4q0 25-16 36l-24-24-17 14H242l-18 12q-21-16-20-35l-16 3Z" fill="#536c9d"/>
+        <path d="M208 214q-3-110 101-109 102 0 101 114-2 74-100 78-98-4-102-83Z" fill="url(#skin)"/>
+      </g>
+      <ellipse cx="239" cy="247" rx="20" ry="10" fill="#f8ac9b" opacity=".75"/>
+      <ellipse cx="374" cy="247" rx="20" ry="10" fill="#f8ac9b" opacity=".75"/>
+      <path d="m233 243-3 6m12-6-3 6m126-6-3 6m12-6-3 6" stroke="#df887f" stroke-width="2"/>
+      <use href="#eye" x="260" y="220"/><use href="#eye" x="354" y="220"/>
+      <path d="M240 208q-6 1-9-3m141 3q6 1 9-3" stroke="#30405c" stroke-width="3.5"/>
+      <path d="M245 186q8-6 20-4m81-2q10-3 21 4" stroke="#7e6075" stroke-width="3.7"/>
+      <path d="M295 254q11 6 25-1c-2 21-23 19-25 1Z" fill="#e38782" stroke="#954f57" stroke-width="3"/>
+      <path d="M244 148q14 37-9 67l5-27 21 1 35-18-7 24q29 1 53-31 10 31 44 34l9 41 10-65-73-53-66 8Z" fill="#eca795" opacity=".32"/>
+      <g class="line" stroke-width="4.1">
+        <path d="M203 236q-29-29-6-91 24-65 99-68 7-22 37-23-23 14-19 24 16-25 42-13-17 1-22 16 71 11 92 78 11 55-14 86l-3 27-13-10-3 19q-17-13-12-57 2-22-9-57l-9 19q-22-7-32-34-4 24-49 35l9-29q-19 24-46 29l-4-20q-13 32-9 58 3 35-8 57l-9-10-8 7Z" fill="url(#hair)"/>
+        <path d="M199 183q5-98 109-102 87 1 110 98" stroke="#344864" stroke-width="19"/>
+        <path d="M199 183q5-98 109-102 87 1 110 98" stroke="#9ee2d7" stroke-width="11"/>
+        <path d="M212 136q28-53 94-56 58-1 90 40" stroke="#e0fff1" stroke-width="3.7"/>
+        <rect x="177" y="182" width="38" height="75" rx="18" fill="#57acae" transform="rotate(-8 196 220)"/>
+        <rect x="194" y="177" width="24" height="83" rx="12" fill="#afe5d8" transform="rotate(-8 205 218)"/>
+        <rect x="400" y="177" width="38" height="75" rx="18" fill="#57acae" transform="rotate(8 419 215)"/>
+        <rect x="396" y="174" width="24" height="83" rx="12" fill="#afe5d8" transform="rotate(8 408 215)"/>
+        <path d="M203 192l3 24m205-27-4 26" stroke-width="5" stroke="#effff2"/>
+      </g>
+      <path d="M244 145q14-18 38-23m11-2 6-1m49 0q14 4 21 11" stroke-width="9" stroke="#d2d9fb" opacity=".87"/>
+      <path d="M253 153q9-7 15-8m44-14q-1 23-14 36m79-20q15 21 14 44" stroke-width="3.2" stroke="#d5ddf9" opacity=".86"/>
+      <path d="m384 130 6 15 17 2-13 11 3 16-14-8-15 8 3-17-12-11 17-2Z" fill="#ffda80" stroke="#554f6a" stroke-width="3.4"/>
+      <path d="m377 150 6-1 2-4" stroke="#fff4c9" stroke-width="4"/>
+    </g>
+    <!-- Desk, books, a tea break, and a paper plane on the laptop. -->
+    <ellipse cx="317" cy="410" rx="269" ry="20" fill="#3e6d87" opacity=".13"/>
+    <g class="line" stroke-width="3.6">
+      <rect x="48" y="391" width="525" height="17" rx="8.5" fill="#eab284"/>
+      <path d="M61 396h262m157 0h56" stroke="#ffe6bd" stroke-width="4"/>
+      <rect x="72" y="370" width="124" height="19" rx="5" fill="#8ba8d9"/>
+      <path d="M84 375H194V384H84Z" fill="#fff8dc" stroke="none"/>
+      <path d="M77 349h91q5 0 5 6v8q0 7-6 7H77c-4-5-4-16 0-21Z" fill="#efa8a0"/>
+      <path d="M80 355h74m-74 8h74" stroke="#ffebdb" stroke-width="5"/>
+      <path d="M89 355v19l7-5 7 5v-19" fill="#f7c257" stroke-width="2.4"/>
+    </g>
+    <use href="#cup" transform="translate(121 302) scale(.88)"/>
+    <path d="M115 287c-14-16 11-18-1-32m13 29c-6-8 6-9 0-18" stroke="#fffcf2" stroke-width="4.5"/>
+    <g class="line" stroke-width="3.4">
+      <path d="M487 337q-4-44 28-75m-25 71q-3-27-33-35m44 29q17-16 34-19" stroke="#367b74" stroke-width="4.5"/>
+      <path d="M492 302q0-48 36-51-1 35-36 51Z" fill="#85cbb3"/>
+      <path d="M485 322q-30 3-39-32 34-2 39 32Z" fill="#4b9f92"/>
+      <path d="M501 325q14-36 52-26-17 34-52 26Z" fill="#99d6b6"/>
+      <path d="m459 339 9 42q1 9 12 9h24q10 0 12-9l8-42" fill="#f19f85"/>
+      <rect x="454" y="330" width="76" height="15" rx="5" fill="#ffd3b0"/>
+      <path d="M478 355l4 22" stroke="#ffd7b9" stroke-width="6"/>
+    </g>
+    <g class="line" stroke-width="4">
+      <path d="M202 288h204q13 0 11 13l-16 77H216l-24-75q-5-15 10-15Z" fill="url(#lid)"/>
+      <path d="M200 302q-3-7 6-7h193" stroke="#fff" stroke-width="4"/>
+      <path d="m211 378 193-1 27 2q5 0 2 6t-14 6H202q-12 0-16-9l-1-4Z" fill="#a5bad3"/>
+      <path d="M278 380h58" stroke="#d8e8f4" stroke-width="4"/>
+      <path d="m285 329 43-14-16 32-9-10-7 5 1-9Z" stroke="#4b8397" fill="#f5fff9" stroke-width="2.6"/>
+      <path d="m297 333 28-16-22 20" stroke="#4b8397" stroke-width="2.2"/>
+    </g>
+  </g>
+</svg>

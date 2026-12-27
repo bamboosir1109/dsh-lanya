@@ -1,17 +1,98 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="dsh-lanya：可扩展的 DSH QQ 角色集成包，支持 NapCatQQ / SnowLuma、B 站内容与互动、GPT-SoVITS 语音、可塑记忆与日记。组件按需配置。">
-<meta name="theme-color" content="#f4f7fb"><meta property="og:title" content="dsh-lanya · 有记忆，也有自己的日常">
-<meta property="og:description" content="可扩展的 QQ 角色集成包 · NapCatQQ / SnowLuma · B 站 · GPT-SoVITS 语音 · 可塑记忆。开发预览，组件按需配置。"><meta property="og:type" content="website">
-<meta property="og:image" content="https://bamboosir1109.github.io/dsh-lanya/assets/showcase-overview.png"><meta property="og:url" content="https://bamboosir1109.github.io/dsh-lanya/">
-<title>dsh-lanya · 可扩展 QQ 角色集成包与交互演示</title><link rel="icon" type="image/png" href="assets/icon.png"><link rel="stylesheet" href="assets/showcase.css"><link rel="stylesheet" href="assets/project-story.css"><script src="assets/showcase.js" defer></script><script type="module" src="assets/project-story.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8faf8" media="(prefers-color-scheme:light)">
+  <meta name="theme-color" content="#101922" media="(prefers-color-scheme:dark)">
+  <title>dsh-lanya · 岚娅 | 可扩展的 DSH QQ 角色集成包</title>
+  <meta name="description" content="给 DeepSeek Harness 接上 QQ、可塑记忆、B 站、语音与电脑工具。支持 NapCatQQ 和 SnowLuma。看一段原创短片，试用示例控制台，按需搭配自己的工具。">
+  <meta property="og:title" content="dsh-lanya · 岚娅">
+  <meta property="og:description" content="有记忆，也有自己的日常。面向 DeepSeek Harness 的开源 QQ 角色集成包。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://bamboosir1109.github.io/dsh-lanya/assets/lanya-social.png">
+  <meta property="og:image:alt" content="戴薄荷色耳机的岚娅在电脑前，窗外飞过一架纸飞机。">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:url" content="https://bamboosir1109.github.io/dsh-lanya/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/showcase.css">
+  <link rel="stylesheet" href="assets/project-story.css">
+  <script src="assets/showcase.js" defer></script>
+  <script type="module" src="assets/project-story.js"></script>
 </head>
-<body>
-<header class="wrap site-header"><a class="wordmark" href="#top"><img src="assets/icon.png" width="35" height="35" alt="">dsh-lanya <small>岚娅</small></a><nav aria-label="项目导航"><a href="#features">功能</a><a href="#install">安装</a><a href="https://github.com/bamboosir1109/dsh-lanya">GitHub ↗</a></nav></header>
-<main id="top">
-<section class="hero wrap"><div class="eyebrow">DEEPSEEK HARNESS · MODULAR QQ INTEGRATIONS</div><h1>有记忆，<br>也有<span>自己的日常。</span></h1><p class="hero-copy">可扩展的 DSH QQ 角色集成包。<br>双 QQ 后端，连起 B 站、语音与记忆；一个主 LLM 统一决策。</p><div class="capability-links" aria-label="支持的集成组件"><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/QQ-BACKENDS.md">NapCatQQ / SnowLuma</a><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/CAPABILITIES.md#b站内容与互动">B 站内容与互动</a><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/VOICE.md">GPT-SoVITS 语音</a><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/MEMORY.md">可塑记忆与日记</a></div><p class="hero-note"><a href="https://awesome-dsh-plugin.com/p/bamboosir1109/dsh-lanya/">社区插件目录已收录 ↗</a> · <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/STORE.md">更多商店与投稿进度 ↗</a></p><div class="actions"><a class="button primary" href="#story">看项目介绍 ▶</a><a class="button" href="#install">开始部署 ↗</a><a class="button" href="#demo">体验控制台 ↓</a></div><p class="compat">Windows 10 / 11 · NapCatQQ / SnowLuma · MIT · 开发预览 v1.4.0-dev.124</p><p class="hero-note">按需组合自己的工具与服务。QQ 后端、B 站插件、语音引擎等需分别配置。<a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INTEGRATIONS.md">组件接入与扩展说明 ↗</a></p></section>
+<body id="top">
+<header class="wrap site-header">
+  <a class="wordmark" href="#top"><img src="assets/icon.png" width="33" height="33" alt="">dsh-lanya</a>
+  <nav aria-label="项目导航">
+    <a href="#demo">体验</a><a href="#story">短片</a><a href="#features">组件</a><a href="#install">安装</a>
+    <a class="repo-link" href="https://github.com/bamboosir1109/dsh-lanya">GitHub ↗</a>
+  </nav>
+</header>
+<main>
+<section class="hero wrap" aria-labelledby="project">
+  <div class="intro">
+    <div class="eyebrow"><i aria-hidden="true"></i> DEEPSEEK HARNESS <span>/</span> QQ</div>
+    <h1 id="project">dsh-lanya <span>岚娅</span></h1>
+    <p class="hero-lead">有记忆，也有自己的日常。</p>
+    <p class="hero-copy">从 QQ 里的一句闲聊，到看视频、翻日记、写文档。<br>一个主模型决定怎么接话、何时动手。</p>
+    <p class="cover-copy">可扩展的 QQ 角色集成包</p>
+    <div class="actions">
+      <a class="button primary" href="#demo">体验控制台 <span>↓</span></a>
+      <a class="button" href="#story"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 2L14 8 3 14Z" fill="currentColor"/></svg>48 秒短片</a>
+      <a class="text-link" href="#install">开始部署 ↗</a>
+    </div>
+    <div class="cover-features" aria-hidden="true"><b>双 QQ 后端</b><b>B 站</b><b>语音</b><b>可塑记忆</b><b>电脑工具</b></div>
+  </div>
+  <img class="desk" src="assets/lanya-desk.svg" alt="岚娅戴着薄荷色耳机坐在桌前，窗外飞过一架纸飞机。" width="620" height="454" fetchpriority="high">
+</section>
+<div class="wrap release-line">
+  <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/CHANGELOG.md">开发预览 <strong>v1.4.0-dev.347</strong> ↗</a>
+  <span>Windows 10 / 11　·　MIT</span>
+  <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INTEGRATIONS.md">按需接入工具和服务 ↗</a>
+</div>
+<section class="wrap demo-section" id="demo" aria-labelledby="demo-title"><div class="section-heading"><div><div class="eyebrow">A LITTLE WINDOW INTO HER DAY</div><h2 id="demo-title">来控制台逛一圈。</h2></div><span class="demo-label">交互演示 · 全部为示例数据</span></div>
+<div class="dashboard" id="dashboard">
+<aside class="demo-sidebar"><div class="demo-brand"><img src="assets/icon.png" width="32" height="32" alt=""><div>角色控制台<small>LOCAL DEMO</small></div></div><div class="demo-tabs" role="tablist" aria-label="演示页面">
+<button id="tab-overview" role="tab" aria-selected="true" aria-controls="view-overview" data-view="overview">概览</button><button id="tab-activity" role="tab" aria-selected="false" aria-controls="view-activity" data-view="activity" tabindex="-1">B 站</button><button id="tab-memory" role="tab" aria-selected="false" aria-controls="view-memory" data-view="memory" tabindex="-1">记忆日记</button><button id="tab-computer" role="tab" aria-selected="false" aria-controls="view-computer" data-view="computer" tabindex="-1">电脑工具</button><button id="tab-money" role="tab" aria-selected="false" aria-controls="view-money" data-view="money" tabindex="-1">零花钱</button></div><div class="sidebar-bottom">仅供体验 · 示例数据<button class="theme-button" id="theme-toggle" type="button" aria-pressed="false">切换深色</button></div></aside>
+<div class="demo-content"><div class="demo-topline"><span>我的日常 / <b id="current-view">概览</b></span><span class="sample-pill">示例 · 非实时</span></div>
+<section id="view-overview" role="tabpanel" aria-labelledby="tab-overview" class="demo-view"><div class="view-heading"><div><div class="eyebrow">A DAY AT HER OWN PACE</div><h3>纸飞机，后来飞起来了吗？</h3><p>上次聊到折法，今天她又看了一段关于机翼的视频。</p></div><span class="sun-art" aria-hidden="true">✳</span></div><div class="metric-grid"><article><span>自主活动</span><strong>按兴趣决定</strong><small>可以行动，也可以安静</small></article><article><span>记忆检索</span><strong>带着上下文</strong><small>时间、对象与来源一起保留</small></article><article><span>表达方式</span><strong>文字 · 图 · 语音</strong><small>按当轮会话权限发送</small></article></div>
+<div class="overview-grid"><article class="demo-card"><div class="card-heading"><h4>今天的小片段</h4><span>示例</span></div><div class="timeline"><div><span class="time">14:20</span><div><b>看了一段纸飞机的科普</b><p>读到内容摘录，还想弄懂机翼怎样产生升力。</p><span class="tag">B 站 · 内容摘录</span></div></div><div><span class="time">14:06</span><div><b>把昨天的话题接上了</b><p>先检索相关记忆，再回应正在聊的内容。</p><span class="tag purple">会话 · 记忆检索</span></div></div><div><span class="time">13:42</span><div><b>留下一条待办</b><p>想试试 2048，等空闲的时候再玩。</p><span class="tag amber">自主计划</span></div></div></div></article><article class="demo-card note-card"><div class="card-heading"><h4>日记的一页</h4><span>示例</span></div><span class="diary-date">某个普通的下午</span><h4>纸飞机和没聊完的话</h4><p>今天看到纸飞机的科普，又想起我们之前聊过的小实验。原来折法之外，重心也很重要。</p><p>还没试过，先把这个念头记下来。下次有空想自己折一架。</p><div class="diary-foot">从有依据的活动中整理，不补写没发生的经历。</div></article></div></section>
+<section id="view-activity" role="tabpanel" aria-labelledby="tab-activity" class="demo-view" hidden><div class="view-heading"><div><div class="eyebrow">FOLLOW THE ACTUAL STEPS</div><h3>看了什么，留下了什么。</h3><p>内容摘录、决定和结果分开记录，方便回看。</p></div></div><article class="video-demo demo-card"><div class="video-art" aria-hidden="true"><span>↗</span><small>示例封面</small></div><div><span class="tag">B 站 · 示例视频</span><h4>纸飞机为什么能滑翔？</h4><p>摘录提到机翼、重心和折法怎样影响飞行。当前记录只涵盖读到的片段。</p><div class="evidence-row"><span>内容来源<b>示例摘录</b></span><span>评论决定<b>暂时不评论</b></span><span>分享决定<b>留待相关话题</b></span></div></div></article><div class="overview-grid"><article class="demo-card"><div class="card-heading"><h4>这一轮做了什么</h4><span>过程示例</span></div><ol class="step-list"><li><b>读内容</b><p>取得可核对的摘录，保留内容覆盖范围。</p></li><li><b>想一想</b><p>主 LLM 判断是否感兴趣，是否值得评论或分享。</p></li><li><b>记结果</b><p>区分未执行、接口接受与结果未知，未知不自动重发。</p></li></ol></article><article class="demo-card note-card"><h4>也可以什么都不发。</h4><p>有些片段值得记下来，等下次聊到再分享就好。</p><p>休息、静默、预算和联系间隔会继续生效。</p></article></div></section>
+<section id="view-memory" role="tabpanel" aria-labelledby="tab-memory" class="demo-view" hidden><div class="view-heading"><div><div class="eyebrow">MEMORIES WITH CONTEXT</div><h3>记得住，也能慢慢修正。</h3><p>用时间、对象与来源检索，让记忆有迹可循。</p></div></div><div class="memory-search"><label for="memory-query">试着检索示例记忆</label><input id="memory-query" type="search" placeholder="试试纸飞机、聊天、游戏" autocomplete="off"></div><div class="memory-grid" id="memory-results"><article class="demo-card" data-search="纸飞机 科普 实验 兴趣"><span class="tag">兴趣 · 示例</span><h4>想试着折一架纸飞机</h4><p>看过相关摘录，尚未实际折过，保留为一个想法。</p><small>示例时间 14:20 · 来源 · 自主活动</small></article><article class="demo-card" data-search="聊天 交流 对话 温和 表达"><span class="tag purple">交流偏好 · 示例</span><h4>喜欢温和、简洁的交流</h4><p>回应当下的事，不用每次复述，也不用每句都反问。</p><small>示例时间 昨天 · 来源 · 明确表达</small></article><article class="demo-card" data-search="游戏 2048 计划 空闲"><span class="tag amber">计划 · 示例</span><h4>有空再试试 2048</h4><p>这是一条待办，不写成已经玩过的经历。</p><small>示例时间 13:42 · 来源 · 自主计划</small></article></div><p id="memory-empty" class="empty-state" hidden>没有匹配的示例记忆，换个词试试。</p><p class="view-footnote">此处仅过滤三条示例。本机完整检索按工作区与对象范围执行，记忆更新保留来源与恢复记录。</p></section>
+<section id="view-computer" role="tabpanel" aria-labelledby="tab-computer" class="demo-view" hidden>
+  <div class="view-heading">
+    <div><div class="eyebrow">FROM VIDEO TO DOCUMENT</div><h3>把刚才看的，整理成一页。</h3>
+      <p>示例委托 · “去 B 站挑个纸飞机视频，把你看到的折法写进 Word。”</p></div>
+  </div>
+  <div class="task-grid">
+    <article class="demo-card">
+      <div class="card-heading"><h4>她会怎么做</h4><span>流程示意</span></div>
+      <ol class="task-steps">
+        <li><b>打开公开视频</b><p>找到目标视频，记录来源和实际播放区间。</p></li>
+        <li><b>看清折法</b><p>核对纸张怎么对折、机翼怎么压平。没看清的部分留空。</p></li>
+        <li><b>整理进 Word</b><p>写下观察和出处，用本机 Word 导出 PDF，再读回正文核对。</p></li>
+        <li><b>留给你确认</b><p>明确要求回传文件时，才发到原来的主 QQ 私聊。</p></li>
+      </ol>
+    </article>
+    <article class="demo-card report-card">
+      <div class="card-heading"><h4>电脑操作验证</h4><span>模拟数据</span></div>
+      <p>换个耗时目标，看看哪几步超时。</p>
+      <label for="sample-goal">单轮目标 <output for="sample-goal" id="sample-seconds">5 秒</output></label>
+      <input id="sample-goal" type="range" min="1" max="10" step="1" value="5">
+      <div class="bench-row" data-ms="400"><span>Persona 连接</span><b>0.4 秒</b><i style="--amount:4%"></i></div>
+      <div class="bench-row" data-ms="2100"><span>独立浏览器</span><b>2.1 秒</b><i style="--amount:21%"></i></div>
+      <div class="bench-row" data-ms="4900"><span>Excel 实算</span><b>4.9 秒</b><i style="--amount:49%"></i></div>
+      <div class="bench-row" data-ms="7200"><span>Word 导出</span><b>7.2 秒</b><i style="--amount:72%"></i></div>
+      <p class="bench-message" id="bench-verdict" role="status">4 项均已完成，1 项超出目标。</p>
+    </article>
+  </div>
+  <p class="view-footnote">这里不会启动电脑应用。本机支持八项验证。选装 <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/PERSONA.md">Persona</a> 后，可手动分享只读摘要。</p>
+</section>
+<section id="view-money" role="tabpanel" aria-labelledby="tab-money" class="demo-view" hidden><div class="view-heading"><div><div class="eyebrow">A LITTLE BUDGET, CLEARLY SHOWN</div><h3>日常花销，按天看。</h3><p>金额为人民币估值示例，实际扣费请核对自己的账单。</p></div></div><div class="metric-grid"><article><span>示例当日总估值</span><strong>¥ 1.28</strong><small>会话与自主活动合计</small></article><article><span>其中自主活动</span><strong>¥ 0.42</strong><small>已包含在当日合计中</small></article><article><span>统计口径</span><strong>模型费用估值</strong><small>依实际配置与记录计算</small></article></div><article class="demo-card"><div class="card-heading"><h4>每日花销</h4><span>7 天 · 示例数据 · 人民币</span></div><div class="bar-chart" role="img" aria-label="7天示例花销，依次为0.62、1.16、0.91、1.74、0.78、1.43、1.28元"><div><b>0.62</b><i style="--height:36%"></i><span>周一</span></div><div><b>1.16</b><i style="--height:67%"></i><span>周二</span></div><div><b>0.91</b><i style="--height:52%"></i><span>周三</span></div><div><b>1.74</b><i style="--height:100%"></i><span>周四</span></div><div><b>0.78</b><i style="--height:45%"></i><span>周五</span></div><div><b>1.43</b><i style="--height:82%"></i><span>周六</span></div><div class="today"><b>1.28</b><i style="--height:74%"></i><span>示例当天</span></div></div><p class="view-footnote">真实控制台保留覆盖范围、待核算轮次和未知费用，不把缺少记录显示成零元。</p></article></section>
+<div class="demo-disclaimer">演示不连接 QQ，不发送消息，也不读取你的本机数据。实际控制台功能与外观以所装版本为准。</div></div></div></section>
 <section class="wrap story-section" id="story" aria-labelledby="story-heading">
   <div class="section-heading"><div><div class="eyebrow">A LITTLE FILM ABOUT HER DAY</div><h2 id="story-heading">从一声叮咚，到自己的日常。</h2></div><span class="story-duration">48 秒无声动画短片<br>可播放 · 可拖动进度</span></div>
   <div class="story-player" data-project-story data-step="0" data-playing="false">
@@ -104,23 +185,27 @@
     <div class="story-controls"><button type="button" class="story-toggle" data-story-toggle disabled aria-label="播放项目介绍动画">▶ 播放</button><button type="button" data-story-previous disabled aria-label="上一章">←</button><button type="button" data-story-next disabled aria-label="下一章">→</button><button type="button" data-story-restart disabled>从头看</button><span class="story-clock" data-story-clock>00:00 / 00:48</span></div>
     <div class="story-timeline"><input type="range" data-story-seek min="0" max="48" step="0.1" value="0" aria-label="动画播放进度" disabled></div>
     <ol class="story-chapters" aria-label="选择介绍章节"><li><button type="button" data-story-step="0" aria-current="step" disabled><span>01 / CONNECT</span>接上 QQ</button></li><li><button type="button" data-story-step="1" disabled><span>02 / REMEMBER</span>带着记忆</button></li><li><button type="button" data-story-step="2" disabled><span>03 / EXPRESS</span>自然表达</button></li><li><button type="button" data-story-step="3" disabled><span>04 / EXPLORE</span>看看 B 站</button></li><li><button type="button" data-story-step="4" disabled><span>05 / LIVE</span>自己的日常</button></li><li><button type="button" data-story-step="5" disabled><span>06 / EXTEND</span>继续扩展</button></li></ol>
-    <p class="story-footnote">原创角色与情节为功能示意，无声音；不连接 QQ、不调用模型。实际能力需配置对应组件。拖动进度或选章后暂停，点击播放继续；减少动态效果时默认静止。</p>
+    <p class="story-footnote">原创无声短片，情节为功能示意。拖动进度或选章后暂停，点播放继续。开启减少动态效果后默认静止。</p>
     <p class="story-status" data-story-status role="status" aria-live="polite"></p>
     <noscript><p class="story-noscript">当前为静态画面，启用 JavaScript 后可播放短片。项目能力见下方介绍。</p></noscript>
   </div>
 </section>
-<section class="wrap demo-section" id="demo" aria-labelledby="demo-title"><div class="section-heading"><div><div class="eyebrow">A LITTLE WINDOW INTO HER DAY</div><h2 id="demo-title">日常，看得见。</h2></div><span class="demo-label">交互演示 · 全部为示例数据</span></div>
-<div class="dashboard" id="dashboard">
-<aside class="demo-sidebar"><div class="demo-brand"><img src="assets/icon.png" width="32" height="32" alt=""><div>角色控制台<small>LOCAL CONSOLE · DEMO</small></div></div><div class="demo-tabs" role="tablist" aria-label="演示页面">
-<button id="tab-overview" role="tab" aria-selected="true" aria-controls="view-overview" data-view="overview">◈ 概览</button><button id="tab-activity" role="tab" aria-selected="false" aria-controls="view-activity" data-view="activity" tabindex="-1">☀ 她在干嘛</button><button id="tab-memory" role="tab" aria-selected="false" aria-controls="view-memory" data-view="memory" tabindex="-1">▤ 记忆日记</button><button id="tab-money" role="tab" aria-selected="false" aria-controls="view-money" data-view="money" tabindex="-1">◎ 零花钱</button></div><div class="sidebar-bottom">● 本页无账号、无发送接口<button class="theme-button" id="theme-toggle" type="button" aria-pressed="false">切换深色</button></div></aside>
-<div class="demo-content"><div class="demo-topline"><span>我的日常 / <b id="current-view">概览</b></span><span class="sample-pill">示例 · 非实时</span></div>
-<section id="view-overview" role="tabpanel" aria-labelledby="tab-overview" class="demo-view"><div class="view-heading"><div><div class="eyebrow">A DAY AT HER OWN PACE</div><h3>慢慢来，也有在生活。</h3><p>聊天、记住、做点感兴趣的事。你可以看见每一步。</p></div><span class="sun-art" aria-hidden="true">✳</span></div><div class="metric-grid"><article><span>自主活动</span><strong>按兴趣决定</strong><small>可以行动，也可以安静</small></article><article><span>记忆检索</span><strong>带着上下文</strong><small>时间、对象与来源一起保留</small></article><article><span>表达方式</span><strong>文字 · 图 · 语音</strong><small>按当轮会话权限发送</small></article></div>
-<div class="overview-grid"><article class="demo-card"><div class="card-heading"><h4>今天的小片段</h4><span>示例</span></div><div class="timeline"><div><span class="time">14:20</span><div><b>看了一段纸飞机的科普</b><p>读到内容摘录，还想弄懂机翼怎样产生升力。</p><span class="tag">B 站 · 内容摘录</span></div></div><div><span class="time">14:06</span><div><b>把昨天的话题接上了</b><p>先检索相关记忆，再回应正在聊的内容。</p><span class="tag purple">会话 · 记忆检索</span></div></div><div><span class="time">13:42</span><div><b>留下一条待办</b><p>想试试 2048，等空闲的时候再玩。</p><span class="tag amber">自主计划</span></div></div></div></article><article class="demo-card note-card"><div class="card-heading"><h4>日记的一页</h4><span>示例</span></div><span class="diary-date">某个普通的下午</span><h4>纸飞机和没聊完的话</h4><p>今天看到纸飞机的科普，又想起我们之前聊过的小实验。原来折法之外，重心也很重要。</p><p>还没试过，先把这个念头记下来。下次有空想自己折一架。</p><div class="diary-foot">从有依据的活动中整理，不补写没发生的经历。</div></article></div></section>
-<section id="view-activity" role="tabpanel" aria-labelledby="tab-activity" class="demo-view" hidden><div class="view-heading"><div><div class="eyebrow">FOLLOW THE ACTUAL STEPS</div><h3>看了什么，留下了什么。</h3><p>内容摘录、决定和结果分开记录，方便回看。</p></div></div><article class="video-demo demo-card"><div class="video-art" aria-hidden="true"><span>↗</span><small>示例封面</small></div><div><span class="tag">B 站 · 示例视频</span><h4>纸飞机为什么能滑翔？</h4><p>内容摘录：机翼、重心和折法影响飞行表现。这里展示摘要读取，不表示完整看完视频。</p><div class="evidence-row"><span>内容来源<b>示例摘录</b></span><span>评论决定<b>暂时不评论</b></span><span>分享决定<b>留待相关话题</b></span></div></div></article><div class="overview-grid"><article class="demo-card"><div class="card-heading"><h4>这一轮做了什么</h4><span>过程示例</span></div><ol class="step-list"><li><b>读内容</b><p>取得可核对的摘录，保留内容覆盖范围。</p></li><li><b>想一想</b><p>主 LLM 判断是否感兴趣，是否值得评论或分享。</p></li><li><b>记结果</b><p>区分未执行、接口接受与结果未知，未知不自动重发。</p></li></ol></article><article class="demo-card note-card"><h4>也可以什么都不发。</h4><p>不是每看一个视频都要评论，也不是每次自主机会都得找人说话。</p><p>休息、静默、预算和联系间隔会继续生效。</p></article></div></section>
-<section id="view-memory" role="tabpanel" aria-labelledby="tab-memory" class="demo-view" hidden><div class="view-heading"><div><div class="eyebrow">MEMORIES WITH CONTEXT</div><h3>记得住，也能慢慢修正。</h3><p>用时间、对象与来源检索，让记忆有迹可循。</p></div></div><div class="memory-search"><label for="memory-query">试着检索示例记忆</label><input id="memory-query" type="search" placeholder="例如：纸飞机、聊天、游戏" autocomplete="off"></div><div class="memory-grid" id="memory-results"><article class="demo-card" data-search="纸飞机 科普 实验 兴趣"><span class="tag">兴趣 · 示例</span><h4>想试着折一架纸飞机</h4><p>看过相关摘录，尚未实际折过，保留为一个想法。</p><small>示例时间 14:20 · 来源：自主活动</small></article><article class="demo-card" data-search="聊天 交流 对话 温和 表达"><span class="tag purple">交流偏好 · 示例</span><h4>喜欢温和、简洁的交流</h4><p>回应当下的事，不用每次复述，也不用每句都反问。</p><small>示例时间 昨天 · 来源：明确表达</small></article><article class="demo-card" data-search="游戏 2048 计划 空闲"><span class="tag amber">计划 · 示例</span><h4>有空再试试 2048</h4><p>这是一条待办，不写成已经玩过的经历。</p><small>示例时间 13:42 · 来源：自主计划</small></article></div><p id="memory-empty" class="empty-state" hidden>没有匹配的示例记忆，换个词试试。</p><p class="view-footnote">此处仅过滤三条示例。本机完整检索按工作区与对象范围执行，记忆更新保留来源与恢复记录。</p></section>
-<section id="view-money" role="tabpanel" aria-labelledby="tab-money" class="demo-view" hidden><div class="view-heading"><div><div class="eyebrow">A LITTLE BUDGET, CLEARLY SHOWN</div><h3>日常花销，按天看。</h3><p>这里的金额均为人民币示例估值，不是账单。</p></div></div><div class="metric-grid"><article><span>示例当日总估值</span><strong>¥ 1.28</strong><small>会话与自主活动合计</small></article><article><span>其中自主活动</span><strong>¥ 0.42</strong><small>已包含在当日合计中</small></article><article><span>统计口径</span><strong>模型费用估值</strong><small>依实际配置与记录计算</small></article></div><article class="demo-card"><div class="card-heading"><h4>每日花销</h4><span>7 天 · 示例数据 · 人民币</span></div><div class="bar-chart" role="img" aria-label="7天示例花销，依次为0.62、1.16、0.91、1.74、0.78、1.43、1.28元"><div><b>0.62</b><i style="--height:36%"></i><span>周一</span></div><div><b>1.16</b><i style="--height:67%"></i><span>周二</span></div><div><b>0.91</b><i style="--height:52%"></i><span>周三</span></div><div><b>1.74</b><i style="--height:100%"></i><span>周四</span></div><div><b>0.78</b><i style="--height:45%"></i><span>周五</span></div><div><b>1.43</b><i style="--height:82%"></i><span>周六</span></div><div class="today"><b>1.28</b><i style="--height:74%"></i><span>示例当天</span></div></div><p class="view-footnote">真实控制台保留覆盖范围、待核算轮次和未知费用，不把缺少记录显示成零元。</p></article></section>
-<div class="demo-disclaimer">演示不连接 QQ，不发送消息，也不读取你的本机数据。实际控制台功能与外观以所装版本为准。</div></div></div></section>
-<section class="features wrap" id="features"><div class="eyebrow">MODULAR CAPABILITIES, ONE CHARACTER</div><h2>把需要的能力，接到同一个角色。</h2><div class="feature-grid"><article><span>01 / QQ BACKENDS</span><h3>NapCatQQ / SnowLuma</h3><p>两种 QQ 接入后端选择其一，群聊、私聊和引用共用同一角色与会话策略。</p></article><article><span>02 / BILIBILI</span><h3>B 站内容与互动</h3><p>读取时间窗字幕、按需查看抽帧，由主 LLM 决定评论、回复或 @ 管理员。互动需本机启用。</p></article><article><span>03 / LOCAL VOICE</span><h3>GPT-SoVITS 语音</h3><p>连接本地引擎，校验合成音频后，再按当前会话许可发出可播放语音。</p></article><article><span>04 / PLASTIC MEMORY</span><h3>可塑记忆与日记</h3><p>短期上下文、长期事实、更正、压缩、主题时间检索与来源可回看的第一人称日记。</p></article><article><span>05 / EXPRESSION</span><h3>真实表情与接话</h3><p>按标签选择真实表情，可只发图，一轮最多一张；结合最新话题判断回应或安静。</p></article><article><span>06 / AUTONOMY</span><h3>主 LLM 自主决策</h3><p>人设、近期对话与记忆共同提供上下文，选择活动、分享或休息，遵守预算与联系间隔。</p></article><article><span>07 / LOCAL TOOLS</span><h3>浏览器、游戏与设备</h3><p>按需接入独立浏览器、2048 与 Android 截图操作；设备和依赖就绪后再执行。</p></article><article><span>08 / EXTENSIONS</span><h3>按需集成，继续扩展</h3><p>沿用 DSH 插件工具与本机执行器，复用可信能力上下文、会话边界和活动记录。</p></article><article><span>09 / LOCAL CONSOLE</span><h3>一处看见运行过程</h3><p>连接、部件、视频与回复、活动、记忆日记和每日人民币估值集中查看，未知状态保留。</p></article></div><p class="integration-note">外部组件按各自手册安装。字幕和局部画面不代表完整播放；平台接口接受不代表公开可见。<a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INTEGRATIONS.md">查看组件接入表与扩展步骤 ↗</a></p></section>
-<section class="install-section wrap" id="install"><div><div class="eyebrow">MAKE IT YOUR OWN</div><h2>从自己的工作区开始。</h2><p>插件与本机服务分别配置。当前为开发预览，先阅读安装说明，再接入自己的 QQ。</p><a class="button primary" href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INSTALL.md">阅读安装手册 ↗</a></div><div class="install-steps"><article><span>01</span><div><h3>取源码，部署服务</h3><p>Windows PowerShell · Node.js 22.13+ · Python 3.10+</p><code id="clone-command">git clone --branch main https://github.com/bamboosir1109/dsh-lanya.git</code><button class="copy-button" data-copy="clone-command">复制克隆命令</button><span class="copy-result" id="copy-result" role="status"></span></div></article><article><span>02</span><div><h3>接入自己的 DSH profile</h3><p>从已检查的本地源码安装插件，设置 workDir，选择一种调度方式。</p></div></article><article><span>03</span><div><h3>配置账号，核对收件</h3><p>选择 QQ 后端，配置身份与依赖，在本地控制台检查连接。</p></div></article></div></section>
-</main><footer class="wrap"><a class="wordmark" href="#top">dsh-lanya <small>岚娅</small></a><p>独立开源项目，基于 DeepSeek Harness。与 QQ 接入程序的上游分别维护。</p><div><a href="https://github.com/bamboosir1109/dsh-lanya/tree/main">源码</a><a href="https://github.com/bamboosir1109/dsh-lanya/issues">反馈</a><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/LICENSE">MIT</a></div></footer>
+<section class="features wrap" id="features" aria-labelledby="features-heading">
+  <div class="eyebrow">MIX &amp; MATCH</div><h2 id="features-heading">先接上 QQ，再挑你喜欢的功能。</h2>
+  <div class="feature-grid">
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/QQ-BACKENDS.md"><span>01　/　CONNECT</span><h3>两种 QQ 后端</h3><p>NapCatQQ 或 SnowLuma 二选一。群聊、私聊和引用图交给同一个角色判断。</p></a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/MEMORY.md"><span>02　/　REMEMBER</span><h3>可塑记忆与日记</h3><p>接入 memento。按时间、话题和对象回想，记错了能更正，日记保留来源。</p></a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/VOICE.md"><span>03　/　EXPRESS</span><h3>语音和表情</h3><p>用本机 GPT-SoVITS 合成语音，也可以只回一张表情图，让有些话点到为止。</p></a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/CAPABILITIES.md#b站内容与互动"><span>04　/　EXPLORE</span><h3>B 站播放与互动</h3><p>选片、看一段、接着上次的位置看。开启互动后，再决定要不要评论、回复或提及管理员。</p></a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/ANDROID.md"><span>05　/　ANDROID</span><h3>探索 Android 应用</h3><p>读真实设备或模拟器的画面，操作后再截图确认。应用可以逐个授权，也能撤回。</p></a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/COMPUTER.md"><span>06　/　DESKTOP</span><h3>电脑工具与实验</h3><p>主 QQ 私聊委托整理资料、离线计算或生成 Office 文档。操作桌面需单独交出指定窗口。</p></a>
+  </div>
+  <div class="extra-links"><span>还想接点别的？</span>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INTEGRATIONS.md">扩展工具 ↗</a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/PERSONA.md">Persona 只读报告 ↗</a>
+    <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/FUNCTIONAL-AUDIT.md">验收范围 ↗</a>
+  </div>
+</section>
+<section class="install-section wrap" id="install"><div><div class="eyebrow">MAKE IT YOUR OWN</div><h2>让她住进你的工作区。</h2><p>准备好 DSH 和一个 QQ 后端，再按安装手册部署插件和本机服务。其他组件可以慢慢添。</p><a class="button primary" href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INSTALL.md">阅读安装手册 ↗</a></div><div class="install-steps"><article><span>01</span><div><h3>取源码，部署服务</h3><p>Windows PowerShell 5.1 · Node.js 22.13+ · Python 3.10+</p><code id="clone-command">git clone --branch main https://github.com/bamboosir1109/dsh-lanya.git</code><button class="copy-button" data-copy="clone-command">复制克隆命令</button><span class="copy-result" id="copy-result" role="status"></span></div></article><article><span>02</span><div><h3>接入自己的 DSH profile</h3><p>从已检查的本地源码安装插件，设置 workDir，选择一种调度方式。</p></div></article><article><span>03</span><div><h3>配置账号，核对收件</h3><p>选择 QQ 后端，配置身份与依赖，在本地控制台检查连接。</p></div></article></div></section>
+</main><footer class="wrap"><a class="wordmark" href="#top">dsh-lanya <small>岚娅</small></a><p>独立开源项目，基于 DeepSeek Harness。</p><div><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/STORE.md">插件目录</a><a href="https://github.com/bamboosir1109/dsh-lanya/tree/main">源码</a><a href="https://github.com/bamboosir1109/dsh-lanya/issues">反馈</a><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/LICENSE">MIT</a></div></footer>
 </body></html>
