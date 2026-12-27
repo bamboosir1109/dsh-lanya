@@ -181,6 +181,23 @@ test('an already decided or sent/unknown observation cannot be locally reclassif
 const refusedAdmission = { nativeTurnCompleted: false, nativeModelSteps: 0,
   nativeAdmissionReason: 'previous_turn_unresolved' }
 
+test('the pump persists a refused private greeting without re-running it or scheduling a message', async t => {
+  const h = fixture(t), value = { ...event('greet:2024-02-29:101'), kind: 'social_review', producer: 'greet',
+    payload: { date: '2024-02-29', prior_conversation: true } }
+  const name = h.write(value)
+  const seen = await h.adapter.policy.recordObservation({ scope, eventId: value.event_id, kind: value.kind, producer: 'greet', createdAt: 1 })
+  await h.adapter.policy.completeObservationWithoutDecision({ scope, eventId: value.event_id,
+    expectedRevision: seen.revision, ...refusedAdmission })
+  await h.adapter.pump.start({ poll: false })
+  assert.equal((await h.adapter.pump.drain()).processed, 1)
+  assert.equal((await h.adapter.pump.drain()).processed, 0)
+  const done = readObservationEvidence(h.directory, name.slice(0, -5)).completion
+  assert.equal(done.reason, 'native_admission_refused')
+  assert.equal(done.native_turn_completed, false)
+  assert.equal((await h.adapter.policy.snapshot(scope)).observations.length, 0)
+  assert.deepEqual(h.counts(), { nativeDispatches: 0, sends: 0 })
+})
+
 test('a zero-step old-key admission refusal durably retires only its exact observation without claiming model completion', async t => {
   const h = fixture(t), value = event('admission-refusal'), name = h.write(value)
   // An unrelated historical delivery is not attributed to this observation.

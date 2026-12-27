@@ -7,7 +7,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
-import { createPanelServiceSupervisor, panelServiceConfig, panelProcessPattern,
+import { createPanelServiceSupervisor, panelServiceConfig, panelProcessPattern, readPanelRuntime, panelProbeCommand,
   inspectPanelService, requestPanelHealth, decoratePanelServices, componentAction } from '../plugin/lib/index.js'
 
 function fixture(t) {
@@ -35,6 +35,72 @@ function fixture(t) {
     set(rows) { current = rows }, mode(value) { mode = value }, advance(ms) { clock += ms } }
 }
 const one = (port, pid = 101) => ({ processes: [{ port, pid, ws: 10 * 1048576 }], listeners: [{ port, pid }] })
+
+test('the isolated reader respects configured Python and can use a system launcher independent of PATH', t => {
+  const { runtime } = fixture(t)
+  const root = runtime.napcatDir
+  assert.deepEqual(panelProbeCommand(undefined, root), ['python'])
+  assert.deepEqual(panelProbeCommand(undefined, 'relative'), ['python'])
+  const file = path.join(root, 'py.exe')
+  fs.writeFileSync(file, '# synthetic file, never executed')
+  assert.deepEqual(panelProbeCommand(undefined, root), [file, '-3'])
+  assert.deepEqual(panelProbeCommand('configured-python', root), ['configured-python'])
+  assert.deepEqual(panelProbeCommand('python', root), ['python'])
+})
+
+test('positive owner pairs use the bounded isolated reader and an independent health request', async t => {
+  const f = fixture(t)
+  const helper = path.join(f.runtime.napcatDir, 'panel_runtime.py')
+  fs.writeFileSync(helper, '# local fixture')
+  const rows = { version: 1, processes: [one(19388).processes[0], one(19389, 102).processes[0]],
+    listeners: [one(19389, 102).listeners[0], one(19388).listeners[0]] }
+  f.set(rows)
+  let calls = 0
+  const run = async (exe, args, opts) => {
+    calls++
+    assert.equal(exe, 'configured-python')
+    assert.deepEqual(args, ['-I', '-S', '-B', helper, '19389', '19388'])
+    assert.deepEqual(opts, { windowsHide: true, timeout: 1600, maxBuffer: 4096 })
+    return { stdout: JSON.stringify(rows) }
+  }
+  const view = await readPanelRuntime(f.settings, { pythonExecutable: 'configured-python', run })
+  assert.equal(calls, 1)
+  assert.equal((await inspectPanelService(f.settings, 'works', view, { fetchImpl: f.fetchImpl, sourceHash: f.sourceHash })).healthy, true)
+  f.mode('old')
+  assert.equal((await inspectPanelService(f.settings, 'works', view, { fetchImpl: f.fetchImpl, sourceHash: f.sourceHash })).healthy, false)
+  assert.equal(f.spawns.length, 0)
+})
+
+test('missing, conflicting and incomplete native observations cannot authorize a launch', async t => {
+  const f = fixture(t)
+  const helper = path.join(f.runtime.napcatDir, 'panel_runtime.py')
+  const rows = { version: 1, processes: [one(19388).processes[0], one(19389, 102).processes[0]],
+    listeners: [one(19389, 102).listeners[0], one(19388).listeners[0]] }
+  const fallback = one(19388, 987)
+  const check = async (data, python = true) => {
+    const seen = []
+    const run = async (exe, args, opts) => {
+      seen.push(exe)
+      assert.equal(opts.windowsHide, true)
+      if (exe === 'powershell.exe') return { stdout: JSON.stringify(fallback) }
+      if (!data) throw new Error('WMI unavailable')
+      return { stdout: data }
+    }
+    assert.deepEqual(await readPanelRuntime(f.settings, { pythonExecutable: 'python', run }), fallback)
+    assert.deepEqual(seen, python ? ['python', 'powershell.exe'] : ['powershell.exe'])
+  }
+  await check(null, false)
+  fs.writeFileSync(helper, '# local fixture')
+  await check(null)
+  await check('bad JSON')
+  for (const item of [one(19388), { ...rows, version: 2 }, { ...rows, listeners: [] },
+    { ...rows, listeners: rows.listeners.map(row => ({ ...row, pid: 102 })) },
+    { ...rows, listeners: rows.listeners.map(row => ({ ...row, pid: row.pid + 1 })) },
+    { ...rows, processes: rows.processes.map(row => ({ ...row, ws: -1 })) },
+    { ...rows, processes: rows.processes.concat(one(19389).processes) }]) {
+    await check(JSON.stringify(item))
+  }
+})
 
 test('healthy existing services keep genuine separate counts and never spawn', async t => {
   const f = fixture(t)

@@ -49,6 +49,10 @@ class PanelBiliMainAgentTests(unittest.TestCase):
                           str(self.home) if value == '~' else original_expanduser(value))
         home.start(); self.addCleanup(home.stop)
         spec = importlib.util.spec_from_file_location('panel_bili_main_agent_fixture', PROPOSED)
+        # 09:00 Shanghai. The API cannot create overnight opportunities.
+        self.clock = mock.patch('time.time', return_value=3600.0)
+        self.now = self.clock.start()
+        self.addCleanup(self.clock.stop)
         self.panel = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.panel)
 
@@ -62,7 +66,7 @@ class PanelBiliMainAgentTests(unittest.TestCase):
         return handler.do_POST()
 
     def events(self):
-        pending = self.data / 'decision-inbox/pending'
+        pending = self.data / 'leisure-suggestions/pending'
         return [json.loads(path.read_text(encoding='utf-8')) for path in pending.glob('*.json')] if pending.exists() else []
 
     def test_unified_both_routes_share_real_daily_preferences_dedup_and_no_external_io(self):
@@ -70,6 +74,9 @@ class PanelBiliMainAgentTests(unittest.TestCase):
             first = self.route('/api/bili/run', {'comment': False, 'mention': True})
             second = self.route('/api/bili/onerun', {'comment': False, 'mention': True})
             third = self.route('/api/bili/run', {'comment': False, 'mention': True})
+        self.assertFalse((self.data / 'decision-inbox').exists())
+        self.assertEqual([v[1]['state'] for v in (first, second, third)],
+                         ['suggested', 'already_suggested', 'already_suggested'])
         self.assertTrue(first[1]['queued'])
         self.assertFalse(second[1]['queued'])
         self.assertFalse(third[1]['queued'])
@@ -88,6 +95,19 @@ class PanelBiliMainAgentTests(unittest.TestCase):
         self.assertNotIn('sent', first[1])
         self.assertNotIn('watched', first[1])
         popen.assert_not_called()
+
+    def test_rest_does_not_occupy_daytime_suggestion_or_post_to_queue(self):
+        for clock in (16 * 3600, 24 * 3600 - .001):
+            self.now.return_value = clock
+            for route in ('/api/bili/run', '/api/bili/onerun'):
+                code, outcome = self.route(route, {})
+                self.assertEqual((code, outcome['state'], outcome['queued']), (200, 'autonomy_rest', False))
+                self.assertFalse(outcome['delivered'])
+        self.assertEqual(self.events(), [])
+        self.now.return_value = 24 * 3600
+        self.assertTrue(self.route('/api/bili/run', {})[1]['queued'])
+        self.assertEqual(len(self.events()), 1)
+        self.assertFalse((self.data / 'decision-inbox').exists())
 
     def test_request_owner_mode_and_control_cannot_override_trusted_configuration(self):
         result = self.route('/api/bili/run', {'scope': 'group:999', 'workspace_key': 'untrusted',

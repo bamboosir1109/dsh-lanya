@@ -91,14 +91,16 @@ def present_entry(row, metadata=None):
 
 
 def project_entries(connection, rows):
-    from memory_metadata import read_metadata
+    from memory_metadata import check_schema, read_metadata
+    if connection.in_transaction and not check_schema(connection):
+        return [present_entry(row) for row in rows]
     return [present_entry(row, read_metadata(connection, row)) for row in rows]
 
 
 def in_recorded_range(row, start=None, end=None):
-    value = timestamp(row.get("created_at"))
     if not start and not end:
         return True
+    value = timestamp(row.get("created_at"))
     if value is None:
         return False
     day = (datetime.date.fromisoformat(value) if len(value) == 10 else

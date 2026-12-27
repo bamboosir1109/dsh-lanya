@@ -55,7 +55,11 @@ def _projection(raw, row, workspace, preset, scope, role, now):
         outcome = receipt['outcome']
         _need(outcome in ('returned', 'success', 'failed', 'unknown', 'sent', 'accepted', 'rejected'))
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
-    return {'role': role, 'revision': revision, 'status': status, 'updated_at': updated,
+    episode = {}
+    if role == 'primary' and re.fullmatch('[a-f0-9]{64}', str(record.get('intent_id', ''))):
+        link = '\0'.join(('life-plan',workspace,preset,scope,record['intent_id'])).encode('utf8')
+        episode['episode'] = hashlib.sha256(link).hexdigest()[:32]
+    return {**episode, 'role': role, 'revision': revision, 'status': status, 'updated_at': updated,
             'goal': _text(record.get('goal'), 180), 'reason': _text(record.get('reason'), 240, True),
             'next_step': _text(record.get('next_step'), 240, True),
             'agent_summary': _text(record.get('agent_summary'), 240, True),

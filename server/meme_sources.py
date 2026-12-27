@@ -50,10 +50,9 @@ def _imgs(folder, recursive=False):
                 if f.lower().endswith(IMG_EXT) and not f.startswith("."):
                     out.append(os.path.relpath(os.path.join(root, f), folder))
     else:
-        for f in os.listdir(folder):
-            p = os.path.join(folder, f)
-            if os.path.isfile(p) and f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                out.append(f)
+        with os.scandir(folder) as files:
+            out.extend(f.name for f in files if f.name.lower().endswith(IMG_EXT)
+                       and not f.name.startswith(".") and f.is_file())
     return sorted(out)
 
 
@@ -69,15 +68,16 @@ def _pack_label(pack_id):
         return pack_id
 
 
-def sources():
+def sources(collection=None, *, received=True):
     """(key, 显示名, 根目录, 是否按标签分目录)"""
     out = []
 
+    collection = DAFEIYU_MEMES if collection is None else collection
     # 1. meme-packs 下的每个包
     if os.path.isdir(PACKS):
         for pid in sorted(os.listdir(PACKS)):
             memes_dir = os.path.join(PACKS, pid, "memes")
-            if os.path.isdir(memes_dir) and _imgs_count(memes_dir) > 0:
+            if os.path.isdir(memes_dir) and _has_image(memes_dir):
                 out.append((pid, _pack_label(pid), memes_dir, True))
 
     # 2. 角色目录那个包（在插件目录下，不在 meme-packs）
@@ -85,24 +85,24 @@ def sources():
         out.append(("plugin", "角色目录", DSH_MEME, True))
 
     # 3. 她自己的
-    out.append(("stolen", "收回来的", os.path.join(DAFEIYU_MEMES, "stolen"), True))
-    out.append(("mine", "自己做的", DAFEIYU_MEMES, False))
-    out.append(("received", "别人给的", os.path.join(DAFEIYU_MEMES, "received"), False))
+    out.append(("stolen", "收回来的", os.path.join(collection, "stolen"), True))
+    out.append(("mine", "自己做的", collection, False))
+    if received:
+        out.append(("received", "别人给的", os.path.join(collection, "received"), False))
     return out
 
 
-def _imgs_count(folder):
-    n = 0
+def _has_image(folder):
     for root, dirs, files in os.walk(folder):
         for f in files:
             if f.lower().endswith(IMG_EXT) and not f.startswith("."):
-                n += 1
-    return n
+                return True
+    return False
 
 
-def meme_groups():
+def meme_groups(catalog=None):
     groups = []
-    for key, label, root, tagged in sources():
+    for key, label, root, tagged in (sources() if catalog is None else catalog):
         if not os.path.isdir(root):
             continue
         if tagged:
@@ -122,22 +122,39 @@ def meme_groups():
     return groups
 
 
-def meme_path(source, tag, name):
-    """把 (source, tag, file) 解析成真实路径。图片和删除都走这里，口径一致。"""
+def meme_path(source, tag, name, *, catalog=None):
+    """Resolve a meme to a real file path, or None. Used by both the image
+    endpoint and delete - one resolver means they cannot disagree."""
     if not source or not name:
         return None
     base = os.path.basename(str(name))
-    if base != str(name) or base.startswith("."):
+    if (base != str(name) or base.startswith(".") or "/" in base or "\\" in base or ":" in base
+            or not base.lower().endswith(IMG_EXT)):
         return None
-    src = next((s for s in sources() if s[0] == source), None)
-    if not src:
+    if catalog is None:
+        catalog = sources()
+    if source == "merged":
+        # Old clients may use a display group; ambiguity never selects a file.
+        matches = [path for key, _label, _root, _tagged in catalog if key != "merged"
+                   if (path := meme_path(key, tag, base, catalog=catalog)) is not None]
+        return matches[0] if len(matches) == 1 else None
+
+    matches = [s for s in catalog if s[0] == source]
+    if len(matches) != 1:
         return None
-    _key, _label, root, tagged = src
+    _key, _label, root, tagged = matches[0]
     if tagged:
         tagbase = os.path.basename(str(tag or ""))
-        if tagbase != str(tag or ""):
+        if (not tagbase or tagbase != str(tag or "") or tagbase.startswith(".")
+                or tagbase in SKIP_DIRS or "/" in tagbase or "\\" in tagbase or ":" in tagbase):
             return None
         full = os.path.join(root, tagbase, base)
     else:
         full = os.path.join(root, base)
+    try:
+        real_root = os.path.normcase(os.path.realpath(root))
+        if os.path.commonpath([real_root, os.path.normcase(os.path.realpath(full))]) != real_root:
+            return None
+    except (OSError, ValueError):
+        return None
     return full if os.path.isfile(full) else None

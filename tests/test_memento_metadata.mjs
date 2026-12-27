@@ -18,6 +18,8 @@ const preparation=`
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(sys.argv[1])/'scripts'))
+sys.path.insert(0,str(Path(sys.argv[1])/'tests'))
+from native_sources import memory_tool
 import patch_memento_visibility as v
 import patch_memento_history as h
 import patch_memento_recall_scope as r
@@ -27,7 +29,7 @@ sources={name:(r.transform((p/name).read_bytes()) if name=='index.mjs' else h.tr
 outputs=m.build_candidates(sources)
 for name,raw in outputs.items(): (p/name).write_bytes(raw)
 (p/'lib/lanya-memento-history.mjs').write_bytes((Path(sys.argv[1])/'plugin/lib/memento-history.mjs').read_bytes())
-(p/'native-tool.mjs').write_text(m.consumer((p/'native-tool.mjs').read_text(encoding='utf-8')),encoding='utf-8',newline='')
+(p/'native-tool.mjs').write_text(m.consumer(memory_tool().decode('utf-8')),encoding='utf-8',newline='')
 `
 // Python3.9's Path.write_text has no newline argument.
 const prepared=spawnSync('python',['-B','-c',preparation.replace(",newline=''",''),repo,template],{encoding:'utf8',windowsHide:true})

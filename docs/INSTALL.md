@@ -1,5 +1,9 @@
 # 安装与升级
 
+从 `main` 获取[当前开发预览](../package.json)。已有部署先看[维护说明](MAINTENANCE.md)，保留自己的身份、配置和任务记录。首次安装可以先接通 QQ，再按需要添加[电脑工具](COMPUTER.md)和 [Persona 只读报告](PERSONA.md)。
+
+要启用本机操作，在「电脑工具」页点击「一键安装」，按需选择[操作验证](COMPUTER.md#操作验证)项目。[主屏截图](COMPUTER.md#主屏截图)需要带 Tk 的 Python。主屏截图、模型看图与私聊交接默认关闭，按需要分别开启。
+
 本文面向独立安装。所有示例均使用示例目录和占位符；现有安装先确认自己的运行工作区，再操作。
 
 ## 环境与边界
@@ -15,7 +19,7 @@
 | dsh-memento | 长期记忆 SQLite 接口 | 否 |
 | dsh-bili-scroll / B 站环境 | B 站工具 | 可选，另装 |
 | GPT-SoVITS | 本地语音合成 | 可选，另装 |
-| Playwright 及其浏览器 | 独立浏览器 | 可选，另装 |
+| Python Playwright 及 Chromium | 独立浏览器、B 站公开页面 | 可选，需支持 `route_web_socket`。公开页面也可用本机 Edge、Chrome。网页游戏和阅读器需要配套 Chromium |
 
 面板服务主要使用 Python 标准库。视频抽帧、B 站访问和浏览器分别使用额外依赖，例如 `ffmpeg`、`bilibili_api`、`aiohttp`、Pillow、Playwright；按对应服务环境安装。安装器不下载依赖、不登录账号、不注册任务，也不启动进程。
 
@@ -26,7 +30,7 @@
 ```powershell
 $workspace = Join-Path $env:USERPROFILE 'qq-character-work'
 $repo = Join-Path $workspace 'dsh-lanya'
-git clone https://github.com/bamboosir1109/dsh-lanya.git $repo
+git clone --branch main https://github.com/bamboosir1109/dsh-lanya.git $repo
 Set-Location -LiteralPath $repo
 .\install.ps1 -Target $workspace -DataDir 'character' -WhatIf
 .\install.ps1 -Target $workspace -DataDir 'character'

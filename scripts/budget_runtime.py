@@ -149,12 +149,30 @@ def _clock(now=None):
     return now, dt.datetime.fromtimestamp(now / 1000, TIMEZONE).date().isoformat()
 
 
+def _ledger_files(path, *, missing=False):
+    """Check the database and every adjacent file SQLite may open. A check-only call creates none."""
+    path = _ordinary(path, missing=missing)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            info = Path(str(path) + suffix).lstat()
+        except FileNotFoundError:
+            if suffix or missing:
+                continue
+            raise BudgetError() from None
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                getattr(info, "st_file_attributes", 0) & 0x400):
+            raise BudgetError("unsafe_budget_path")
+    return path
+
+
 def _connect(write=False):
     _, path = _paths()
-    _ordinary(path, missing=write)
+    path = _ledger_files(path, missing=write)
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(str(path), timeout=5)
+        # A turn may have a real external effect. Keep each committed reservation durable in WAL, too.
+        connection.execute("PRAGMA synchronous=FULL")
     else:
         connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=5)
     connection.row_factory = sqlite3.Row
@@ -187,9 +205,11 @@ def _validate_db(connection, create=False, schema=SCHEMA):
 
 
 @contextmanager
-def _transaction(write=False):
-    connection = _connect(write)
+def _transaction(write=False, *, existing=None):
+    connection = existing if existing is not None else _connect(write)
     try:
+        if existing is not None:
+            connection.execute('PRAGMA query_only=' + ('OFF' if write else 'ON'))
         connection.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         _validate_db(connection, create=write)
         yield connection
@@ -197,12 +217,34 @@ def _transaction(write=False):
     finally:
         if connection.in_transaction:
             connection.rollback()
-        connection.close()
+        if existing is None:
+            connection.close()
+
+
+def _bucket_summary(connection, config, day, owner, category):
+    spent = reserved = unknown = turns = 0
+    if connection is not None:
+        for row in connection.execute('SELECT status,reserve_micros,spent_micros FROM budget_turns WHERE day=? AND category=? AND owner_hash=?', (day, category, owner)):
+            if row['status'] not in ('reserved', 'settled', 'unknown') or type(row['reserve_micros']) is not int or row['reserve_micros'] < 0:
+                raise BudgetError('invalid_budget_database')
+            turns += 1
+            if row['status'] == 'settled':
+                if type(row['spent_micros']) is not int or row['spent_micros'] < 0:
+                    raise BudgetError('invalid_budget_database')
+                spent += row['spent_micros']
+            else:
+                reserved += row['reserve_micros']
+                unknown += 1
+    limit = _micros(config['limits'][category])
+    can_start = not limit or spent + reserved + _micros(config['reserve_cny'], False) <= limit
+    return {'spent_cny': spent / 1e6, 'reserved_cny': reserved / 1e6,
+            'remaining_cny': max(0, limit - spent - reserved) / 1e6 if limit else None,
+            'exhausted': bool(limit and spent + reserved >= limit), 'unknown_count': unknown, 'turn_count': turns,
+            'can_start_new_turn': bool(can_start), 'blocked_reason': None if can_start else 'insufficient_reserve'}
 
 
 def _summary(connection, config, now):
     _, day = _clock(now)
-    buckets = {}
     coverage = None
     owner = _configured_owner_hash()
     if connection is not None:
@@ -215,26 +257,7 @@ def _summary(connection, config, now):
             raise BudgetError('invalid_budget_database')
         else:
             coverage = first_owned
-    for category in BUCKETS:
-        spent = reserved = unknown = turns = 0
-        if connection is not None:
-            for row in connection.execute('SELECT status,reserve_micros,spent_micros FROM budget_turns WHERE day=? AND category=? AND owner_hash=?', (day, category, owner)):
-                if row['status'] not in ('reserved', 'settled', 'unknown') or type(row['reserve_micros']) is not int or row['reserve_micros'] < 0:
-                    raise BudgetError('invalid_budget_database')
-                turns += 1
-                if row['status'] == 'settled':
-                    if type(row['spent_micros']) is not int or row['spent_micros'] < 0:
-                        raise BudgetError('invalid_budget_database')
-                    spent += row['spent_micros']
-                else:
-                    reserved += row['reserve_micros']
-                    unknown += 1
-        limit = _micros(config['limits'][category])
-        can_start = not limit or spent + reserved + _micros(config['reserve_cny'], False) <= limit
-        buckets[category] = {'spent_cny': spent / 1e6, 'reserved_cny': reserved / 1e6,
-                             'remaining_cny': max(0, limit - spent - reserved) / 1e6 if limit else None,
-                             'exhausted': bool(limit and spent + reserved >= limit), 'unknown_count': unknown, 'turn_count': turns,
-                             'can_start_new_turn': bool(can_start), 'blocked_reason': None if can_start else 'insufficient_reserve'}
+    buckets = {category: _bucket_summary(connection, config, day, owner, category) for category in BUCKETS}
     return {'date': day, 'coverage_start': coverage, 'status': 'tracking' if coverage is not None else 'not_started',
             'counts_complete': coverage is not None and all(item['unknown_count'] == 0 for item in buckets.values()), 'historical_backfill': False, 'buckets': buckets}
 
@@ -339,11 +362,25 @@ def _owner(request):
     return _hash(normalized(os.path.abspath(cwd)) + '\0' + normalized(preset.strip())), scope, 'autonomy' if origin == 'observation' else scope.split(':')[0]
 
 
-def operate(request, now=None):
+def operate(request, now=None, *, _session=None):
     # A still-running v1 adapter cannot silently add USD-labelled receipts after
     # the one-time change of this project's nominal amount convention.
     if not isinstance(request, dict) or not _is_contract(request.get('budget_contract')):
         raise BudgetError('budget_currency_contract_required', 409)
+    if request.get('operation') == 'autonomy_readiness':
+        if set(request) != {'operation', 'budget_contract'}:
+            raise BudgetError('invalid_budget_readiness', 400)
+        config, revision = _config()
+        _, day = _clock(now)
+        owner = _configured_owner_hash()
+        if os.path.lexists(_paths()[1]):
+            with _transaction() as connection:
+                bucket = _bucket_summary(connection, config, day, owner, 'autonomy')
+        else:
+            bucket = _bucket_summary(None, config, day, owner, 'autonomy')
+        if _config()[1] != revision:
+            raise BudgetError('budget_configuration_changed', 409)
+        return {'read_only': True, 'can_start_new_turn': bucket['can_start_new_turn']}
     if isinstance(request, dict) and request.get('operation') == 'heartbeat':
         fields = {'operation','instance_id','pid','adapter_source_sha256','budget_contract'}
         backend_fields = {'backend_transport_bound', 'backend_quote_bound'}
@@ -358,7 +395,7 @@ def operate(request, now=None):
         with _transaction(True) as connection:
             _config()
             connection.execute("INSERT OR REPLACE INTO budget_meta VALUES ('gate',?)", (_json({'at':stamp,'instance_id':request['instance_id'],'pid':request['pid'],
-                'adapter_source_sha256':request['adapter_source_sha256'], 'helper_source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                'adapter_source_sha256':request['adapter_source_sha256'], 'helper_source_sha256':MIGRATION_SOURCE_SHA256,
                 'backend_transport_bound':request.get('backend_transport_bound', False), 'backend_quote_bound':request.get('backend_quote_bound', False),
                 'account_activity_bound':request.get('account_activity_bound', False),
                 'owner_hash':_configured_owner_hash(), 'budget_contract':CONTRACT}),))
@@ -370,8 +407,11 @@ def operate(request, now=None):
     if not all(isinstance(x, str) and re.fullmatch('[a-f0-9]{64}', x) for x in (key, instance)):
         raise BudgetError('invalid_budget_turn_identity', 400)
     now, day = _clock(now)
-    with _transaction(True) as connection:
-        config, _ = _config()
+    operation = request['operation']
+    # A send check observes committed state. Taking the writer slot here
+    # would queue every message part behind unrelated reservations and settlements.
+    with _transaction(write=operation != 'check', existing=_session) as connection:
+        config, revision = _config()
         row = connection.execute('SELECT * FROM budget_turns WHERE turn_key=?', (key,)).fetchone()
         if row and (row['owner_hash'] != owner or row['scope_hash'] != _hash(scope) or row['category'] != category):
             raise BudgetError('budget_turn_owner_conflict', 409)
@@ -381,7 +421,7 @@ def operate(request, now=None):
             if row:
                 allowed = row['status'] == 'reserved' and row['instance_id'] == instance
                 return {'allowed': allowed, 'reason': 'active_reservation' if allowed else 'previous_turn_unresolved', 'category': category, 'limited': bool(limit), 'decision_only': bool(limit and row['reserve_micros'] == 0)}
-            usage = _summary(connection, config, now)['buckets'][category]
+            usage = _bucket_summary(connection, config, day, owner, category)
             if limit and request.get('meter_available') is not True:
                 if request['origin'] == 'observation':
                     return {'allowed': False, 'reason': 'cost_meter_unavailable', 'category': category, 'limited': True}
@@ -396,26 +436,32 @@ def operate(request, now=None):
                                (key, owner, _hash(scope), category, day, instance, 'reserved', reserve, None, now, now))
             connection.execute("INSERT OR IGNORE INTO budget_meta VALUES ('coverage_start',?)", (str(now),))
             return {'allowed': True, 'reason': 'decision_only' if limit and reserve == 0 else 'reserved', 'category': category, 'limited': bool(limit), 'decision_only': bool(limit and reserve == 0),
-                    'state': _summary(connection, config, now)['buckets'][category]}
+                    'state': _bucket_summary(connection, config, day, owner, category)}
         if row is None or row['instance_id'] != instance:
             raise BudgetError('budget_reservation_unavailable', 409)
-        if request['operation'] == 'check':
+        if operation == 'check':
             # A reserved turn may use its own allocation even when it occupies
             # the last daily slot. Other reservations cannot borrow it.
-            used = _summary(connection, config, now)['buckets'][category]
+            used = _bucket_summary(connection, config, day, owner, category)
             allocated = row['reserve_micros'] if row['status'] == 'reserved' else 0
             allowed = (row['status'] in ('reserved', 'settled') and row['day'] == day and
                        (not limit or row['reserve_micros'] > 0 and
                         _micros(used['spent_cny']) + _micros(used['reserved_cny']) - allocated < limit))
+            if _config()[1] != revision:
+                raise BudgetError('budget_configuration_changed', 409)
             return {'allowed': allowed, 'reason': 'within_reservation' if allowed else 'reservation_day_changed' if row['day'] != day else 'budget_exhausted', 'category': category, 'limited': bool(limit)}
         if request['operation'] == 'unknown':
             if row['status'] == 'reserved':
                 connection.execute("UPDATE budget_turns SET status='unknown',updated_at=? WHERE turn_key=?", (now, key))
             return {'settled': False, 'status': row['status'] if row['status'] == 'settled' else 'unknown'}
         receipt = request.get('receipt')
-        if not isinstance(receipt, dict) or set(receipt) != {'api_cost_cny', 'start_seq', 'end_seq', 'calls', 'priced', 'budget_contract'} or not _is_contract(receipt.get('budget_contract')) or receipt['priced'] is not True or any(type(receipt[k]) is not int or not 0 <= receipt[k] <= 2**53 - 1 for k in ('start_seq','end_seq','calls')) or receipt['end_seq'] <= receipt['start_seq'] or receipt['calls'] < 1:
+        if not isinstance(receipt, dict) or set(receipt) != {'api_cost_cny', 'start_seq', 'end_seq', 'calls', 'priced', 'budget_contract'} or not _is_contract(receipt.get('budget_contract')) or receipt['priced'] is not True or any(type(receipt[k]) is not int or not 0 <= receipt[k] <= 2**53 - 1 for k in ('start_seq','end_seq','calls')) or receipt['end_seq'] <= receipt['start_seq']:
             raise BudgetError('invalid_budget_cost_receipt', 400)
         spent = _micros(receipt['api_cost_cny'])
+        # A trusted, claimed autonomous turn can yield before any model call.
+        # Keep its terminal ledger key without charging or holding a reserve.
+        if receipt['calls'] == 0 and (category != 'autonomy' or spent != 0 or row['status'] == 'unknown'):
+            raise BudgetError('invalid_budget_cost_receipt', 400)
         receipt_hash = _hash(_json(receipt))
         if row['status'] == 'settled':
             if row['receipt_hash'] != receipt_hash:
@@ -657,6 +703,72 @@ def migrate_cny(expected_fingerprint, archive_dir):
         connection.close()
 
 
+class LedgerWorker:
+    """Keep the local WAL open while the serial pipe is active, never cache a decision or a balance."""
+    def __init__(self):
+        self.connection = self.identity = None
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+        self.connection = self.identity = None
+
+    @staticmethod
+    def binding():
+        path = _ledger_files(_paths()[1])
+        info = path.stat()
+        if info.st_nlink != 1 or not info.st_ino:
+            raise BudgetError("unsafe_budget_path")
+        return path, info.st_dev, info.st_ino
+
+    def keep_open(self):
+        identity = self.binding()
+        path = identity[0]
+        if os.name != "nt":
+            return
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path.anchor)) != 3:
+            return  # Never switch a network share or removable installation.
+        # Only after a normal, validated v2 write. V1 migration, snapshots and read-only checks do not opt in.
+        db = sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=0.05, isolation_level=None)
+        try:
+            _validate_db(db)
+            db.execute("PRAGMA synchronous=FULL")
+            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal":
+                db.execute("PRAGMA busy_timeout=5000")
+                db.row_factory = sqlite3.Row
+                if self.binding() == identity:
+                    self.connection, self.identity = db, identity
+        finally:
+            if self.connection is not db:
+                db.close()
+
+    def run(self, raw):
+        # Always re-read project, amount limits, owner and ledger within the original per-turn transaction.
+        project_conf.load(reload=True)
+        request = json.loads(raw.decode('utf-8'))
+        if self.connection is not None:
+            try:
+                if self.binding() != self.identity:
+                    self.close()
+            except (OSError, BudgetError):
+                self.close()
+                raise
+        try:
+            result = operate(request, _session=self.connection)
+        except BaseException:
+            self.close()
+            raise
+        if self.connection is None and (result.get("bound") or
+                result.get("allowed") and request.get("operation") == "reserve"):
+            try:
+                self.keep_open()
+            except (OSError, ValueError, sqlite3.Error):
+                # A busy file cannot invalidate a reservation that has already committed.
+                self.close()
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stdin-json', action='store_true')
@@ -686,6 +798,13 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--reply-worker']:
+        from reply_worker import serve
+        worker = LedgerWorker()
+        try:
+            raise SystemExit(serve(worker.run, 65536))
+        finally:
+            worker.close()
     try:
         main()
     except Exception as error:

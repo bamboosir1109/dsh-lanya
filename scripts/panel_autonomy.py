@@ -6,6 +6,7 @@ by the currently running process. Only the actual project opportunity interval
 may be edited here; silence and delivery policy are outside this API.
 """
 from contextlib import contextmanager
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -38,14 +39,23 @@ def _ordinary(path):
     return path
 
 
-def _security(path):
-    if os.name != "nt":
-        return b""
+@lru_cache(maxsize=1)
+def _file_security_api():
+    # Retain only the Windows function binding. Permissions are always reread.
     import ctypes
     from ctypes import wintypes
     api = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
     api.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
     api.restype = wintypes.BOOL
+    return api
+
+
+def _security(path):
+    if os.name != "nt":
+        return b""
+    import ctypes
+    from ctypes import wintypes
+    api = _file_security_api()
     size = wintypes.DWORD()
     api(str(path), 7, None, 0, ctypes.byref(size))
     _need(ctypes.get_last_error() == 122 and 0 < size.value <= 1024 * 1024)
@@ -72,10 +82,12 @@ def _record(path, limit=2 * 1024 * 1024):
     acl = _security(path)
     with path.open("rb") as stream:
         _need(same_handle(os.fstat(stream.fileno())))
-        raw = stream.read(limit + 1)
+        # The cap was checked before opening. Keep a sentinel byte for
+        # growth without allocating a maximum-sized buffer for each note.
+        raw = stream.read(before.st_size + 1)
         _need(len(raw) == before.st_size and same_handle(os.fstat(stream.fileno())))
     with path.open("rb") as second:
-        _need(same_handle(os.fstat(second.fileno())) and second.read(limit + 1) == raw and
+        _need(same_handle(os.fstat(second.fileno())) and second.read(before.st_size + 1) == raw and
               same_handle(os.fstat(second.fileno())))
     _need(signature(path.lstat()) == signature(before) and _security(path) == acl)
     return {"signature": signature(before), "sha256": hashlib.sha256(raw).hexdigest(),

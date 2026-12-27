@@ -12,7 +12,11 @@
     const saved = Number(localStorage.getItem(bestKey))
     if (Number.isSafeInteger(saved) && saved >= 0) best = saved
   } catch { /* The game remains playable with storage disabled. */ }
-  let state = game.createGame()
+  // The isolated reader can hand off one verified save. A normal page,
+  // a restart click or a reload always starts a new game.
+  const savedGame = globalThis.location?.origin === 'https://play.invalid' && globalThis.__lanyaSavedGame
+  if (savedGame) delete globalThis.__lanyaSavedGame
+  let state = savedGame ? game.createState(savedGame.board, savedGame.score, savedGame.moves) : game.createGame()
   let pointer = null
 
   function render(spawned = null) {
@@ -34,6 +38,7 @@
       cell.setAttribute('aria-label', value ? String(value) : '空格')
       return cell
     }))
+    status.dataset.moves = String(state.moves)
     status.dataset.state = state.over ? 'over' : state.won ? 'won' : 'playing'
     status.textContent = state.over ? '没有可移动的格子了。再来一局？' : state.won ?
       '合成2048了！还可以继续挑战。' : state.moves ? `第 ${state.moves} 步，继续找下一次合并。` : '从任意方向开始吧。'

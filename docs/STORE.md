@@ -59,11 +59,17 @@ dsh-market 和使用 awesome-dsh-plugin 同一索引的其他展示站，按同�
 
 ## 可直接使用的项目介绍
 
-中文：Windows DSH QQ 角色集成包，连接 NapCatQQ / SnowLuma、B站互动、本地 GPT-SoVITS 语音、可塑记忆与日记、自主活动和控制台。开发预览，外部组件与配套服务需分别配置。
+**中文简介**
 
-English: A modular Windows QQ character integration kit for DeepSeek Harness, connecting NapCatQQ or SnowLuma, Bilibili interactions, local GPT-SoVITS voice, revisable memory and diaries, autonomous activities and a dashboard. Development preview; external components and companion services require separate setup.
+dsh-lanya 是面向 DeepSeek Harness 的可扩展 QQ 角色集成包。选择 NapCatQQ 或 SnowLuma，按需接入 B 站互动、GPT-SoVITS 语音、可塑记忆与日记、Android 和电脑工具。用本地控制台查看她的日常，还能向 Persona 分享只读摘要。Windows 开发预览，配套服务需分别配置。
 
-项目截图在根 `screenshots.json` 声明，全部来自公开示例演示。可以使用本仓库提供的公开图标、截图和演示链接；不使用真实账号、私人对话、记忆、账本、本机配置或凭据作为宣传素材。
+**English**
+
+dsh-lanya is a modular QQ character kit for DeepSeek Harness on Windows. Choose NapCatQQ or SnowLuma and add Bilibili, GPT-SoVITS speech, revisable memory and diaries, Android or desktop tools. Follow activities in a local dashboard and share read-only summaries with Persona. Development preview. Companion services require separate setup.
+
+[项目图标](assets/icon.png) · [分享图 1200 × 630](assets/lanya-social.png) · [电脑任务示例](assets/showcase-computer.png) · [交互演示](https://bamboosir1109.github.io/dsh-lanya/#demo) · [48 秒短片](https://bamboosir1109.github.io/dsh-lanya/#story)
+
+目录截图在根 [screenshots.json](../screenshots.json) 声明，全部来自公开演示。宣传素材不使用真实账号、私人对话、记忆、账本、本机配置或凭据。
 
 ## 后续维护
 

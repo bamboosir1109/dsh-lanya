@@ -23,7 +23,7 @@ class ReplayPatchTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.plugin = self.root / "plugin"
         shutil.copytree(ROOT / "tests/fixtures/onebot_policy", self.plugin)
-        shutil.copyfile(ROOT / "tests/fixtures/onebot_replay/lib/replay.js", self.plugin / "lib/replay.js")
+        shutil.copyfile(ROOT / "tests/fixtures/onebot_egress/lib/replay.js", self.plugin / "lib/replay.js")
         self.state = self.root / "production-sentinel.json"
         self.state.write_bytes(b'{"synthetic_production_sentinel":true}\n')
         preview = base.patch(self.plugin, state_file=self.state)

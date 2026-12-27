@@ -46,7 +46,31 @@ document.querySelector('[data-copy]').addEventListener('click', async event => {
   catch { status.textContent = '未能复制，请手动选择上方命令。'; }
 });
 
-// Reproducible public screenshots retain the example-data labels.
+const goal = document.getElementById('sample-goal');
+const rows = [...document.querySelectorAll('.bench-row')];
+function compareSampleTimes() {
+  const seconds = goal.valueAsNumber;
+  document.getElementById('sample-seconds').value = seconds + ' 秒';
+  let slow = 0;
+  for (const row of rows) {
+    const over = Number(row.dataset.ms) > seconds * 1000;
+    row.classList.toggle('over', over);
+    if (over) slow++;
+  }
+  document.getElementById('bench-verdict').textContent = slow
+    ? rows.length + ' 项均已完成，' + slow + ' 项超出目标。'
+    : rows.length + ' 项均在目标时间内完成。';
+}
+goal.addEventListener('input', compareSampleTimes);
+compareSampleTimes();
+
+const theme = document.getElementById('theme-toggle');
+if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+  dashboard.classList.add('demo-dark');
+  theme.setAttribute('aria-pressed', 'true');
+  theme.textContent = '切换浅色';
+}
+
+// Shared links point only to the built-in examples.
 const preview = new URLSearchParams(location.search);
-if (preview.get('capture') === '1') document.body.classList.add('capture');
 selectView(preview.get('view'));

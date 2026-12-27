@@ -187,6 +187,16 @@ class PanelMemeTargets(unittest.TestCase):
         self.assertEqual(rows[0]['task_state'], 'unknown')
         self.assertFalse(rows[0]['inactive_verified'])
 
+    def test_schedule_display_retries_empty_and_does_not_cross_modes(self):
+        with mock.patch.object(self.panel, 'scheduled_tasks', side_effect=[
+                [], [{'name': 'one'}], [{'name': 'two'}], [{'name': 'live'}]]) as collect:
+            self.assertEqual(self.panel.task_display('unified'), [])
+            self.panel.task_display('unified')[0]['name'] = 'changed'
+            self.assertEqual(self.panel.task_display('unified'), [{'name': 'one'}])
+            self.assertEqual(self.panel.task_display('legacy'), [{'name': 'two'}])
+            self.assertEqual(self.panel.scheduled_tasks(), [{'name': 'live'}])
+            self.assertEqual(collect.call_count, 4)
+
 
 if __name__ == '__main__':
     unittest.main()

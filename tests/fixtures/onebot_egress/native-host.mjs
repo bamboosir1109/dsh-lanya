@@ -23,7 +23,7 @@ export async function nativeHost(plugin, directory, { nativeMedia = null, peer =
   function guard(source) {
     const result = { ...source }
     for (const name of ['readFile', 'readFileSync', 'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'mkdir', 'mkdirSync',
-      'rename', 'renameSync', 'unlink', 'unlinkSync', 'openSync', 'writeSync', 'readSync', 'fsyncSync', 'closeSync',
+      'rename', 'renameSync', 'unlink', 'unlinkSync', 'openSync', 'writeSync', 'readSync', 'fsync', 'fsyncSync', 'closeSync',
       'existsSync', 'statSync', 'lstatSync', 'readdirSync', 'realpathSync', 'linkSync', 'copyFileSync']) {
       if (typeof source[name] !== 'function') continue
       result[name] = (file, ...args) => {

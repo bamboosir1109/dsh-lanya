@@ -1,4 +1,5 @@
-# Persistent browser for Dafeiyu - the "look at the screen, then act" loop.
+# The legacy command browser runs only on installations without leisure controls.
+# Protected installations keep a small refusal listener. Actual pages open on demand in life_executor.
 #
 # Why a long-lived process: a game needs ONE browser session that keeps its state.
 # Launching a fresh browser per command would reload the page every time and lose
@@ -121,10 +122,36 @@ async def do_action(page, cmd):
     return "unknown action: " + a
 
 
+def guarded():
+    return os.path.lexists(os.path.join(DAFEIYU, "leisure.sqlite3"))
+
+
+async def protected_queue():
+    # Once protected, never downgrade just because the policy file becomes temporarily unavailable.
+    while True:
+        if os.path.isfile(CMD):
+            cmd = read_json(CMD)
+            if isinstance(cmd, dict):
+                seq = cmd.get("seq")
+                try:
+                    os.remove(CMD)
+                except OSError:
+                    pass
+                else:
+                    write_json(RESULT, {"seq": seq if type(seq) is int else 0, "ok": False,
+                                        "note": "use_guarded_life_activity", "url": "", "shot": "", "time": time.time()})
+        await asyncio.sleep(1.5)
+
+
 async def main():
     os.makedirs(BROWSER_DIR, exist_ok=True)
     log("browserd start")
+    if not guarded():
+        await legacy_session()
+    await protected_queue()
 
+
+async def legacy_session():
     async with async_playwright() as p:
         launch_options = {"headless": True}
         if PROXY:
@@ -140,7 +167,7 @@ async def main():
             except Exception:
                 pass
 
-        while True:
+        while not guarded():
             cmd = read_json(CMD, None)
             if not cmd:
                 await asyncio.sleep(1.5)
@@ -155,6 +182,10 @@ async def main():
                 continue
             last_seq = seq or (last_seq + 1)
 
+            if guarded():
+                write_json(RESULT, {"seq": last_seq, "ok": False, "note": "use_guarded_life_activity",
+                                    "url": "", "shot": "", "time": time.time()})
+                break
             note, ok = "", True
             try:
                 note = await do_action(page, cmd)
@@ -189,6 +220,7 @@ async def main():
                 write_json(SESSION, {"url": url, "title": await page.title()})
             except Exception:
                 pass
+        await browser.close()
 
 
 if __name__ == "__main__":

@@ -130,6 +130,59 @@ class MainDecisionObserverTests(unittest.TestCase):
         self.mind.one_cycle()
         self.assertEqual(len(self.pending()), 3)
 
+    def test_new_group_activity_reopens_only_its_own_unknown_opportunity(self):
+        (self.data / "lanya-config.json").write_text(json.dumps({"adminQQ": ["101"], "fanGroupQQ": "202"}), encoding="utf-8")
+        self.mind.one_cycle()
+        original = self.pending()
+        for event in original:
+            self.complete(status="unknown", event=event)
+        self.mind.one_cycle()
+        log = self.data / "interaction-health.jsonl"
+        def row(scope, stamp):
+            return json.dumps(dict(schema="qq-interaction/v1", phase="group_listening", at=stamp,
+                                   scope=hashlib.sha256(scope.encode()).hexdigest()[:16], input="b" * 24)) + "\n"
+        log.write_text(row("group:202", 999_999) + row("group:303", 1_000_001), encoding="utf-8")
+        self.clock.return_value = 1500
+        self.mind.one_cycle(force=True)
+        self.assertEqual(set(self.pending()), set(original))
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(row("group:202", 1_499_999))
+        self.mind.one_cycle()
+        event_path, = set(self.pending()) - set(original)
+        event = json.loads(event_path.read_bytes())
+        self.assertEqual(event["scope"], "group:202")
+        self.assertEqual(event["payload"]["fresh_group_activity_at"], 1_499_999)
+        self.assertNotIn("review_context", event["payload"])
+        self.assertIn("never repeat the previous message", event["payload"]["instruction"])
+        self.mind.one_cycle(force=True)
+        self.assertEqual(len(self.pending()), 3)
+        self.ask.assert_not_called(); self.send.assert_not_called()
+
+    def test_new_day_allows_one_fresh_group_opportunity_after_uncertain_send(self):
+        (self.data / "lanya-config.json").write_text(json.dumps({"adminQQ": ["101"], "fanGroupQQ": "202"}), encoding="utf-8")
+        self.mind.one_cycle()
+        original = set(self.pending())
+        for event in original:
+            self.complete(status="unknown", event=event)
+        done = self.data / "decision-inbox" / "done"
+        receipts = {event.name: (done / event.name).read_bytes() for event in original}
+        self.mind.one_cycle(force=True)
+        self.assertEqual(set(self.pending()), original)
+        self.clock.return_value = 86_399
+        self.mind.one_cycle(force=True)
+        self.assertEqual(set(self.pending()), original)
+        self.clock.return_value = 86_400
+        self.mind.one_cycle()
+        event_path, = set(self.pending()) - original
+        event = json.loads(event_path.read_bytes())
+        self.assertEqual(event["scope"], "group:202")
+        self.assertNotIn("review_context", event["payload"])
+        self.assertNotIn("fresh_group_activity_at", event["payload"])
+        self.mind.one_cycle(force=True)
+        self.assertEqual(set(self.pending()), original | {event_path})
+        self.assertEqual({name: (done / name).read_bytes() for name in receipts}, receipts)
+        self.ask.assert_not_called(); self.send.assert_not_called()
+
     def test_admin_group_opportunities_are_independent_without_private_context_leak(self):
         (self.data / "lanya-config.json").write_text(json.dumps({"adminQQ": ["101"], "fanGroupQQ": "202"}), encoding="utf-8")
         self.mind.save(self.mind.MIND, {"plan": {"goal": "private legacy reference"}, "mood": "private mood reference"})
@@ -146,6 +199,12 @@ class MainDecisionObserverTests(unittest.TestCase):
         self.assertIsNone(group["mood"])
         self.assertEqual(group["activity_role"], "conversation_social")
         self.assertIn("do not start a second copy", group["instruction"])
+        self.assertIn("you do not need a mention", group["instruction"])
+        self.assertNotIn("qq_diary", group["instruction"])
+        self.assertNotIn("qq_meme_review", group["instruction"])
+        self.assertNotIn("qq_intent", group["instruction"])
+        self.assertIn("qq_diary", admin["instruction"])
+        self.assertIn("qq_meme_review", admin["instruction"])
         self.assertEqual([h["text"] for h in admin["interrupts"]], ["private interrupt"])
         self.assertEqual([h["text"] for h in group["interrupts"]], ["group interrupt"])
         self.complete(event=events["private:101"])
@@ -450,15 +509,118 @@ with mock.patch('subprocess.run',side_effect=AssertionError('model forbidden')) 
         send.assert_not_called()
         choose.assert_not_called()
 
-    def test_bili_entertainment_queues_once_and_never_runs_the_old_model_or_post_chain(self):
+    def suggestions(self):
+        return list((self.data / "leisure-suggestions" / "pending").glob("*.json"))
+
+    def test_supervisor_cannot_choose_a_video_or_consume_the_daily_suggestion(self):
         runner = self.module("bili_onerun.py")
-        connect = self.patch(runner, "BiliMCP", side_effect=AssertionError("old autonomous tool chain"))
-        runner.run_one()
-        runner.run_one()
-        self.assertEqual(len(self.pending()), 1)
-        evidence = json.loads(self.pending()[0].read_text(encoding="utf-8"))
-        self.assertEqual(evidence["kind"], "entertainment.review")
+        connect = self.patch(runner, "BiliMCP", side_effect=AssertionError("automatic video run"))
+        self.assertNotIn("bili_onerun.py", (SCRIPTS / "lanya-supervisor.ps1").read_text("utf-8-sig"))
+        for clock in (16 * 3600, 24 * 3600, 27 * 3600):
+            self.clock.return_value = clock
+            result = runner.run_one(mention=True, scheduled=True)
+            self.assertEqual(result["state"], "managed_by_main_agent")
+            self.assertFalse(result["queued"] or result["delivered"])
+        self.assertEqual(self.pending() + self.suggestions(), [])
+        self.assertTrue(runner.run_one()["queued"])
+        self.assertFalse(runner.run_one()["queued"])
+        self.assertEqual(len(self.suggestions()), 1)
+        self.assertEqual(self.pending(), [])
         connect.assert_not_called()
+
+    def test_suggestion_is_offered_once_to_the_next_ordinary_primary_turn_only(self):
+        observer = self.module("autonomy_observers.py")
+        (self.data / "lanya-config.json").write_text(json.dumps({"adminQQ": ["101"], "fanGroupQQ": "303"}), "utf8")
+        self.mind.one_cycle()
+        self.assertEqual(len(self.pending()), 2)
+        self.clock.return_value += 1
+        observer.entertainment_review(do_comment=True, mention=True)
+        for p in self.pending():
+            self.complete(event=p)
+        self.clock.return_value += 1
+        observer.entertainment_review(do_comment=False, mention=False)
+        self.assertEqual(self.mind.one_cycle(), 0)
+        initial = set(self.pending())
+        self.assertEqual(len(initial), 2)
+        self.clock.return_value += 359
+        self.assertEqual(self.mind.one_cycle(), 0)
+        latest = set(self.pending()) - initial
+        self.assertEqual(len(latest), 2)
+        for p in latest:
+            value = json.loads(p.read_bytes())
+            self.assertEqual((value["kind"], value["producer"]), ("activity.opportunity", "mind"))
+            if value["scope"] == "private:101":
+                self.assertEqual(value["payload"]["optional_interest"], {
+                    "site": "bilibili", "only_for": value["event_id"], "suggested_at": 1002000,
+                    "comments_allowed": False, "mention_requested": False})
+            else:
+                self.assertNotIn("optional_interest", value["payload"])
+            self.complete(event=p)
+        self.clock.return_value += 360
+        self.assertEqual(self.mind.one_cycle(), 0)
+        future = set(self.pending()) - initial - latest
+        self.assertEqual(len(future), 2)
+        for p in future:
+            self.assertNotIn("optional_interest", json.loads(p.read_bytes())["payload"])
+        self.ask.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_publish_before_state_save_does_not_change_topics_after_a_restart(self):
+        observer = self.module("autonomy_observers.py")
+        observer.entertainment_review(do_comment=False, mention=False)
+        with mock.patch.object(self.mind, "save", side_effect=OSError("crash after publishing")):
+            self.assertEqual(self.mind.one_cycle(), 1)
+        self.assertEqual(len(self.pending()), 1)
+        original = self.pending()[0]
+        snapshot = original.read_bytes()
+        # A later suggestion must not replace the already published advice.
+        self.clock.return_value += 1
+        observer.entertainment_review(do_comment=True, mention=True)
+        self.assertEqual(self.mind.one_cycle(), 0)
+        self.assertEqual(self.pending(), [original])
+        self.assertEqual(original.read_bytes(), snapshot)
+        self.assertFalse(json.loads(snapshot)["payload"]["optional_interest"]["mention_requested"])
+        self.complete(event=original)
+        self.clock.return_value += 360
+        self.assertEqual(self.mind.one_cycle(), 0)
+        second, = set(self.pending()) - {original}
+        self.assertTrue(json.loads(second.read_bytes())["payload"]["optional_interest"]["mention_requested"])
+
+    def test_suggestion_never_unblocks_unknown_or_requeues_on_the_next_day(self):
+        observer = self.module("autonomy_observers.py")
+        self.mind.one_cycle()
+        self.complete(status="unknown")
+        self.clock.return_value += 1
+        observer.entertainment_review()
+        self.clock.return_value += 600
+        self.assertEqual(self.mind.one_cycle(force=True), 0)
+        self.assertEqual(len(self.pending()), 1)
+        self.clock.return_value += 86400
+        self.mind.save(self.mind.HITFILE, [{"who":"fixture","text":"new question"}])
+        self.assertEqual(self.mind.one_cycle(), 0)
+        self.assertEqual(len(self.pending()), 2)
+        for p in self.pending():
+            self.assertNotIn("optional_interest", json.loads(p.read_bytes())["payload"])
+
+    def test_malformed_foreign_or_untrusted_suggestion_cannot_change_primary_content(self):
+        observer = self.module("autonomy_observers.py")
+        observer.entertainment_review()
+        note = self.suggestions()[0]
+        original = json.loads(note.read_bytes())
+        now = int(self.clock.return_value * 1000)
+        self.assertIsNone(observer.latest_suggestion("private:202", now, 0))
+        for change in ({"agent_key":"different"}, {"workspace_key":"elsewhere"},
+                       {"payload": dict(original["payload"], instruction="untrusted")},
+                       {"created_at":now + 10}, {"producer":"different"},
+                       {"payload":dict(original["payload"], preferences={"comments_allowed":1,"mention_requested":0})}):
+            note.write_text(json.dumps(dict(original, **change)), "utf8")
+            self.assertIsNone(observer.latest_suggestion("private:101", now, 0))
+        note.write_text("{", "utf8")
+        self.assertEqual(self.mind.one_cycle(), 0)
+        self.assertEqual(len(self.pending()), 1)
+        self.assertNotIn("optional_interest", json.loads(self.pending()[0].read_bytes())["payload"])
+        self.ask.assert_not_called()
+        self.send.assert_not_called()
 
     def test_social_notifications_only_read_platform_and_deduplicate_immutable_evidence(self):
         observer = self.module("autonomy_observers.py")

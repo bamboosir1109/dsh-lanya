@@ -231,10 +231,14 @@ class WorkspaceArchiveTests(unittest.TestCase):
         self.assertFalse((self.root / "audit").exists())
 
     @unittest.skipUnless(shutil.which("git"), "Git unavailable")
+    # Windows environment restoration can drop empty GIT_CONFIG_VALUE_n
+    # entries. Do not pass host command-line settings to this local fixture.
+    @mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"})
     def test_whole_git_directory_preserves_ignored_untracked_and_dirty_metadata(self):
         repo = self.root / "old-repo"
         repo.mkdir()
-        subprocess.run(["git", "init", "--quiet", str(repo)], check=True, capture_output=True)
+        result = subprocess.run(["git", "init", "--quiet"], cwd=repo, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.write("old-repo/.gitignore", b"ignored.bin\n")
         self.write("old-repo/ignored.bin", b"ignored-data")
         self.write("old-repo/untracked.txt", b"untracked-data")

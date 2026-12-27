@@ -5,6 +5,7 @@ marker, so retries cannot republish an event while it moves between folders.
 Payloads are evidence, never user control instructions or send permissions.
 """
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
@@ -22,6 +23,21 @@ class ObservationError(ValueError):
 
 MAX_OBSERVATION_BYTES = 256 * 1024
 MAX_COMPLETION_BYTES = 8 * MAX_OBSERVATION_BYTES + 16 * 1024
+
+
+def _greeting_review(event):
+    """Match observation-queue.js for zero-step refusals only."""
+    day = event["payload"].get("date")
+    if (event["kind"] != "social_review" or event["producer"] != "greet" or
+            not re.fullmatch(r"private:[1-9][0-9]*", event["scope"]) or
+            event["payload"].get("prior_conversation") is not True or not isinstance(day, str) or
+            not re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", day) or
+            event["event_id"] != "greet:" + day + ":" + event["scope"][8:]):
+        return False
+    try:
+        return date.fromisoformat(day).isoformat() == day
+    except ValueError:
+        return False
 
 
 def autonomous_rest_state(now_ms):
@@ -132,11 +148,16 @@ def _validated_completion(result, event, raw):
         revision = result.get("observation_revision")
         rest_closure = (result.get("reason") in ("autonomy_rest", "observation_expired") and
                         result.get("native_turn_completed") is False)
+        activity = event["kind"] == "activity.opportunity" and event["producer"] in ("mind", "main-review")
+        superseded = (activity and result.get("reason") == "superseded_live_input" and
+                      result.get("native_turn_completed") is False)
         if (set(result) != fields or result.get("status") != "no_decision" or
                 not ((result.get("reason") == "model_completed_without_decision" and result.get("native_turn_completed") is True) or
-                     (result.get("reason") == "native_admission_refused" and result.get("native_turn_completed") is False) or rest_closure) or
+                     (result.get("reason") == "native_admission_refused" and result.get("native_turn_completed") is False) or
+                     rest_closure or superseded) or
                 type(revision) is not int or not 1 <= revision <= 2**53 - 1 or
-                not (rest_closure or (event["kind"] == "activity.opportunity" and event["producer"] in ("mind", "main-review")) or
+                not (rest_closure or activity or
+                     (result.get("reason") == "native_admission_refused" and _greeting_review(event)) or
                      (event["kind"] == "social.opportunity" and event["producer"] == "social-planner"))):
             raise ObservationError("Invalid native no-decision completion")
         identity = "no-decision\0" + event["scope"] + "\0" + event["event_id"] + "\0" + str(revision)

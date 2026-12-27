@@ -95,6 +95,40 @@ class DaemonPathsTests(unittest.TestCase):
         self.urlopen.assert_not_called()
         self.launch.assert_not_called()
 
+    def test_protected_browser_does_not_open_an_extra_chromium_or_follow_raw_commands(self):
+        import asyncio
+        browser = self.load("browserd.py")
+        Path(browser.BROWSER_DIR).mkdir()
+        (self.data / "leisure.sqlite3").touch()
+        Path(browser.CMD).write_text('{"action":"click","seq":9}', encoding="utf8")
+        with mock.patch.object(browser, "log"), mock.patch.object(browser.asyncio, "sleep", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                asyncio.run(browser.main())
+        self.assertFalse(Path(browser.CMD).exists())
+        result = json.loads(Path(browser.RESULT).read_text())
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["seq"], 9)
+        self.assertEqual(result["note"], "use_guarded_life_activity")
+        self.assert_no_external_work()
+
+    def test_daemon_cli_is_explicit_and_json_writes_are_atomic(self):
+        common = self.load("daemon_io.py")
+        cli = self.root / "custom" / "resources" / "runtime" / "cli" / "bin" / "dsh.cmd"
+        cli.parent.mkdir(parents=True)
+        cli.touch()
+        with mock.patch.dict(os.environ, {"DSH_ROOT": str(self.root / "custom")}):
+            self.assertEqual(common.cli_path(), str(cli))
+        with mock.patch.dict(os.environ, {"DSH_ROOT": "relative"}):
+            self.assertEqual(common.cli_path(), "")
+        marker = self.data / "status.json"
+        self.assertTrue(common.save(marker, {"ok": True}))
+        self.assertFalse(common.save(marker, {"invalid": float("nan")}))
+        with mock.patch.object(os, "replace", side_effect=PermissionError):
+            self.assertFalse(common.save(marker, {"ok": False}))
+        self.assertEqual(common.load(marker, None), {"ok": True})
+        self.assertEqual(list(marker.parent.iterdir()), [marker])
+        self.assert_no_external_work()
+
     def test_fresh_marker_does_not_exit_plugin_consumers(self):
         for name in NAMES[:4]:
             with self.subTest(script=name):

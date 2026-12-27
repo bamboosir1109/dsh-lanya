@@ -93,6 +93,46 @@ class PanelMemoryProjectionTests(unittest.TestCase):
         self.assertEqual(value['hits'][0]['presentation']['title_origin'], 'content_excerpt')
         self.assertEqual(path.read_bytes(), before)
 
+    def test_admin_index_reranks_and_refreshes_even_on_same_version_edits(self):
+        from memory_index import Index
+        path = self.database()
+        def hits(query, **filters):
+            return [row['id'] for row in self.module.memory_records(query, **filters)['entries']]
+        with mock.patch.object(Index, 'management', wraps=Index.management) as build:
+            self.assertEqual(hits('登山'), ['first'])
+            self.assertEqual(hits('观星'), ['second'])
+            self.assertEqual(build.call_count, 1)
+            with closing(sqlite3.connect(path)) as con, con:
+                con.execute("UPDATE entries SET text='蓝色雨伞' WHERE id='first'")
+            self.assertEqual(hits('登山'), [])
+            self.assertEqual(hits('雨伞'), ['first'])
+            self.assertEqual(build.call_count, 2)
+            self.assertEqual(hits('雨伞', start='2026-11-02'), [])
+            self.assertEqual(build.call_count, 3)
+        self.module.MEMENTO_DB = str(self.root / 'missing.db')
+        with self.assertRaises(sqlite3.OperationalError):
+            hits('观星')
+
+    def test_management_track_precedes_limit_and_pages_include_duplicate_text(self):
+        path = self.database()
+        with closing(sqlite3.connect(path)) as con, con:
+            for n in range(60):
+                con.execute("INSERT INTO entries SELECT ?,?,scope,workspace_key,agent_key,text,source,tags,"
+                            "version,?,updated_at,session_id,recall_count,last_recalled FROM entries WHERE id='first'",
+                            ('clone-' + str(n), 'user' if n < 3 else 'agent', n + 1))
+        before = path.read_bytes()
+        for query in ('', '&q=登山'):
+            url = '/api/memory/search?track=user&limit=2' + query
+            _, first = self.route(url)
+            _, last = self.route(url + '&offset=2')
+            self.assertTrue(first['has_more'])
+            self.assertFalse(last['has_more'])
+            self.assertEqual(first['filtered_candidates'], 3)
+            self.assertEqual({r['id'] for r in first['hits'] + last['hits']}, {'clone-0', 'clone-1', 'clone-2'})
+        for invalid in ('track=foreign', 'offset=-1', 'offset=oops'):
+            self.assertFalse(self.route('/api/memory/search?' + invalid)[1]['ok'])
+        self.assertEqual(before, path.read_bytes())
+
     def test_bad_range_and_database_errors_are_not_empty_success_or_raw_paths(self):
         self.database()
         code, value = self.route('/api/memory/search?q=map&start=2026-99-99')

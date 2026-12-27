@@ -283,6 +283,9 @@ test('observations have no user/control authority and a separate pinned dedup na
   const event = { scope, eventId: 'obs:one', kind: 'quiet', producer: 'fixture', createdAt: 100 }
   const observed = await policy.recordObservation(event)
   assert.equal(observed.accepted, true)
+  await assert.rejects(() => policy.completeObservationWithoutDecision({ scope, eventId: event.eventId,
+    expectedRevision: observed.revision, nativeTurnCompleted: false, nativeSupersedingRevision: observed.revision + 1 }),
+  /exact undecided no-delivery turn/)
   assert.equal((await policy.decide({ scope, messageId: event.eventId, expectedRevision: observed.revision,
     verdict: 'resume', controlUpdate: true })).reason, 'unauthorized_control')
   const decided = await policy.decide({ scope, messageId: event.eventId, expectedRevision: observed.revision, verdict: 'idle' })
@@ -294,8 +297,24 @@ test('observations have no user/control authority and a separate pinned dedup na
   await assert.rejects(() => policy.recordObservation({ ...event, eventId: 'obs:two' }), /Pinned observation capacity/)
   const badAck = await policy.ackObservation({ scope, eventId: event.eventId, decisionId: 'not-the-decision' })
   assert.equal(badAck.acknowledged, false)
-  const ack = await policy.ackObservation({ scope, eventId: event.eventId, decisionId: duplicate.decision.decisionId })
-  assert.equal(ack.acknowledged, true)
+  const batch = await policy.ackObservations([
+    { scope, eventId: 'obs:missing', decisionId: 'unknown' },
+    { scope, eventId: event.eventId, decisionId: 'not-the-decision' },
+    { scope, eventId: event.eventId, decisionId: duplicate.decision.decisionId },
+  ])
+  assert.deepEqual(batch, [{ acknowledged: false, reason: 'unknown_observation' },
+    { acknowledged: false, reason: 'decision_mismatch' }, { acknowledged: true }])
+  const history = Array.from({ length: 64 }, (_, i) => ({ scope, eventId: 'obs:history-' + i, decisionId: 'missing' }))
+  const settled = fs.readFileSync(stateFile)
+  const before = fs.statSync(stateFile, { bigint: true })
+  const empty = await policy.ackObservations(history)
+  assert.equal(empty.length, 64)
+  assert.ok(empty.every(result => result.reason === 'unknown_observation'))
+  assert.deepEqual(fs.readFileSync(stateFile), settled)
+  const after = fs.statSync(stateFile, { bigint: true })
+  assert.equal(after.ino, before.ino)
+  assert.equal(after.mtimeNs, before.mtimeNs)
+  await assert.rejects(() => policy.ackObservations([...history, history[0]]), /bounded/)
   assert.equal((await policy.recordObservation({ ...event, eventId: 'obs:two' })).accepted, true)
 })
 
@@ -338,6 +357,52 @@ test('corrupt JSON and schema never fall back to an open state', async (t) => {
     await assert.rejects(() => policy.recordInbound(inbound('new')), PolicyStateError)
     assert.equal(fs.readFileSync(stateFile, 'utf8'), corrupt)
   }
+})
+
+test('read-only checks always validate fresh disk state, including unrelated scopes', async (t) => {
+  const {policy, stateFile} = temporary(t)
+  const {ticket} = await verdict(policy, inbound('fixture'))
+  const bytes = fs.readFileSync(stateFile, 'utf8')
+  const read = [
+    () => policy.check(ticket), () => policy.snapshot(scope), () => policy.replyReviewCandidates(),
+    () => policy.proactiveStatus(scope), () => policy.runCurrentRevision({
+      scope, expectedRevision:1, check:() => true
+    }, () => true)
+  ]
+  for (const check of read) await check()
+  const cached = await policy.snapshot(scope)
+  cached.mode = 'silent'
+  assert.equal((await policy.snapshot(scope)).mode, 'open')
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), bytes)
+  const second = createDecisionPolicy({stateFile})
+  await second.recordInbound(inbound('newer'))
+  assert.equal((await policy.check(ticket)).reason, 'stale_revision')
+  assert.equal((await policy.snapshot(scope)).revision, 2)
+  const invalid = JSON.parse(bytes)
+  invalid.scopes['private:202'] = {mode:'open'}
+  fs.writeFileSync(stateFile, JSON.stringify(invalid))
+  for (const check of read) await assert.rejects(check, PolicyStateError)
+  assert.equal(fs.existsSync(stateFile + '.lock'), false)
+  const injected = createDecisionPolicy({stateFile, storage:{transact: fn => fn(invalid)}})
+  await assert.rejects(() => injected.snapshot(scope), PolicyStateError)
+})
+
+test('a mid-transaction durable commit is preserved on error and later mutations are revalidated', async t => {
+  const {policy, stateFile} = temporary(t)
+  await policy.recordInbound(inbound('receipt'))
+  const storage = createJsonPolicyStorage({stateFile})
+  await assert.rejects(() => storage.transact((state, commit) => {
+    state.scopes[scope].mode = 'silent'
+    commit()
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).scopes[scope].mode, 'silent')
+    state.scopes[scope].mode = 'corrupt'
+  }), PolicyStateError)
+  assert.equal((await policy.snapshot(scope)).mode, 'silent')
+  await storage.transact((state, commit) => {
+    commit()
+    state.scopes[scope].mode = 'open'
+  })
+  assert.equal((await policy.snapshot(scope)).mode, 'open')
 })
 
 test('a living or unknown lock owner is never reclaimed', async (t) => {

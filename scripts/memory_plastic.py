@@ -237,18 +237,34 @@ class Corpus(object):
 # 相似聚类
 # ---------------------------------------------------------------------------
 def cluster(items, thr=SIM_MERGE):
-    """Cluster only within the same ownership; derived summaries stay separate."""
+    """Index each group's first item, preserving the original first-match order."""
     groups = []
+    postings = {}
     for it in items:
-        placed = False
-        for g in groups:
-            if (_owner(it) == _owner(g[0]) and
-                    not _derived(it) and not _derived(g[0]) and
-                    _sim(it["_bg"], g[0]["_bg"]) >= thr):
-                g.append(it)
-                placed = True
+        if _derived(it):
+            groups.append([it])
+            continue
+        owner, terms = _owner(it), it["_bg"]
+        # Count intersections with group anchors. Non-overlapping sets can
+        # never satisfy a positive Jaccard threshold, including empty sets.
+        if thr > 0:
+            hits = {}
+            for term in terms:
+                for i in postings.get((owner, term), ()):
+                    hits[i] = hits.get(i, 0) + 1
+            candidates = sorted(hits)
+        else:
+            candidates = (i for i, g in enumerate(groups)
+                          if _owner(g[0]) == owner and not _derived(g[0]))
+        for i in candidates:
+            anchor = groups[i][0]["_bg"]
+            score = hits[i] / (len(terms) + len(anchor) - hits[i]) if thr > 0 else _sim(terms, anchor)
+            if score >= thr:
+                groups[i].append(it)
                 break
-        if not placed:
+        else:
+            for term in terms:
+                postings.setdefault((owner, term), []).append(len(groups))
             groups.append([it])
     return groups
 
@@ -336,6 +352,13 @@ def _planned_merges(groups):
         if merge is not None:
             result.append(merge)
     return result
+
+
+def merge_preview(items):
+    """Count only complete, bounded capsules that the write path could build."""
+    plans = _planned_merges(cluster(items))
+    return {"mergeable": len(plans),
+            "dbAfterMerge": len(items) - sum(len(plan["merged_ids"]) - 1 for plan in plans)}
 
 
 # ---------------------------------------------------------------------------

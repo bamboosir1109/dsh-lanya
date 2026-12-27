@@ -25,7 +25,7 @@
 # --- 表情包行为开关（顶层，最先执行）----------------------------------------
 # 面板上可以关掉「偷表情包」和「自动分类」。这一段必须在任何逻辑之前跑，
 # 否则配置改了不生效。
-from project_conf import data_dir, work_dir, get
+from project_conf import data_dir, work_dir
 import os as _mo
 try:
     import json as _mj
@@ -64,10 +64,7 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from decision_events import unified_decisions_enabled
-
-import qq_backend
 
 GROUP = ""
 try:
@@ -91,17 +88,8 @@ LOG = os.path.join(LANYA, "steal.log")
 SEEN = os.path.join(MEMES, ".seen.json")
 PROMPT = os.path.join(work_dir(), "napcat", "classify-meme.prompt.txt")
 
-# DSH install root - found, not assumed, so the repo carries no drive letter.
-DSH = ""
-try:
-    _rel = os.path.join("resources", "runtime", "cli", "bin", "dsh.cmd")
-    for _d in "CDEFG":
-        _c = _d + ":\\DSH"
-        if os.path.isfile(os.path.join(_c, _rel)):
-            DSH = os.path.join(_c, _rel)
-            break
-except Exception:
-    pass
+from daemon_io import api, cli_path, load, log_line, save
+DSH = cli_path()
 OK_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
 # Images per classifier call. Handing a few hundred paths to one call overflows the
 # model's context and it only answers for the first handful.
@@ -109,33 +97,7 @@ BATCH = 20
 
 
 def log(msg):
-    line = "[%s] %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg)
-    try:
-        with open(LOG, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except Exception:
-        pass
-    print(line)
-
-
-def api(action, payload):
-    return qq_backend.call(action, payload, timeout=15)
-
-
-def load(path, default):
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except Exception:
-        return default
-
-
-def save(path, obj):
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(obj, fh, ensure_ascii=False)
-    except Exception:
-        pass
+    log_line(LOG, msg)
 
 
 def ask_agent(task):

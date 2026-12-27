@@ -98,6 +98,32 @@ class MemoryPlasticTests(unittest.TestCase):
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute("SELECT * FROM entries ORDER BY id")]
 
+    def test_ordered_clusters_match_first_anchor_rule_for_mixed_owners(self):
+        import random
+        gen = random.Random(7)
+        rows = [dict(id=i, track=gen.choice(('user', 'agent')), workspace_key=i % 2,
+                     source='memory_plastic:derived' if i % 13 == 0 else 'fixture',
+                     _bg=set(gen.sample(range(12), gen.randrange(10)))) for i in range(120)]
+        for threshold in (0, 0.3, self.mod.SIM_MERGE, 1):
+            expected = []
+            for row in rows:
+                for group in expected:
+                    if (not self.mod._derived(row) and not self.mod._derived(group[0])
+                            and self.mod._owner(row) == self.mod._owner(group[0])
+                            and self.mod._sim(row['_bg'], group[0]['_bg']) >= threshold):
+                        group.append(row)
+                        break
+                else:
+                    expected.append([row])
+            self.assertEqual(self.mod.cluster(rows, threshold), expected)
+
+    def test_preview_obeys_capsule_row_and_byte_limits(self):
+        rows = [dict(self.insert(str(i)), _bg={'fixture'}) for i in range(10)]
+        self.assertEqual(self.mod.merge_preview(rows), {'mergeable': 2, 'dbAfterMerge': 2})
+        rows[4]['text'] = '超' * self.mod.CAPSULE_MAX_BYTES
+        self.assertEqual(self.mod.merge_preview(rows), {'mergeable': 2, 'dbAfterMerge': 3})
+        self.assert_no_archive()
+
     def archive(self, batch_id):
         with contextlib.closing(sqlite3.connect(self.db)) as connection, connection:
             connection.row_factory = sqlite3.Row

@@ -193,6 +193,28 @@ function Get-ProjectConfValue {
     return $node
 }
 
+function Get-LanyaRecipients {
+    # Read one identity snapshot for the configured role. No placeholder or cross-role fallback.
+    param([Parameter(Mandatory=$true)][string]$DataFolder)
+    $group = ''
+    $admin = ''
+    $file = Join-Path $DataFolder 'lanya-config.json'
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        try {
+            $identity = Get-Content -LiteralPath $file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($identity.fanGroupQQ) { $group = [string]$identity.fanGroupQQ }
+            elseif ($identity.fanGroup) { $group = [string]$identity.fanGroup }
+            if ($identity.adminQQ) { $admin = [string](@($identity.adminQQ)[0]) }
+        } catch {
+            throw 'Cannot read the configured QQ identity'
+        }
+    }
+    if (-not $group) { $group = [string](Get-ProjectConfValue 'fanGroup' '') }
+    if ($group -notmatch '^[1-9][0-9]{0,18}$') { $group = '' }
+    if ($admin -notmatch '^[1-9][0-9]{0,18}$') { $admin = '' }
+    return @{ Group = $group; Admin = $admin }
+}
+
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         $null = Get-ProjectConf

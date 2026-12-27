@@ -45,17 +45,11 @@ if (Test-QqUnifiedMode) {
 }
 
 # ---- shared project config ------------------------------------------------
-# Reads <repo>\config\project.json. The helper carries the same defaults, so a
-# missing or broken config file leaves behaviour exactly as it was.
-$confHelper = Join-Path $PSScriptRoot 'project_conf.ps1'
-if (Test-Path $confHelper) { . $confHelper }
-if (-not (Get-Command Get-ProjectConfValue -ErrorAction SilentlyContinue)) {
-  function Get-ProjectConfValue { param([string]$KeyPath, $Default = $null) return $Default }
-}
-$dataDirName = [string](Get-ProjectConfValue 'dataDirName' ([string][char]0x5927 + [char]0x80A5 + [char]0x9C7C))
-
-$root       = Join-Path (Split-Path -Parent $PSScriptRoot) 'napcat'
-$workDir    = Split-Path -Parent $root
+. (Join-Path $PSScriptRoot 'project_conf.ps1')
+if (-not (Get-Command Get-ProjectDataDir -ErrorAction SilentlyContinue)) { throw 'Missing project configuration helper' }
+$workDir = Get-ProjectWorkDir
+$root = Join-Path $workDir 'napcat'
+$dafeiyuDir = Get-ProjectDataDir
 # ---- retired in favour of mind.py -------------------------------------------
 #
 # lifeloop woke the agent on a random timer: every round started from nothing,
@@ -70,7 +64,7 @@ $workDir    = Split-Path -Parent $root
 # elevation - so this guard is what actually stops it.
 $__mind = Join-Path $PSScriptRoot 'mind.py'
 if (Test-Path $__mind) {
-  $__log = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) $dataDirName) 'lifeloop.log'
+  $__log = Join-Path $dafeiyuDir 'lifeloop.log'
   try {
     Add-Content -Path $__log -Encoding UTF8 -Value ('[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') +
       '] retired - mind.py is handling the loop now; lifeloop exits')
@@ -78,7 +72,6 @@ if (Test-Path $__mind) {
   exit 0
 }
 
-$dafeiyuDir   = Join-Path $workDir $dataDirName
 $notesDir   = Join-Path $dafeiyuDir 'notes'
 $madeDir    = Join-Path $dafeiyuDir 'made'
 $promptPath = Join-Path $root 'lifeloop.prompt.txt'
@@ -88,40 +81,9 @@ $statePath  = Join-Path $dafeiyuDir 'lifeloop.state.json'
 $logPath    = Join-Path $dafeiyuDir 'lifeloop.log'
 $budgetPath = Join-Path $dafeiyuDir 'budget.json'
 $dsh        = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'DSH\resources\runtime\cli\bin\dsh.cmd')
-# Group id must come from config. It used to be the literal string
-# "YOUR_GROUP_ID" - a placeholder left behind by a sanitising pass - which meant
-# sharing a note or sending a voice message to a group that does not exist.
-# In QQ that shows up as a phantom chat whose name is YOUR_GROUP_ID.
-$groupId = ''
-try {
-  if (-not (Get-Command Get-ProjectConfValue -ErrorAction SilentlyContinue)) {
-    . (Join-Path $PSScriptRoot 'project_conf.ps1')
-  }
-} catch { }
-try {
-  $cfgFile = Join-Path (Split-Path -Parent $PSScriptRoot) ($dataDirName + '\lanya-config.json')
-  if (Test-Path $cfgFile) {
-    $cj = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($cj.fanGroupQQ) { $groupId = [string]$cj.fanGroupQQ }
-    if (-not $groupId -and $cj.fanGroup) { $groupId = [string]$cj.fanGroup }
-  }
-} catch { }
-if (-not $groupId) {
-  try { $groupId = [string](Get-ProjectConfValue 'fanGroup' '') } catch { }
-}
-# The owner's QQ. This was the literal string "YOUR_ADMIN_QQ" - a placeholder
-# from a sanitising pass - so alerts, shared notes and voice messages were all
-# addressed to a user that does not exist ("cannot get user info" from NapCat).
-$adminQQ = ''
-try {
-  $cf = Join-Path (Split-Path -Parent $PSScriptRoot) ($dataDirName + '\lanya-config.json')
-  if (Test-Path $cf) {
-    $cj = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json
-    $a = $cj.adminQQ
-    if ($a -is [array]) { if ($a.Count -gt 0) { $adminQQ = [string]$a[0] } }
-    elseif ($a) { $adminQQ = [string]$a }
-  }
-} catch { }
+$recipients = Get-LanyaRecipients -DataFolder $dafeiyuDir
+$groupId = $recipients.Group
+$adminQQ = $recipients.Admin
 
 function Write-Log([string]$m) {
   $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m

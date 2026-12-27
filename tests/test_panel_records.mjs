@@ -345,18 +345,35 @@ test('edits made while a save is waiting remain dirty after its old response', a
   assert.equal(h.context.dirtyPages.has('persona'), true)
 })
 
-const LOADERS = ['refreshOverview', 'loadBili', 'loadLive', 'loadAutonomySettings', 'loadActivityBudget', 'loadBudget', 'loadTools',
+const LOADERS = ['refreshOverview', 'loadReplyTimes', 'loadBili', 'loadLive', 'loadLeisure', 'loadAutonomySettings', 'loadActivityBudget', 'loadBudget', 'loadTools',
   'loadMemes', 'loadMemoryOverview', 'loadMemoryDiary', 'loadFiles', 'loadWorks', 'loadSchedule', 'loadConversationPolicy',
   'loadNapcat', 'loadQQBackendPage', 'loadQQBackendSettings', 'loadPersona', 'loadConfig', 'loadBrand', 'loadSystem', 'loadMemeConfig', 'loadBiliCred']
 function refreshHarness(extra = {}) {
   const counts = new Map(), args = new Map()
   const h = harness({ extra: { searchOn: false, selected: {}, workSel: {}, currentDir: 'notes', ...extra },
-    functions: ['recordPage', 'renderRecordSync', 'refreshCurrentPage'] })
+    functions: ['recordPage', 'renderRecordSync', 'refreshCurrentPage', 'revealPage'] })
   for (const name of LOADERS) h.context[name] = async (...values) => {
     counts.set(name, (counts.get(name) ?? 0) + 1); args.set(name, values)
   }
   return Object.assign(h, { counts, args })
 }
+
+test('opening and refreshing computer tasks never blocks on the journal or settings', async () => {
+  const h = refreshHarness()
+  h.load('goto')
+  h.context.goto('computer')
+  assert.equal(h.context.location.hash, '#/computer')
+  assert.equal(h.counts.get('loadLeisure'), 1)
+  assert.equal(h.context.recordPage('/leisure'), 'computer')
+  await h.context.refreshCurrentPage(true)
+  assert.equal(h.counts.get('loadLeisure'), 2)
+  assert.equal(h.counts.has('loadLive'), false)
+  assert.equal(h.counts.has('loadAutonomySettings'), false)
+  h.context.goto('activity')
+  assert.equal(h.context.recordPage('/leisure'), 'activity')
+  h.context.goto('bili')
+  assert.equal(h.context.recordPage('/leisure'), null)
+})
 
 test('missing backend asset cannot prevent Bili budget or memory navigation and never enables backend mutation', () => {
   const h = refreshHarness()
@@ -527,6 +544,31 @@ test('actual boot polls the visible records every fifteen seconds and pauses whi
   h.context.document.hidden = false
   h.events.get('visibilitychange')(); await Promise.resolve(); await Promise.resolve()
   assert.equal(h.counts.get('loadBili'), 3)
+  assert.equal(h.counts.get('refreshOverview'), 1)
+  assert.deepEqual(h.args.get('refreshOverview'), [true])
+  h.context.goto('overview')
+  assert.equal(h.counts.get('refreshOverview'), 2)
+  assert.deepEqual(h.args.get('refreshOverview'), [])
+})
+
+test('overview paints unverified metadata first and ignores a late preview after navigation', async () => {
+  const slow = deferred(), calls = [], rendered = []
+  const h = harness({ functions: ['refreshOverview'], extra: {
+    overviewGeneration: 0, overviewVerifiedAt: 0, renderOverview: data => rendered.push(data),
+    renderVoiceStatus() {}, loadActivityBudget: async () => {}, api: async path => {
+      calls.push(path)
+      if(calls.length === 1) return slow.promise
+      return path.endsWith('preview=1') ? 'preview' : 'verified'
+    }
+  }})
+  const background = h.context.refreshOverview(true)
+  await h.context.refreshOverview()
+  slow.resolve('late')
+  await background
+  assert.deepEqual(calls, ['/state?preview=1', '/state?preview=1', '/state'])
+  assert.deepEqual(rendered, ['preview', 'verified'])
+  await h.context.refreshOverview()
+  assert.deepEqual(rendered, ['preview', 'verified', 'verified'])
 })
 
 test('first memory status render uses the real top-level selection initialization before a file response', async () => {
@@ -544,15 +586,23 @@ test('first memory status render uses the real top-level selection initializatio
 
 const RECORD_HELPERS = ['recordOpenDetails', 'recordDetails', 'recordText', 'recordState', 'recordContent', 'recordReply', 'biliRecordTime', 'biliVideoLink']
 const BILI_RENDERERS = [...RECORD_HELPERS, 'renderMainBili']
-const ACTIVITY_RENDERERS = [...RECORD_HELPERS, 'renderActivityHistory', 'renderAutonomyPlans']
+const ACTIVITY_RENDERERS = [...RECORD_HELPERS, 'renderActivityHistory', 'renderAutonomyPlans', 'showPlanProgress']
 const JOURNAL_READERS = ['biliRecordTime', 'activityJournalStatus', 'loadActivityJournal']
 const treeText = node => [node.textContent || '', ...node.children.map(treeText)].join(' ')
 
 test('autonomy plans are plain agent reports and unavailable refresh cannot keep stale plans', () => {
-  const h = harness({ functions: ['renderAutonomyPlans'] })
+  const episode='e'.repeat(32)
+  const h = harness({ functions: ['renderAutonomyPlans','showPlanProgress'],
+    extra:{recentExploration:[{episode,started:1800000000100,description:'已核实第 2 步'}]} })
+  h.context.document.querySelectorAll=()=>h.node('autonomyPlansList').children.flatMap(
+    row=>row.children.filter(child=>child.dataset?.episode))
   h.context.renderAutonomyPlans({schema:'dsh-autonomy-plans-panel/v1',read_only:true,private:true,
     summary_is_agent_report:true,status:'ok',plans:[{role:'primary',status:'active',goal:'<img src=x onerror=bad()>',
-      reason:'想看看',next_step:'读取真实资料',agent_summary:'尚未完成',updated_at:1800000000000}]})
+      episode,reason:'想看看',next_step:'读取真实资料',agent_summary:'尚未完成',updated_at:1800000000000}]})
+  assert.match(treeText(h.node('autonomyPlansList')), /已核实第 2 步/)
+  h.context.recentExploration=[]
+  h.context.showPlanProgress()
+  assert.doesNotMatch(treeText(h.node('autonomyPlansList')), /已核实第 2 步/)
   assert.match(treeText(h.node('autonomyPlansList')), /<img src=x onerror=bad\(\)>/)
   assert.doesNotMatch(h.node('autonomyPlansList').innerHTML, /<img/)
   assert.match(h.node('autonomyPlansNote').textContent, /不代表事情已经完成/)
@@ -597,6 +647,42 @@ test('activity keeps actual scheduler offline distinct from a living background 
   await h.context.loadLive()
   assert.equal(h.node('liveWatch').textContent, '看护状态未确认')
 })
+test('activity shows a verified autonomous budget wait and clears it on recovery or a failed refresh', async () => {
+  const budget = budgetData({ enforcement: { runtime_gate_bound: true, runtime_owner_verified: true } })
+  Object.assign(budget.usage.buckets.autonomy, { can_start_new_turn: false, blocked_reason: 'insufficient_reserve', remaining_cny: 0.03 })
+  let fail = false, status = 'processing'
+  const h = harness({ functions: ['autonomyLabel', 'appendPolicyRow', 'requireCnyBudget', 'budgetAmount', 'renderBudgetSummary', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
+    componentActionPending: false, loadActivityBudget: async () => {}, loadActivityJournal: async () => {},
+    api: async () => {
+      if (fail) throw new Error('fixture unavailable')
+      return { ok: true, live: { autonomy: { mode: 'unified', status, can_request_check: status === 'processing' }, budget,
+        recentActivity: { status: 'ok', records: [] } } }
+    }
+  } })
+  await h.context.loadLive()
+  assert.equal(h.node('liveLast').textContent, '自主机会等待额度')
+  assert.equal(h.node('activityNext').textContent, '额度可用后再判断')
+  assert.match(treeText(h.node('activitySchedule')), /QQ 来信使用各自的会话预算/)
+  assert.equal(h.node('liveCheck').disabled, false)
+  budget.usage.buckets.autonomy.can_start_new_turn = true
+  await h.context.loadLive()
+  assert.match(h.node('liveLast').textContent, /观察待处理/)
+  budget.usage.buckets.autonomy.can_start_new_turn = false
+  budget.enforcement.runtime_owner_verified = false
+  await h.context.loadLive()
+  assert.match(h.node('liveLast').textContent, /观察待处理/)
+  budget.enforcement.runtime_owner_verified = true
+  status = 'offline'
+  await h.context.loadLive()
+  assert.match(h.node('liveLast').textContent, /调度离线/)
+  status = 'processing'
+  await h.context.loadLive()
+  fail = true
+  await h.context.loadLive()
+  assert.equal(h.node('activityNext').textContent, '下次检查时间未确认')
+  assert.doesNotMatch(treeText(h.node('activitySchedule')), /等待额度/)
+})
+
 const activityEpisode = (id, overrides = {}) => ({ id, day: '2026-11-01', started_at: Date.UTC(2026, 10, 1, 10),
   updated_at: Date.UTC(2026, 10, 1, 10, 1), title: '读取一段视频字幕', status: 'observed', summary: '字幕读取 1 次',
   trigger_origin: 'observation', conversation_role: 'primary',
@@ -912,21 +998,25 @@ test('daily range and actual date button select details without editing settings
 })
 
 test('actual input and change listeners exclude read filters while retaining real settings edits on every page', () => {
-  const h = harness({ functions: ['renderRecordSync'] })
+  const h = harness({ functions: ['renderRecordSync', 'markPageEdit'] })
   for (const event of ['input', 'change']) {
     const start = h.source.indexOf("document.addEventListener('" + event + "',")
-    const end = h.source.indexOf('\n});', start)
+    const end = h.source.indexOf(';', start)
     assert.ok(start >= 0 && end > start)
-    h.run(h.source.slice(start, end + 4))
+    h.run(h.source.slice(start, end + 1))
     const listener = h.events.get(event)
     assert.equal(typeof listener, 'function')
+    h.context.currentPage = 'memory'
+    h.context.dirtyPages.clear()
+    listener({target: { matches: () => true, closest: selector => selector === '.mem-editor' }})
+    assert.equal(h.context.dirtyPages.has('memory'), false)
     for (const [id, tag, page, shouldEdit] of [
       ['spendRange', 'select', 'money', false], ['spendSelectedDate', 'select', 'money', false], ['activityJournalDate', 'select', 'activity', false],
       ['memSearch', 'input', 'memory', false], ['memDateStart', 'input', 'memory', false], ['memDateEnd', 'input', 'memory', false],
       ['memKind', 'select', 'memory', false], ['memoryDiaryDay', 'input', 'memory', false], ['memoryDiaryQuery', 'input', 'memory', false],
       ['bAutonomy', 'input', 'money', true], ['bReserve', 'input', 'money', true],
       ['syntheticBudgetOption', 'select', 'money', true], ['activityInterval', 'input', 'activity', true],
-      ['memOwner', 'select', 'memory', true], ['persona', 'textarea', 'persona', true]
+      ['memOwner', 'select', 'memory', false], ['memNew', 'input', 'memory', true], ['persona', 'textarea', 'persona', true]
     ]) {
       h.context.currentPage = page; h.context.dirtyPages.clear(); h.context.pageEdits.clear()
       const target = { matches(selectors) { return selectors.split(',').some(selector => selector === tag || selector === '#' + id) } }
@@ -1043,6 +1133,52 @@ test('unavailable budget and failed refresh retain the previous editable values 
   assert.equal(h.node('budgetSave').disabled, true)
   assert.equal(h.node('mState').textContent, '预算状态未确认')
   assert.match(h.node('moneyOut').textContent, /读取失败/)
+})
+
+test('the money page shows live limits while the historical chart is pending and ignores stale previews',async()=>{
+  const pending=deferred(), preview=deferred(), paths=[]
+  const confirmed=budgetData({daily_spending:spendingData([spendingDay('2026-11-01')])})
+  const h=harness({functions:BUDGET_RENDERERS.concat('loadBudget'),extra:{
+    api:async path=>{paths.push(path);return path==='/budget'?pending.promise:preview.promise}
+  }})
+  const loading=h.context.loadBudget(false)
+  preview.resolve({ok:true,budget:budgetData()})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.node('bAutonomy').value,'1')
+  assert.match(h.node('mDailyAvailability').textContent,/正在核对/)
+  assert.doesNotMatch(h.node('mDailyTotal').textContent,/¥/)
+  h.node('bAutonomy').value='0.7';h.context.pageEdits.set('money',1)
+  pending.resolve({ok:true,budget:confirmed})
+  await loading
+  assert.equal(h.node('mDailyTotal').textContent,'¥1.0200')
+  assert.equal(h.node('bAutonomy').value,'0.7')
+  await h.context.loadBudget(true)
+  assert.deepEqual(paths,['/budget/summary','/budget','/budget'])
+  const late=deferred()
+  h.context.budgetSettingsRevision=null
+  h.context.api=async path=>path==='/budget'?{ok:true,budget:confirmed}:late.promise
+  await h.context.loadBudget(false)
+  const live=h.node('mDailyAvailability').textContent
+  late.resolve({ok:true,budget:budgetData()})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(h.node('mDailyAvailability').textContent,live)
+})
+
+test('saving limits invalidates previews still waiting alongside the full ledger',async()=>{
+  const late=deferred(), paths=[]
+  const h=harness({functions:API_FUNCTIONS,extra:{currentPage:'money'},fetch:async (url,req)=>{
+    if(req.method==='POST') return response({ok:true})
+    paths.push(url)
+    return paths.length===1 ? late.promise : response({ok:true,budget:{availability:'available',revision:'fresh'}})
+  }})
+  const first=h.context.api('/budget/summary',null,true)
+  await h.context.api('/budget',{method:'POST'})
+  const newer=await h.context.api('/budget/summary',null,true)
+  assert.equal(paths.length,2)
+  assert.equal(newer.budget.revision,'fresh')
+  late.resolve(response({ok:true,budget:{availability:'available',revision:'stale'}}))
+  await first
+  assert.equal(h.context.recordRequests.size,0)
 })
 
 test('a late read cannot reset budget fields that were edited while it was waiting', async () => {
@@ -1625,6 +1761,22 @@ test('Bili selected-part observations show actual subtitle range and partial con
   assert.doesNotMatch(text, /取得.*视频帧|已看完|已完整观看/)
   assert.equal(descendants(h.node('bMainVideos')).find(row => row.tagName === 'PRE').innerHTML, '')
   assert.equal(h.calls.length, 0)
+})
+
+test('Bili browser shows the measured part and the latest real interval, never a seek as playback', () => {
+  const h = harness({ functions: BILI_RENDERERS })
+  const playback = { start_sec: 4.1, end_sec: 7.1, frames: 75 }
+  const video = { bvid: 'BV1234567890', kinds: ['playback','web_view'], last_played: { page: 2, ...playback } }
+  h.context.renderMainBili(biliData({ recent_videos: [video],
+    records: [{ tool: 'life_activity', kind: 'playback', status: 'succeeded', video, page: 2, playback },
+      { tool: 'life_activity', kind: 'web_view', status: 'succeeded', video, page: 2, playback: { ...playback, start_sec: 3.4 } }] }))
+  const text = treeText(h.node('bMainVideos'))
+  assert.match(text, /实际播放/)
+  assert.match(text, /浏览视频页/)
+  assert.match(text, /最近播放 · 第 2 段 · 4\.1–7\.1 秒 · 75 帧/)
+  assert.match(text, /播放器实测 · 第 2 段 · 4\.1–7\.1 秒 · 75 帧/)
+  assert.doesNotMatch(text, /已看完|已完整观看|3\.4–/)
+  assert.equal(h.calls.length,0)
 })
 
 test('Bili explicit mention status never claims the administrator received a notification', () => {

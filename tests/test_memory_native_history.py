@@ -15,6 +15,8 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(REPO / "tests"))
+from native_sources import memory_tool
 import memory_native_history as history
 import patch_memento_visibility as visibility
 import patch_memento_history as native_patch
@@ -31,6 +33,7 @@ class NativeHistoryRestoreTests(unittest.TestCase):
         root = Path(cls.shared.name)
         cls.plugin = root / "plugin"
         shutil.copytree(REPO / "tests/fixtures/memento_native_0_5_23", cls.plugin)
+        (cls.plugin / "native-tool.mjs").write_bytes(memory_tool())
         visibility.patch_package(cls.plugin, apply=True, backup_root=root / "visibility-backup")
         preview = native_patch.patch(cls.plugin)
         native_patch.patch(cls.plugin, apply=True, host_stopped=True,

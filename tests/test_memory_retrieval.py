@@ -28,6 +28,66 @@ class MemoryRetrievalTests(unittest.TestCase):
     def context_for(self, query, **extra):
         return self.context.build_context(self.cwd, self.preset, query, db_path=str(self.db), **extra)
 
+    def test_worker_reuses_only_revalidated_facts_not_scores_diary_or_chat(self):
+        self.insert("one", text="蓝色雨伞")
+        cache=self.context.PreparedFacts()
+        first=self.context_for("雨伞",conversation_key="private:fixture",_prepared=cache)
+        self.assertEqual(first["memories"][0]["id"], "one")
+        index=cache._last[1]
+        self.assertNotIn("_retrieval",index.entries[0])
+        other=self.context_for("日落",conversation_key="group:elsewhere",_prepared=cache)
+        self.assertIs(index,cache._last[1])
+        self.assertFalse(other["memories"] or other["recent_events"] or other.get("private_diary"))
+        self.sql("UPDATE entries SET text='红色帽子' WHERE id='one'")
+        self.assertFalse(self.context_for("雨伞",_prepared=cache)["memories"])
+        self.assertIsNot(index,cache._last[1])
+        self.assertEqual(self.context_for("帽子",_prepared=cache)["memories"][0]["text"],"红色帽子")
+        self.sql("UPDATE entries SET agent_key='unrelated' WHERE id='one'")
+        self.assertFalse(self.context_for("帽子",_prepared=cache)["memories"])
+        self.assertIsNone(cache._last)
+        with self.assertRaises(ValueError):
+            self.context._request('{"cwd":"x","agent_preset":"y","_prepared":1}')
+
+    def test_busy_store_keeps_current_chat_only_and_recovers_after_unlock(self):
+        self.insert('one', text='蓝色雨伞')
+        cache = self.context.PreparedFacts()
+        event = dict(self.owner, id='here', role='user', text='我的雨伞', source='fixture',
+                     conversation_key='private:101', created_at=self.now)
+
+        def read():
+            return self.context_for("雨伞", conversation_key="private:101", _prepared=cache,
+                                    recent_events=[event, dict(event, id='other', conversation_key='group:202')])
+
+        self.assertEqual(read()['memories'][0]['text'], '蓝色雨伞')
+        with contextlib.closing(sqlite3.connect(self.db)) as writer:
+            writer.execute("PRAGMA journal_mode=DELETE")
+            writer.execute("BEGIN EXCLUSIVE")
+            writer.execute("UPDATE entries SET text='绿色雨伞'")
+            try:
+                packet = read()
+                self.assertEqual(packet['retrieval']['coverage'], 'store_busy')
+                self.assertIsNone(packet['retrieval']['total_visible'])
+                self.assertTrue(packet['retrieval']['truncated'])
+                self.assertEqual(packet['memories'] + packet['originals'], [])
+                self.assertEqual([r['id'] for r in packet['recent_events']], ['here'])
+            finally:
+                writer.commit()
+        self.assertEqual(read()['memories'][0]['text'], '绿色雨伞')
+        self.sql("ALTER TABLE entries RENAME TO broken")
+        with self.assertRaises(sqlite3.OperationalError):
+            read()
+
+    def test_worker_metadata_changes_and_corruption_are_checked_on_every_query(self):
+        row=self.insert("one", text="蓝色雨伞")
+        cache=self.context.PreparedFacts()
+        self.assertFalse(self.context_for("走廊",_prepared=cache)["memories"])
+        self.annotate(row,title="走廊",kind="event")
+        self.assertEqual(self.context_for("走廊",_prepared=cache)["memories"][0]["id"],"one")
+        trigger=self.sql("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='memory_metadata_revisions'")[0][0]
+        self.sql('DROP TRIGGER "' + trigger + '"')
+        with self.assertRaises(self.metadata.MemoryMetadataError):
+            self.context_for("走廊",_prepared=cache)
+
     def test_query_repetition_does_not_inflate_score_and_stop_words_do_not_match(self):
         self.insert('topic', text='raincoat umbrella', created_at=self.now, updated_at=self.now)
         index = self.index.Index.for_model(self.cwd, self.preset)
@@ -115,6 +175,10 @@ class MemoryRetrievalTests(unittest.TestCase):
         self.assertEqual(packet['retrieval']['query_mode'], 'same_conversation_topic_fallback')
         self.assertEqual([row['id'] for row in packet['memories']], ['promise'])
         self.assertNotIn('foreign', [row['id'] for row in packet['recent_events']])
+        self.insert('distractor', text='继续收拾房间。')
+        again = self.context_for('继续！', conversation_key='private:fixture', recent_events=[
+            event, dict(event, id='last', text='然后呢？'), foreign])
+        self.assertEqual([row['id'] for row in again['memories']], ['promise'])
         self.assertEqual(next(row['evidence'] for row in packet['recent_events'] if row['role'] == 'assistant'), 'assistant_report_not_delivery')
         repeated = self.context_for('蓝色雨伞', conversation_key='private:fixture', recent_events=[event, dict(assistant, text=event['text'])])
         self.assertEqual({row['role'] for row in repeated['recent_events']}, {'user', 'assistant'})

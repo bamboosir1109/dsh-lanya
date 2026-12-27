@@ -8,6 +8,12 @@
 
 helper 只读当前可信工作区的安装配置：同工作区显式 `LANYA_PROJECT_CONFIG` 优先，否则 `napcat/config/project.json` 优先于 `config/project.json`。它不读账号、聊天正文、旧截图或队列结果作为提示词内容，不写队列、不调用 ADB、模型或服务接口。运行状态来自精确脚本路径的只读进程探测或 Android OS 锁；文件存在只说明已部署，锁或进程存在也不证明页面、设备或 TTS 已经可用。
 
+## 已启用日常探索的工作区
+
+控制台初始化本机探索状态后，主角色只根据 `tools.life_activity` 选择设备。检查 `enabled`、`paused` 和实际工作进程结果。只有主会话完整上下文能取得 `recent`、`pending` 与画板是否已交出。即时对话只携带较短的工具说明。其他会话不获得设备控制权。
+
+下文的浏览器文件协议、安卓直接队列和 `android_phone` 仅供未迁移环境及本机维护参考。启用探索后不能从其他工具转写队列，也不能因权限不足或暂停改走手工入口。设备状态不可读时停止自动操作。详见[日常探索](LEISURE.md)。
+
 ## 浏览器
 
 guide 提供实际角色目录下 `browser/cmd.json`、`result.json`、`shot.png` 的协议。先读取现有请求与结果序号，选择更大的新 seq；有待处理请求就等待，不覆盖。原子发布完整 `shot` 请求，等同 seq、`ok=true`、非空 shot，再用图像工具查看实际 PNG。随后按图选择 `goto/click/key/type/scroll` 等动作，每步等待新 seq 的实际结果与新截图；失败、超时、空图都不能当作成功。
@@ -16,9 +22,9 @@ guide 提供实际角色目录下 `browser/cmd.json`、`result.json`、`shot.png
 
 ## 游戏与 B 站
 
-`tools.entertainment` 提供可执行的内部活动路线。它只扫描当前角色 `made/` 的一层普通子目录及其 `index.html`，最多列出 16 个入口；不递归浏览器配置、备份或旧截图，不读取页面正文。目录存在只证明文件部署，不证明 HTTP、游戏或账号可用。安装器附带无需联网的 `/2048/`，不覆盖同目录原有的 Python 脚本与历史结果。
+`tools.entertainment` 提供当前偏好和决策范围，`tools.life_activity` 提供已启用的设备及主模型可参考的进度。启用日常探索后不再列出目录中的历史游戏脚本。安装器附带无需联网的 `/2048/`，保留同目录原有程序和结果。
 
-游戏由同一主 agent 通过浏览器打开，读取新 seq 的实际截图，按图操作，再用新画面、棋盘或分数变化确认。旧 `board.png`、离线解题器或“已提交命令”不算真实玩过。B 站路线是当前 agent 已注册的 `bili_recommend` → 返回的真实 bvid → `bili_video_info`；实际字幕、抽帧或播放器工具可用时再继续。推荐和详情是浏览，不冒充看完视频；失败时换一项可用活动。
+启用日常探索后，主模型使用 `life_activity` 看最新画面和当前控件，自己选择设备、操作对象和结束时机。网页和安卓的 2048 每次只执行模型选的一个合法方向。本人实时私聊可用 `qq_opensky` 操作本人已交出的受支持窗口。详见[电脑工具](COMPUTER.md)和[日常探索](LEISURE.md)。
 
 内部娱乐主要由管理员范围的自主机会继续，群聊观察不另开同一份游戏计划。主 agent 可用 `qq_intent` 保存所属会话的目标、简短理由、下一步、自述进展及当前修订号，后续上下文继续读取；普通 scoped notes 仍可保存详细活动笔记。意图不是长期记忆事实，回执不支持的完成状态仍只是自述，不保存隐藏推理。不能改写调度、`mind.json`、`decision-inbox` 或票据。静默约束通信，内部活动无需 QQ 汇报；一次做少量真实步骤，再安排明确复查。`mind.opportunityMin` 控制无明确复查时的新机会间隔，默认 6 分钟，允许 2—60 分钟；未来已约复查与未知结果不会被该间隔覆盖。
 
@@ -28,7 +34,9 @@ guide 提供实际角色目录下 `browser/cmd.json`、`result.json`、`shot.png
 
 ## B站内容与互动
 
-B站由同一主 agent 使用 `bili_observe_video` 选择实际分P和时间窗，按时间轴读取有界字幕，再按需要查看同 CID 的 `bili_frames` 故事板图片。无字幕、片段截断与画面未读取分别保留，不宣称完整播放；长视频可在之后机会继续。`bili_social_inbox` 读取回复与提及，`bili_thread` 核对同视频根评论及目标，`bili_reply` 用 `rpid` 指定目标、`root` 指定根评论。新模型调用须明确选择 `mention_admin:true` 或 `false`；视频内容结果的 `social_next` 提供可信互动偏好，由同一主 LLM 判断是否邀请管理员，旧调用省略仍为 false。普通评论、接话及 `mention_admin` 使用可信项目偏好，不借 QQ 票据，也不把发出请求当作已公开或已通知。
+主模型使用 `life_activity` 的独立浏览器浏览 B 站公开页面。模型自己决定搜索、选片、播放、定位、返回或结束。可用 `player` 打开当前卡片的官方播放器，也可用 `click` 查看详情。只有 `watch` 核实的片段才记播放。时间位置、单帧和页面标题均不能证明看完。最近的真实播放记录可以帮助下次继续。
+
+账号互动独立检查。`bili_social_inbox` 读取回复和提及，`bili_thread` 核对同视频根评论及目标，`bili_reply` 用 `rpid` 选择目标、`root` 指定根评论。主模型按可信偏好自行决定是否参与并明确选择 `mention_admin`。接口受理不能证明公开可见或对方已收到通知。
 
 ## 主动联系与关系候选
 
@@ -43,6 +51,10 @@ B站由同一主 agent 使用 `bili_observe_video` 选择实际分P和时间窗�
 后台 `activity.opportunity` 及其 `main-review` 轮只有在可信 owner 匹配、私聊对端精确命中宿主管理员 allowlist、producer 为 `mind` 或 `main-review` 时，才使用该管理员已有的文件编辑权限，供浏览器命令和活动笔记使用。群聊、其它生产者和异常元数据保持成员权限；观察的 `control_allowed=false` 不变，不能改变静默或绕过发送票。历史 autonomy V1 层由 `patch_onebot_autonomy.py` 安装；本次已有该层的升级使用独立 `patch_autonomy_continuity.py`，保留旧层原件，不以重装旧层覆盖未知修改。
 
 ## Android
+
+主私聊和可信自主活动可用 `android_phone` 操作专用模拟器。本机启用并配置执行器后，主 Agent 可以选择玩 2048、打开高德、美团或 QQ，并根据真实画面操作。动作结果直接附带截图，附件服务不可用时可用 `read_image`。后续操作需要本轮新截图的 ID。
+
+应用登录页或登录限制挡住具体任务时，主 Agent 可以核对设备前台，记录应用和目的，并在下次合适的自主轮通过主私聊请用户查看。请求沿用 QQ 静默、休息和主动联系策略。用户处理后，主 Agent 用新截图核对并继续。
 
 guide 提供配置中的固定 serial、实际角色目录的 Android 队列和本机面板 job 地址。优先通过 `/api/android/job` 提交带固定 serial 的 `shot`，由面板分配 seq；文件调用方必须保留已有 `cmd.json` / `cmd.claim-*`，只在空槽原子发布新 seq。
 
