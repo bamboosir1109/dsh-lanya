@@ -211,20 +211,22 @@ def check_live():
         with urllib.request.urlopen(req, timeout=25) as r:
             return json.loads(r.read().decode())
 
-    # 配置里声明的值
-    # The data dir is one level ABOVE napcat, not inside it. Getting this wrong
-    # is exactly the bug being audited, so look in both places.
+    # Read the installed workspace's identity, never an adjacent role.
     cfg = {}
-    _parent = os.path.dirname(W)
-    for _base in (_parent, W):
-        for dn in ("\u5c9a\u5a05", "\u5927\u80a5\u9c7c"):
-            cp = os.path.join(_base, dn, "lanya-config.json")
+    workspace = os.path.dirname(W)
+    for base in (W, workspace):
+        project = os.path.join(base, "config", "project.json")
+        if not os.path.isfile(project):
+            continue
+        with io.open(project, encoding="utf-8-sig") as fh:
+            role = json.load(fh).get("dataDirName")
+        if (isinstance(role, str) and role and role not in (".", "..")
+                and os.path.basename(role) == role):
+            cp = os.path.join(workspace, role, "lanya-config.json")
             if os.path.isfile(cp):
                 with io.open(cp, encoding="utf-8-sig") as fh:
                     cfg = json.load(fh)
-                break
-        if cfg:
-            break
+        break
 
     bot = str(cfg.get("botQQ") or "")
     grp = str(cfg.get("fanGroupQQ") or cfg.get("fanGroup") or "")
@@ -232,30 +234,29 @@ def check_live():
     if not isinstance(admins, list):
         admins = [admins]
 
-    print("  config: botQQ=%s fanGroupQQ=%s adminQQ=%s"
-          % (bot, grp, ",".join(str(a) for a in admins)))
-    print()
+    print("  identity configured: bot=%s group=%s admins=%d" %
+          (bool(bot), bool(grp), len(admins)))
 
     # 登录账号真的是 botQQ 吗
     try:
         li = call("get_login_info")
         real = str((li.get("data") or {}).get("user_id") or "")
-        ok = real == bot
-        print("  %s 登录账号 %s 与 config.botQQ %s %s"
-              % ("✅" if ok else "❌", real, bot,
+        ok = bool(bot) and real == bot
+        print("  %s 登录账号与 config.botQQ %s"
+              % ("✅" if ok else "❌",
                  "一致" if ok else "不一致 —— @ 检测会失效"))
     except Exception as e:
-        print("  ❌ get_login_info 失败: " + str(e)[:60])
+        print("  ❌ get_login_info 失败: " + type(e).__name)
 
     # 群存在吗
     try:
         r = call("get_group_list")
         ids = [str(g.get("group_id")) for g in (r.get("data") or [])]
         ok = grp in ids
-        print("  %s 群 %s %s" % ("✅" if ok else "❌", grp,
+        print("  %s 目标群 %s" % ("✅" if ok else "❌",
                                  "存在" if ok else "不在她的群列表里"))
     except Exception as e:
-        print("  ❌ get_group_list 失败: " + str(e)[:60])
+        print("  ❌ get_group_list 失败: " + type(e).__name)
 
     # 管理员存在吗
     try:
@@ -264,10 +265,10 @@ def check_live():
         for a in admins:
             a = str(a)
             ok = a in ids
-            print("  %s 管理员 %s %s" % ("✅" if ok else "❌", a,
+            print("  %s 管理员 %s" % ("✅" if ok else "❌",
                                          "是好友" if ok else "不是好友"))
     except Exception as e:
-        print("  ❌ get_friend_list 失败: " + str(e)[:60])
+        print("  ❌ get_friend_list 失败: " + type(e).__name)
 
 
 if __name__ == "__main__":

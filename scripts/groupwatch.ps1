@@ -99,7 +99,6 @@ $dataDirName = [string](Get-ProjectConfValue 'dataDirName' ([string][char]0x5927
 # of the script folder, so Split-Path -Parent $root would give the drive root.
 $workDir = Get-ProjectWorkDir
 
-
 # ---------------------------------------------------------------------------
 # Respect the group spending cap.
 #
@@ -166,8 +165,6 @@ if (Test-Path $tunablesPath) {
   } catch { }
 }
 
-
-
 $root       = $PSScriptRoot
 $promptPath = Join-Path $root 'groupwatch.prompt.txt'
 $statePath  = Join-Path $root 'groupwatch.state.json'
@@ -232,7 +229,6 @@ function Write-Log([string]$m) {
   Add-Content -Path $logPath -Value $line -Encoding UTF8
   Write-Output $line
 }
-
 
 # Nothing above may have set it (missing or renamed tunables file). Fall back
 # to the shared config so the group id is never the empty string - NapCat
@@ -405,7 +401,7 @@ function Save-State() {
   $state.sendTimesQuiet = $keepQuiet
 }
 
-Write-Log ('groupwatch start: group=' + $GroupId + ' poll=' + $PollSeconds + 's quietAfter=' + $QuietMinutes + 'min minGap=' + $MinGapMinutes + 'min quietGap=' + $QuietGapMinMinutes + '-' + $QuietGapMaxMinutes + 'min/day=' + $MaxQuietStartsPerDay + ' maxPerHour=' + $MaxPerHour + ' window=' + $WindowStart + '-' + $WindowEnd + ' dryRun=' + [bool]$DryRun)
+Write-Log ('groupwatch start: poll=' + $PollSeconds + 's quietAfter=' + $QuietMinutes + 'min minGap=' + $MinGapMinutes + 'min quietGap=' + $QuietGapMinMinutes + '-' + $QuietGapMaxMinutes + 'min/day=' + $MaxQuietStartsPerDay + ' maxPerHour=' + $MaxPerHour + ' window=' + $WindowStart + '-' + $WindowEnd + ' dryRun=' + [bool]$DryRun)
 
 # Single instance, enforced by an exclusive file handle. The DSH-GroupWatch task
 # re-launches this script on a schedule and cannot tell a live watcher from a
@@ -443,7 +439,7 @@ while ($true) {
     # reading the previous injector forever.
     $napcat = Get-QqBackendConnection
     $hj = (Invoke-NapCat 'get_group_msg_history' @{ group_id = $GroupId; count = 30 }) | ConvertFrom-Json
-    if ($hj.retcode -ne 0) { Write-Log ('history failed: ' + $hj.message); Start-Sleep -Seconds $PollSeconds; continue }
+    if ($hj.retcode -ne 0) { Write-Log 'history failed'; Start-Sleep -Seconds $PollSeconds; continue }
 
     $lines = @()
     $lastTime = [DateTime]::MinValue
@@ -833,7 +829,7 @@ while ($true) {
     if ($avoidSet.Count -gt 0 -and $recentSpeakers.Count -gt 0) {
       $othersPresent = @($recentSpeakers | Where-Object { -not $avoidSet.ContainsKey($_) }).Count -gt 0
       if (-not $othersPresent -and -not $addressedByOther) {
-        Write-Log ('affinity: only avoided people are talking (' + (($recentSpeakers) -join ',') + '), skip')
+        Write-Log 'affinity: no eligible speakers, skip'
         if (-not $Once) { Start-Sleep -Seconds $PollSeconds; continue } else { break }
       }
       elseif ($othersPresent) {
@@ -934,7 +930,7 @@ while ($true) {
     # lastMsgTime at 0 and the guard below can never fire.
     try { $state.lastMsgTime = [long]$curLast } catch { }
     if ($triggerKey -eq 'active' -and $prevLast -gt 0 -and $curLast -le $prevLast) {
-      Write-Log ('no new messages since last poll (last=' + $curLast + ') - skipping without a model call')
+      Write-Log 'no new messages since last poll - skipping without a model call'
       # Persist the marker before skipping. Without this the skip path jumped
       # straight to the next poll, Save-State was never reached, and after a
       # restart lastMsgTime was 0 again - so the guard could not fire until she
@@ -1262,11 +1258,11 @@ while ($true) {
         # majority so it actually gets used.
         $pool = @($stolen) + @($stolen) + @($cands)
         $imgPath = $pool | Get-Random
-        Write-Log ('meme mood=' + $mood + ' stolen=' + $stolen.Count + ' moodpool=' + $cands.Count + ' picked=' + (Split-Path $imgPath -Leaf))
+        Write-Log ('meme mood=' + $mood + ' stolen=' + $stolen.Count + ' moodpool=' + $cands.Count + ' selected')
       }
       elseif ($cands.Count -gt 0) {
         $imgPath = $cands | Get-Random
-        Write-Log ('meme mood=' + $mood + ' candidates=' + $cands.Count + ' picked=' + (Split-Path $imgPath -Leaf))
+        Write-Log ('meme mood=' + $mood + ' candidates=' + $cands.Count + ' selected')
       }
       else {
         # Last resort: any picture beats no picture. "other" exists for exactly
@@ -1283,13 +1279,12 @@ while ($true) {
         if ($stolen.Count -gt 0) { $fallback += $stolen }
         if ($fallback.Count -gt 0) {
           $imgPath = $fallback | Get-Random
-          Write-Log ('meme mood=' + $mood + ' fell back to other/stolen; picked=' + (Split-Path $imgPath -Leaf))
+          Write-Log ('meme mood=' + $mood + ' fell back to other/stolen; selected')
         }
         else {
           Write-Log ('meme mood=' + $mood + ' has no images anywhere; sending text only')
         }
       }
-
 
       if ($imgPath) {
         # Remember recent picks, newest last. A long window on purpose: the point
@@ -1318,7 +1313,7 @@ while ($true) {
     else {
       $imgPath = Get-MemeIfDue
       if ($imgPath) {
-        Write-Log ('meme auto-attached mood=' + $script:autoMood + ' picked=' + (Split-Path $imgPath -Leaf))
+        Write-Log ('meme auto-attached mood=' + $script:autoMood + ' selected')
       }
       else {
         Write-Log 'meme auto-attach found nothing'
@@ -1326,26 +1321,24 @@ while ($true) {
     }
   }
 
-    Write-Log ('reply: ' + $reply)
-    if ($DryRun) { Write-Log ('DRY RUN - not sending' + $(if ($imgPath) { ' (would attach ' + (Split-Path $imgPath -Leaf) + ')' } else { '' })); if (-not $Once) { Start-Sleep -Seconds $PollSeconds; continue } else { break } }
+    Write-Log ('reply length=' + $reply.Length)
+    if ($DryRun) { Write-Log ('DRY RUN - not sending' + $(if ($imgPath) { ' (would attach image)' } else { '' })); if (-not $Once) { Start-Sleep -Seconds $PollSeconds; continue } else { break } }
 
     # Text and picture go out as TWO messages, not one bubble with both.
     # A person types the line, then drops the sticker in - the combined payload
     # reads like a UI that attached a file.
     $res = Invoke-NapCat 'send_group_msg' @{ group_id = $GroupId; message = $reply }
-    Write-Log ('deliver(text): ' + $res)
-    if (-not $imgPath) { $state.speakSinceMeme = [int]$state.speakSinceMeme + 1 }
-    if ($imgPath) {
-      Start-Sleep -Milliseconds (500 + (Get-Random -Minimum 0 -Maximum 900))
-      $imgSeg = @(@{ type = 'image'; data = @{ file = $imgPath } })
-      $resImg = Invoke-NapCat 'send_group_msg' @{ group_id = $GroupId; message = $imgSeg }
-      Write-Log ('deliver(image): ' + $resImg)
-      $state.speakSinceMeme = 0
-      if ($resImg -notmatch '"retcode":\s*0') {
-        Write-Log ('image send failed, text already went out')
+    try { $ret = $res | ConvertFrom-Json } catch { $ret = $null }
+    $accepted = $null -ne $ret -and $null -ne $ret.retcode -and $ret.retcode -eq 0 -and $ret.status -ne 'failed'
+    Write-Log ('deliver(text) acknowledged=' + $accepted)
+    if ($accepted) {
+      # Compare in memory. Do not log message text, account or receipt IDs.
+      if ($null -ne $script:previousSentText) {
+        Write-Log ('reply repeated=' + ($script:previousSentText -ceq $reply))
       }
-    }
-    if ($res -match '"retcode":\s*0') {
+      $script:previousSentText = $reply
+      $state.speakSinceMeme = [int]$state.speakSinceMeme + 1
+
       # She answered, so the pending @ is satisfied.
       if ($state.pendingMention) {
         $state | Add-Member -NotePropertyName pendingMention -NotePropertyValue $null -Force
@@ -1368,7 +1361,19 @@ while ($true) {
         $state.nextQuietAt = (Get-Date).AddMinutes($wait).ToString('o')
         Write-Log ('self-start #' + $state.quietDayCount + '/' + $MaxQuietStartsPerDay + ' today; next in ' + $wait + 'min (at ' + ([datetime]$state.nextQuietAt).ToString('HH:mm') + ')')
       }
+      # Record the accepted text even if the optional image fails.
       Save-State
+      if ($imgPath) {
+        Start-Sleep -Milliseconds (500 + (Get-Random -Minimum 0 -Maximum 900))
+        $imgSeg = @(@{ type = 'image'; data = @{ file = $imgPath } })
+        $resImg = Invoke-NapCat 'send_group_msg' @{ group_id = $GroupId; message = $imgSeg }
+        try { $imgRet = $resImg | ConvertFrom-Json } catch { $imgRet = $null }
+        if ($null -ne $imgRet -and $null -ne $imgRet.retcode -and $imgRet.retcode -eq 0 -and $imgRet.status -ne 'failed') {
+          Write-Log 'deliver(image) acknowledged=True'
+          $state.speakSinceMeme = 0
+          Save-State
+        } else { Write-Log 'image not confirmed; text already acknowledged' }
+      }
     }
   } catch {
     $msg = $_.Exception.Message
@@ -1377,11 +1382,11 @@ while ($true) {
       # Keep polling, but say it once every ten minutes rather than once a minute.
       if (([DateTime]::Now - $script:napcatDownLoggedAt).TotalMinutes -ge 10) {
         $script:napcatDownLoggedAt = [DateTime]::Now
-        Write-Log ('napcat down (' + $msg + ') - waiting; QQ is probably closed')
+        Write-Log 'napcat down - waiting for connection'
       }
     }
     else {
-      Write-Log ('loop error: ' + $msg + ' @ ' + $_.InvocationInfo.PositionMessage)
+      Write-Log ('loop error type=' + $_.Exception.GetType().Name)
     }
   }
 

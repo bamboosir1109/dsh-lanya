@@ -1,6 +1,6 @@
 # 商店收录与项目发现
 
-dsh-lanya 是面向 DeepSeek Harness 的 Windows QQ 角色集成包：连接 **NapCatQQ / SnowLuma、B站内容与互动、GPT-SoVITS 语音、可塑记忆与日记、自主活动和本地控制台**。当前为开发预览，完整使用需配置自己的外部组件、账号与配套服务。
+dsh-lanya 是面向 DeepSeek Harness 的 Windows QQ 角色集成包：连接 **NapCatQQ / SnowLuma、B站内容与互动、GPT-SoVITS 语音、可塑记忆与日记、自主活动和本地控制台**。可从 [GitHub Releases](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0) 获取正式版。完整使用需配置自己的外部组件、账号与配套服务。
 
 [体验公开演示](https://bamboosir1109.github.io/dsh-lanya/) · [开始部署](INSTALL.md) · [组件接入与扩展](INTEGRATIONS.md) · [源代码](https://github.com/bamboosir1109/dsh-lanya)
 
@@ -61,7 +61,7 @@ dsh-market 和使用 awesome-dsh-plugin 同一索引的其他展示站，按同�
 
 **中文简介**
 
-dsh-lanya 是面向 DeepSeek Harness 的可扩展 QQ 角色集成包。选择 NapCatQQ 或 SnowLuma，按需接入 B 站互动、GPT-SoVITS 语音、可塑记忆与日记、Android 和电脑工具。用本地控制台查看她的日常，还能向 Persona 分享只读摘要。Windows 开发预览，配套服务需分别配置。
+dsh-lanya 是面向 DeepSeek Harness 的可扩展 QQ 角色集成包。选择 NapCatQQ 或 SnowLuma，按需接入 B 站互动、GPT-SoVITS 语音、可塑记忆与日记、Android 和电脑工具。用本地控制台查看她的日常，还能向 Persona 分享只读摘要。提供 Windows 安装包，配套服务需分别配置。
 
 **English**
 
@@ -75,4 +75,4 @@ dsh-lanya is a modular QQ character kit for DeepSeek Harness on Windows. Choose 
 
 沿用同一条目或申请修订，维护者反馈在原线程处理，不重复投稿或催审。每批同步版本、README、CHANGELOG 和开发日志，检查打包与隐私；审核状态以对应公开链接为准，本表保留核查日期。
 
-默认分支 `main` 提供当前预览源码与素材；GitHub Pages 从 `docs/` 发布静态示例，不托管 QQ API 或本地控制台。演示与目录状态不能用来判断本机服务是否在线。
+默认分支 `main` 提供当前源码与素材；GitHub Pages 从 `docs/` 发布静态示例，不托管 QQ API 或本地控制台。演示与目录状态不能用来判断本机服务是否在线。

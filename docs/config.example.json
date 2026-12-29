@@ -1,17 +1,18 @@
 {
   "_说明": "安装器会复制为角色目录下的 lanya-config.json；手动安装时也用这个名字。本机身份配置不提交。",
 
-  "adminQQ": ["在这里填管理员的 QQ 号"],
-  "adminCall": "爸爸",
-  "adminCallVariants": ["爸爸", "老爸", "老爹", "老头儿"],
+  "adminQQ": [],
+  "adminCall": "",
+  "adminCallVariants": [],
 
-  "_可选": "下面三项留空，她就不会主动提。填了才会出现在提示词里。",
+  "_可选": "adminQQ 使用字符串数组。称呼、身份和作品信息可留空，只有自己配置的内容会加入提示词。",
   "adminIdentity": "",
   "novelTitle": "",
   "penNames": [],
 
   "fanGroupQQ": "",
   "botQQ": "",
+  "botBiliName": "",
   "adminBiliUid": "",
   "adminBiliName": "",
   "maxReminderLen": 40

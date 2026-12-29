@@ -1,5 +1,5 @@
 {
-  "_note": "集中配置。改这一份，不用满仓库找。读取器：scripts/project_conf.py / scripts/project_conf.ps1。找不到本文件时两者都用各自的默认值（与这里的值一致）。",
+  "_note": "首次安装使用此模板。升级会保留已有设置。读取器 scripts/project_conf.py 和 scripts/project_conf.ps1 对缺失配置保留历史兼容值。",
   "panelPort": 19389,
   "panelStaticPort": 19388,
   "panelServiceBridge": false,
@@ -19,14 +19,14 @@
     }
   },
   "ttsPort": 9880,
-  "panelFile": "panel.html",
+  "panelFile": "lanya-panel.html",
   "android": {
     "agentEnabled": false,
     "serial": "emulator-5556",
     "adbServerPort": 5037,
     "maxShotAgeSeconds": 30
   },
-  "dataDirName": "大肥鱼",
+  "dataDirName": "character",
   "daemon": {
     "pollSeconds": 60,
     "headlessTimeoutSec": 360,

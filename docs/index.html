@@ -42,15 +42,16 @@
     <div class="actions">
       <a class="button primary" href="#demo">体验控制台 <span>↓</span></a>
       <a class="button" href="#story"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 2L14 8 3 14Z" fill="currentColor"/></svg>48 秒短片</a>
-      <a class="text-link" href="#install">开始部署 ↗</a>
+      <a class="text-link" href="#install">下载与安装 ↓</a>
     </div>
     <div class="cover-features" aria-hidden="true"><b>双 QQ 后端</b><b>B 站</b><b>语音</b><b>可塑记忆</b><b>电脑工具</b></div>
   </div>
   <img class="desk" src="assets/lanya-desk.svg" alt="岚娅戴着薄荷色耳机坐在桌前，窗外飞过一架纸飞机。" width="620" height="454" fetchpriority="high">
 </section>
 <div class="wrap release-line">
-  <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/CHANGELOG.md">开发预览 <strong>v1.4.0-dev.347</strong> ↗</a>
+  <a href="https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0">正式版 <strong>v1.4.0</strong> ↗</a>
   <span>Windows 10 / 11　·　MIT</span>
+  <a href="https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-setup.exe">下载安装向导 ↓</a>
   <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INTEGRATIONS.md">按需接入工具和服务 ↗</a>
 </div>
 <section class="wrap demo-section" id="demo" aria-labelledby="demo-title"><div class="section-heading"><div><div class="eyebrow">A LITTLE WINDOW INTO HER DAY</div><h2 id="demo-title">来控制台逛一圈。</h2></div><span class="demo-label">交互演示 · 全部为示例数据</span></div>
@@ -206,6 +207,23 @@
     <a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/FUNCTIONAL-AUDIT.md">验收范围 ↗</a>
   </div>
 </section>
-<section class="install-section wrap" id="install"><div><div class="eyebrow">MAKE IT YOUR OWN</div><h2>让她住进你的工作区。</h2><p>准备好 DSH 和一个 QQ 后端，再按安装手册部署插件和本机服务。其他组件可以慢慢添。</p><a class="button primary" href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INSTALL.md">阅读安装手册 ↗</a></div><div class="install-steps"><article><span>01</span><div><h3>取源码，部署服务</h3><p>Windows PowerShell 5.1 · Node.js 22.13+ · Python 3.10+</p><code id="clone-command">git clone --branch main https://github.com/bamboosir1109/dsh-lanya.git</code><button class="copy-button" data-copy="clone-command">复制克隆命令</button><span class="copy-result" id="copy-result" role="status"></span></div></article><article><span>02</span><div><h3>接入自己的 DSH profile</h3><p>从已检查的本地源码安装插件，设置 workDir，选择一种调度方式。</p></div></article><article><span>03</span><div><h3>配置账号，核对收件</h3><p>选择 QQ 后端，配置身份与依赖，在本地控制台检查连接。</p></div></article></div></section>
+<section class="install-section wrap" id="install" aria-labelledby="install-title">
+  <div>
+    <div class="eyebrow">WINDOWS　/　v1.4.0</div>
+    <h2 id="install-title">让她住进你的工作区。</h2>
+    <p>下载后先核对 SHA-256。打开安装向导，选好工作区，再查看安装计划。已有角色请先备份。</p>
+    <div class="downloads">
+      <a class="button primary" href="https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-setup.exe">安装向导 EXE ↓</a>
+      <a class="button" href="https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-windows.zip">Windows ZIP ↓</a>
+    </div>
+    <div class="download-notes">
+      <a href="https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0">版本说明 ↗</a>
+      <a href="https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/SHA256SUMS.txt">校验文件 ↓</a>
+      <a href="https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-history.html">离线查版本 ↓</a>
+    </div>
+    <p class="setup-note">安装器未签名。DSH、QQ 后端及可选组件需自行配置。</p>
+  </div>
+  <div class="install-steps">
+    <article><span>01</span><div><h3>安装配套程序</h3><p>Windows PowerShell 5.1 · Node.js 22.13+ · Python 3.10+<br>使用上方安装包，或通过 Git 跟进主分支。</p><code id="clone-command">git clone --branch main https://github.com/bamboosir1109/dsh-lanya.git</code><button class="copy-button" data-copy="clone-command">复制克隆命令</button><span class="copy-result" id="copy-result" role="status"></span></div></article><article><span>02</span><div><h3>接入自己的 DSH profile</h3><p>按<a class="inline-guide" href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/INSTALL.md">安装手册 ↗</a> 连接本地插件，设置 workDir，选择一种调度方式。</p></div></article><article><span>03</span><div><h3>配置账号，核对收件</h3><p>选择 QQ 后端，配置身份与依赖。从另一个账号发私聊，确认在 QQ 聊天窗口能看到回复。</p></div></article></div></section>
 </main><footer class="wrap"><a class="wordmark" href="#top">dsh-lanya <small>岚娅</small></a><p>独立开源项目，基于 DeepSeek Harness。</p><div><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/docs/STORE.md">插件目录</a><a href="https://github.com/bamboosir1109/dsh-lanya/tree/main">源码</a><a href="https://github.com/bamboosir1109/dsh-lanya/issues">反馈</a><a href="https://github.com/bamboosir1109/dsh-lanya/blob/main/LICENSE">MIT</a></div></footer>
 </body></html>

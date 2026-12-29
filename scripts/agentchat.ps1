@@ -37,18 +37,32 @@ $root    = Join-Path (Get-ProjectWorkDir) 'napcat'
 $statePath = Join-Path $root 'agentchat.state.json'
 $logPath   = Join-Path $root 'agentchat.log'
 $promptPath = Join-Path $root 'agentchat.prompt.txt'
+# A missing local legacy template must never cause a history read.
+if (-not (Test-Path -LiteralPath $promptPath -PathType Leaf)) { throw 'Missing local legacy chat template' }
+if (($TargetGroup -and $TargetQQ) -or (-not $TargetQQ -and -not $TargetGroup)) {
+  throw 'Choose exactly one chat. Do not forward group history to private chat.'
+}
+$recipient = if ($TargetQQ) { $TargetQQ } else { $TargetGroup }
+if ($recipient -notmatch '^[1-9][0-9]{0,18}$') { throw 'Invalid chat target' }
+$identityPath = Join-Path (Get-ProjectDataDir) 'lanya-config.json'
+try {
+  $identity = Get-Content -LiteralPath $identityPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $selfId = [string]$identity.botQQ
+} catch { throw 'Cannot read chat identity' }
+if ($selfId -notmatch '^[1-9][0-9]{0,18}$') { throw 'Missing chat identity' }
 # DSH install root - found, not assumed.
 $dsh = ''
 foreach ($d in 'CDEFG') {
   $cand = Join-Path ($d + ':\') ('DSH\resources\runtime\cli\bin\dsh.cmd')
   if (Test-Path $cand) { $dsh = $cand; break }
 }
+if (-not $dsh -and -not $DryRun) { throw 'DSH runtime not found' }
 . (Join-Path $PSScriptRoot 'qq_backend.ps1')
 $napcat = Get-QqBackendConnection
 
 function Write-Log([string]$m) {
   $line = '[' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '] ' + $m
-  Add-Content -Path $logPath -Value $line -Encoding UTF8
+  Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
   Write-Output $line
 }
 
@@ -57,7 +71,7 @@ function Write-Log([string]$m) {
 # codepage, so embedded Chinese would be read as garbage (this bit me once here).
 $LBL_IMAGE = [string][char]0x56FE + [char]0x7247              # image label
 $LBL_VOICE = [string][char]0x8BED + [char]0x97F3              # voice label
-$SELF_PREFIX = [string][char]0x6211 + '(' + [char]0x5C9A + [char]0x5A05 + ')' + [char]0x4E4B + [char]0x524D + [char]0x8BF4 + ': '  # "I said earlier: "
+$SELF_PREFIX = [string][char]0x6211 + [char]0x4E4B + [char]0x524D + [char]0x8BF4 + ': '
 
 # ---- helpers ---------------------------------------------------------------
 function Invoke-NapCat([string]$action, $bodyObj) {
@@ -88,29 +102,27 @@ function Read-AnyText([string]$path) {
 
 # ---- cooldown --------------------------------------------------------------
 $state = @{ lastSentAt = $null }
-if (Test-Path $statePath) {
-  try { $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+if (Test-Path -LiteralPath $statePath) {
+  try { $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json }
+  catch { throw 'Unreadable chat cooldown. No delivery attempted.' }
+  if (-not $state.lastSentAt) { throw 'Missing chat cooldown. No delivery attempted.' }
 }
+
 if ($state.lastSentAt) {
   $since = ((Get-Date) - [DateTime]::Parse([string]$state.lastSentAt)).TotalHours
   if ($since -lt 2) { Write-Log ('cooldown active (' + [math]::Round($since,1) + 'h < 2h)'); exit 0 }
 }
 
 # ---- gather recent conversation as context --------------------------------
-$history = Invoke-NapCat 'get_group_msg_history' @{ group_id = $TargetGroup; count = 15 }
-$hj = $history | ConvertFrom-Json
-if ($hj.retcode -ne 0) { Write-Log ('history fetch failed: ' + $history); exit 1 }
-
+$history = if ($TargetQQ) {
+  Invoke-NapCat 'get_friend_msg_history' @{ user_id = $TargetQQ; count = 15 }
+} else {
+  Invoke-NapCat 'get_group_msg_history' @{ group_id = $TargetGroup; count = 15 }
+}
+try { $hj = $history | ConvertFrom-Json } catch { throw 'Malformed chat history' }
+if ($hj.retcode -ne 0) { Write-Log 'history fetch failed'; exit 1 }
 $lines = @()
-# Her own QQ, read from config (was a hardcoded number).
-$selfId = ''
-try {
-  $cf = Join-Path (Split-Path -Parent $PSScriptRoot) (Join-Path ([string][char]0x5927 + [char]0x80A5 + [char]0x9C7C) 'lanya-config.json')
-  if (Test-Path $cf) {
-    $cj = Get-Content $cf -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($cj.botQQ) { $selfId = [string]$cj.botQQ }
-  }
-} catch { }
+
 foreach ($m in $hj.data.messages) {
   $t = ''
   if ($m.message -is [array]) {
@@ -141,27 +153,20 @@ foreach ($m in $hj.data.messages) {
 }
 if ($lines.Count -eq 0) { Write-Log 'no usable history; skip'; exit 0 }
 
-$contextPath = Join-Path $root 'agentchat.context.txt'
-[System.IO.File]::WriteAllText($contextPath, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+# Keep all history, prompts and model output in memory only.
 
 $template = Read-AnyText $promptPath
-$task = $template.Replace('{{TARGET}}', $TargetGroup).Replace('{{CONTEXT}}', ($lines -join "`n"))
+$task = $template.Replace('{{TARGET}}', $recipient).Replace('{{CONTEXT}}', ($lines -join "`n"))
 
 if ($DryRun) {
-  Write-Log ('DRY RUN - task is ' + $task.Length + ' chars; context lines:')
-  $lines | ForEach-Object { Write-Log ('   ' + $_) }
+  Write-Log ('DRY RUN - context lines=' + $lines.Count)
+
   exit 0
 }
 
 # ---- ask the headless agent for one in-character line ---------------------
 # The task goes in via STDIN (headless accepts `-` to read the task from stdin).
 # Passing it on the command line would break on newlines and the ~8k cmd limit.
-$taskPath = Join-Path $root 'agentchat.task.txt'
-[System.IO.File]::WriteAllText($taskPath, $task, (New-Object System.Text.UTF8Encoding($false)))
-
-$outFile = Join-Path $root 'agentchat.out.txt'
-$errFile = Join-Path $root 'agentchat.err.txt'
-Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
 
 # Use .NET redirects instead of cmd.exe metacharacters. Going through
 # `cmd /c "... < in > out"` broke on nested quoting (the process exited in 0.1s
@@ -186,23 +191,28 @@ $proc.StandardInput.BaseStream.Write($stdinBytes, 0, $stdinBytes.Length)
 $proc.StandardInput.BaseStream.Flush()
 $proc.StandardInput.Close()
 
-if (-not $proc.WaitForExit(180000)) { try { $proc.Kill() } catch { } }
+if (-not $proc.WaitForExit(180000)) {
+  try { $proc.Kill() } catch { Write-Log 'timeout stopping headless process' }
+  Write-Log 'model timeout; no delivery'
+  exit 1
+}
 $sw.Stop()
 
 $stdout = $stdoutTask.Result
 $stderr = $stderrTask.Result
-[System.IO.File]::WriteAllText($outFile, $stdout, (New-Object System.Text.UTF8Encoding($false)))
-[System.IO.File]::WriteAllText($errFile, $stderr, (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Log ('headless exit=' + $proc.ExitCode + ' took=' + [math]::Round($sw.Elapsed.TotalSeconds,1) + 's outLen=' + $stdout.Length + ' errLen=' + $stderr.Length)
 
-if ($stdout -eq '') {
-  Write-Log ('empty reply; stderr tail: ' + $stderr.Substring(0, [Math]::Min(400, $stderr.Length)))
+if ($proc.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($stdout)) {
+  Write-Log 'model failed or returned no reply'
   exit 1
 }
 $reply = $stdout.Trim()
-# Only the first line is sent - a chat message, not an essay.
-$reply = ($reply -split "`r?`n" | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1).Trim()
-Write-Log ('reply: ' + $reply)
+if ($reply -match '^(SKIP|SILENT|SPEAK|IDLE)$') { Write-Log 'no reply selected'; exit 0 }
+if ($reply -match '[\r\n]|\[CQ:|message_id\s*=|[A-Za-z]:[\\/]') {
+  Write-Log 'unsupported output; no delivery'
+  exit 1
+}
 
 # ---- deliver --------------------------------------------------------------
 $send = if ($TargetQQ -ne '') {
@@ -210,11 +220,11 @@ $send = if ($TargetQQ -ne '') {
 } else {
   Invoke-NapCat 'send_group_msg' @{ group_id = [string]$TargetGroup; message = $reply }
 }
-Write-Log ('deliver: ' + $send)
-
-if ($send -match '"retcode":\s*0') {
-  [pscustomobject]@{ lastSentAt = (Get-Date).ToString('o'); lastReply = $reply } |
-    ConvertTo-Json -Compress | Set-Content -Path $statePath -Encoding UTF8
-} else {
+try { $receipt = $send | ConvertFrom-Json } catch { throw 'Unclear chat receipt. Do not retry automatically.' }
+if ($receipt.retcode -ne 0 -or -not $receipt.data.message_id) {
+  Write-Log 'delivery not confirmed'
   exit 1
 }
+[pscustomobject]@{ lastSentAt = (Get-Date).ToString('o') } |
+  ConvertTo-Json -Compress | Set-Content -LiteralPath $statePath -Encoding UTF8
+Write-Log 'delivery acknowledged'
