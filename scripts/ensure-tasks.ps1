@@ -24,6 +24,7 @@ if ($WhatIfPreference) {
 }
 . (Join-Path $PSScriptRoot 'project_conf.ps1')
 $root = Get-ProjectWorkDir
+$panelPorts = Get-ProjectPanelPorts
 $napcat = Join-Path $root 'napcat'
 
 function Note([string]$m) { Write-Host ('  ' + $m) }
@@ -168,26 +169,26 @@ Get-ScheduledTask -TaskName 'DSH-*' -ErrorAction SilentlyContinue |
 
 if (-not (Get-ScheduledTask -TaskName 'DSH-Lanya-Panel' -ErrorAction SilentlyContinue)) {
   $a1 = New-ScheduledTaskAction -Execute 'python' `
-    -Argument ('"' + (Join-Path $napcat 'lanya-panel-server.py') + '"')
+    -Argument ('"' + (Join-Path $napcat 'lanya-panel-server.py') + '" --port ' + $panelPorts.Api)
   $t1 = New-ScheduledTaskTrigger -AtLogOn
   $s1 = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
     -RestartInterval (New-TimeSpan -Minutes 2) -RestartCount 999
   Register-ScheduledTask -TaskName 'DSH-Lanya-Panel' -Action $a1 -Trigger $t1 `
     -Settings $s1 -Force | Out-Null
-  Note 'DSH-Lanya-Panel  <-  19389'
+  Note ('DSH-Lanya-Panel  <-  ' + $panelPorts.Api)
 }
 
 if (-not (Get-ScheduledTask -TaskName 'DSH-Lanya-PanelStatic' -ErrorAction SilentlyContinue)) {
   $a2 = New-ScheduledTaskAction -Execute 'python' `
-    -Argument ('"' + (Join-Path $napcat 'lanya-panel-server.py') + '" --port 19388')
+    -Argument ('"' + (Join-Path $napcat 'lanya-panel-server.py') + '" --port ' + $panelPorts.Works)
   $t2 = New-ScheduledTaskTrigger -AtLogOn
   $s2 = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
     -RestartInterval (New-TimeSpan -Minutes 2) -RestartCount 999
   Register-ScheduledTask -TaskName 'DSH-Lanya-PanelStatic' -Action $a2 -Trigger $t2 `
     -Settings $s2 -Force | Out-Null
-  Note 'DSH-Lanya-PanelStatic  <-  19388'
+  Note ('DSH-Lanya-PanelStatic  <-  ' + $panelPorts.Works)
 }
 
 

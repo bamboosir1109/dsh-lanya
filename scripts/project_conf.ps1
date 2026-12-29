@@ -170,6 +170,22 @@ function Throw-ProjectConfigError {
         $exception, 'ConfigError', [System.Management.Automation.ErrorCategory]::InvalidData, $null)
 }
 
+function Get-ProjectPanelPorts {
+    # Both listeners belong to this same workspace. Validate the pair before
+    # starting either one, or before the first scheduler registration.
+    $config = Get-ProjectConf
+    $api = $config['panelPort']
+    $works = $config['panelStaticPort']
+    foreach ($value in @($api, $works)) {
+        if (($value -isnot [int] -and $value -isnot [long] -and $value -isnot [string]) -or
+            ([string]$value -cnotmatch '\A[1-9][0-9]{0,4}\z') -or ([int]$value -gt 65535)) {
+            throw 'panelPort and panelStaticPort must be integers from 1 to 65535'
+        }
+    }
+    if ([int]$api -eq [int]$works) { throw 'panelPort and panelStaticPort must be distinct' }
+    return @{ Api = [int]$api; Works = [int]$works }
+}
+
 function Get-ProjectConfValue {
     <#
         One value by dotted path, with a fallback:

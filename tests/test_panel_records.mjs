@@ -76,7 +76,7 @@ function harness({ fetch: mockFetch, now = Date.UTC(2026, 10, 1, 12), extra = {}
   }
   const context = vm.createContext({ document, location: { hash: '#/overview', origin: 'http://fixture.invalid', protocol: 'http:' },
     Date: FixtureDate, URL, Promise, structuredClone, encodeURIComponent, decodeURIComponent,
-    AbortController, API: 'http://127.0.0.1:19389', APIX: '/api',
+    AbortController, API: 'http://fixture.invalid', APIX: '/api',
     currentPage: 'bili', recordStates: new Map(), recordRequests: new Map(),
     refreshingPages: new Set(), dirtyPages: new Set(), pageEdits: new Map(),
     autonomySettingsRevision: null, budgetSettingsRevision: null,
@@ -226,26 +226,36 @@ test('actual API prefers same-origin live GET and never reads an old snapshot on
   assert.equal(h.node('recordSync').dataset.state, 'live')
 })
 
-test('actual GET tries the alternate local API after a same-origin transport failure', async () => {
-  const h = harness({ functions: API_FUNCTIONS, fetch: async (_url, _opts, number) => {
-    if (number === 1) throw new TypeError('synthetic transport failure')
-    return response({ ok: true, budget: { spent: 0 } })
-  } })
-  const value = await h.context.api('/budget')
-  assert.equal(value.budget.spent, 0)
-  assert.deepEqual(h.calls.map(call => call.url), ['/api/budget', 'http://127.0.0.1:19389/api/budget'])
-  assert.equal(h.calls.some(call => call.url.includes('.json')), false)
+test('two workspaces keep reads, failed reads, media and edits on the displayed listener', async () => {
+  for(const port of [19471,19472]){
+    const location={protocol:'http:',origin:'http://127.0.0.1:'+port}
+    const h=harness({ functions: API_FUNCTIONS, extra:{location}, fetch:async (_url,_opts,n)=>{
+      if(n===1) throw new TypeError('synthetic transport failure')
+      return response({ok:true})
+    }})
+    const originDefinition=h.source.match(/^const API\s*=.*;$/m)[0]
+    assert.equal(vm.runInNewContext(originDefinition+' API',{location}),location.origin)
+    await assert.rejects(h.context.api('/budget',null,true))
+    await h.context.api('/config')
+    await h.context.api('/config',{method:'POST',body:'{}',mode:'cors',redirect:'follow'})
+    assert.deepEqual(h.calls.map(c=>c.url),['/api/budget','/api/config','/api/config'])
+    for(const call of h.calls){
+      assert.equal(new URL(call.url,location.origin).origin,location.origin)
+      assert.equal(call.options.mode,'same-origin')
+      assert.equal(call.options.redirect,'error')
+    }
+  }
 })
 
-test('recent schema-one snapshot is an explicit offline fallback after both HTTP failures', async () => {
+test('recent schema-one snapshot is an explicit offline fallback after the local API fails', async () => {
   const now = Date.UTC(2026, 10, 1, 12)
-  const h = harness({ now, functions: API_FUNCTIONS, fetch: async (url, _opts, number) => number < 3
+  const h = harness({ now, functions: API_FUNCTIONS, fetch: async (url, _opts, number) => number < 2
     ? response({ error: 'synthetic unavailable' }, 503)
     : response({ ok: true, bili: { activity_count: 1, mainAgent:{status:'ok'} }, _snapshot: { schema: 1, generated_at: new Date(now - 60000).toISOString() } }) })
   const value = await h.context.api('/bili')
   assert.equal(value.bili.activity_count, 1)
-  assert.equal(h.calls.length, 3)
-  assert.match(h.calls[2].url, /^\.\/lanya-bili\.json\?t=/)
+  assert.equal(h.calls.length, 2)
+  assert.match(h.calls[1].url, /^\.\/lanya-bili\.json\?t=/)
   assert.equal(h.node('recordSync').dataset.state, 'snapshot')
   assert.match(h.node('recordSyncText').textContent, /离线快照/)
 })
@@ -257,10 +267,10 @@ test('missing wrong expired invalid and future snapshot metadata are rejected', 
     { schema: 1, generated_at: 'not a date' },
     { schema: 1, generated_at: new Date(now + 60000).toISOString() }]
   for (const meta of cases) await t.test(JSON.stringify(meta) ?? 'missing', async () => {
-    const h = harness({ now, functions: API_FUNCTIONS, fetch: async (_url, _opts, number) => number < 3
+    const h = harness({ now, functions: API_FUNCTIONS, fetch: async (_url, _opts, number) => number < 2
       ? response({}, 503) : response({ ok: true, _snapshot: meta }) })
     await assert.rejects(h.context.api('/bili'), /有效快照|不可用/)
-    assert.equal(h.calls.length, 3)
+    assert.equal(h.calls.length, 2)
     assert.equal(h.node('recordSync').dataset.state, 'error')
   })
 })
@@ -301,7 +311,7 @@ test('budget read failures mark the actual visible activity overview and system 
 test('live-only read does not fall back to an offline snapshot', async () => {
   const h = harness({ functions: API_FUNCTIONS, fetch: async () => response({}, 503) })
   await assert.rejects(h.context.api('/memory', null, true))
-  assert.equal(h.calls.length, 2)
+  assert.equal(h.calls.length, 1)
   assert.equal(h.calls.some(call => call.url.includes('.json')), false)
 })
 
@@ -320,7 +330,7 @@ test('mutation failure makes one original API call and never retries or reads a 
   const h = harness({ functions: API_FUNCTIONS, fetch: async () => { throw new TypeError('synthetic network failure') } })
   await assert.rejects(h.context.api('/action', { method: 'POST', body: '{"target":"fixture"}' }))
   assert.equal(h.calls.length, 1)
-  assert.equal(h.calls[0].url, 'http://127.0.0.1:19389/api/action')
+  assert.equal(h.calls[0].url, '/api/action')
   assert.equal(h.calls[0].options.method, 'POST')
 })
 
@@ -1522,7 +1532,7 @@ test('budget mutation transport failure is not retried and never writes the lega
   for (const id of ['bAutonomy', 'bPrivate', 'bGroup', 'bReserve']) h.node(id).value = '0.1'
   await h.context.saveBudget()
   assert.equal(h.calls.length, 1)
-  assert.equal(h.calls[0].url, 'http://127.0.0.1:19389/api/budget')
+  assert.equal(h.calls[0].url, '/api/budget')
   assert.match(h.node('moneyOut').textContent, /重新读取/)
 })
 

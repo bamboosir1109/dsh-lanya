@@ -43,12 +43,15 @@ function Spawn($exe, $argv, $label) {
 
 Note '--- start-all begin ---'
 
-# 1. Panel API (19389) and the static one (19388). Both are the same script.
-if (-not (Test-Port 19389)) {
-  Spawn 'python' @((Join-Path $root 'lanya-panel-server.py')) 'panel-api:19389'
+# 1. The same script serves the operator UI and API on both configured ports.
+. (Join-Path $root 'project_conf.ps1')
+$panelPorts = Get-ProjectPanelPorts
+$panelScript = Join-Path $root 'lanya-panel-server.py'
+if (-not (Test-Port $panelPorts.Api)) {
+  Spawn 'python' @($panelScript, '--port', [string]$panelPorts.Api) ('panel-api:' + $panelPorts.Api)
 }
-if (-not (Test-Port 19388)) {
-  Spawn 'python' @((Join-Path $root 'lanya-panel-server.py'), '--port', '19388') 'panel-static:19388'
+if (-not (Test-Port $panelPorts.Works)) {
+  Spawn 'python' @($panelScript, '--port', [string]$panelPorts.Works) ('panel-static:' + $panelPorts.Works)
 }
 
 # 2. Supervisor - it is what drives budget, chats, steal, greet, memory, bili.

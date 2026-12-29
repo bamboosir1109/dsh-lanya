@@ -90,7 +90,7 @@ Set-Location -LiteralPath $repo
 dsh plugin --profile desktop add ("link:" + $repo)
 ```
 
-**接通第一条消息。** 安装脚本只复制文件。按[安装手册](docs/INSTALL.md#单独安装-dsh-插件)设置 `workDir`、身份和 QQ 连接，启动本机服务。在控制台的「QQ 接入」核对连接，再从另一个账号发一条私聊并确认收到回复。已有部署请读[升级说明](docs/MAINTENANCE.md)。
+**接通第一条消息。** 安装脚本只复制文件。按[安装手册](docs/INSTALL.md#单独安装-dsh-插件)设置 `workDir`、身份和 QQ 连接，启动本机服务。在控制台的「QQ 接入」核对连接，再从另一个账号发一条私聊并确认收到回复。已有部署请读[升级说明](docs/MAINTENANCE.md)。多工作区可设置独立端口，控制台只连接当前工作区。
 
 > [!TIP]
 > 可以先看[免登录演示](https://bamboosir1109.github.io/dsh-lanya/#demo)。只想用 QQ 聊天时，语音、B 站、Android、Office 和 Persona 都可以稍后再装。
