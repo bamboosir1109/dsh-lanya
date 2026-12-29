@@ -149,7 +149,7 @@ python (Join-Path $workspace 'napcat\lanya-panel-server.py') --port 19389
 python (Join-Path $workspace 'napcat\lanya-panel-server.py') --port 19388
 ```
 
-打开 [控制台](http://127.0.0.1:19388/lanya-panel.html)，确认样式、身份与 API 状态。上面使用默认端口；改过项目配置时使用自己的对应端口。
+打开 [控制台](http://127.0.0.1:19388/lanya-panel.html)，确认样式、身份与 API 状态。上面使用默认端口。多工作区部署时，为每个工作区分配两个不同且空闲的本地端口，分别填入 `config/project.json` 的 `panelPort` 和 `panelStaticPort`，再把示例命令与地址中的端口改成相应的值。两个入口都可以读写当前工作区，无需再开默认端口。更新会保留已有计划任务，改过端口时请核对任务中留存的 `--port` 参数。
 
 准备好依赖和消息目标后，再选择 `napcat/start-all.ps1` 启动后台部件，或按自己需要逐项启动。`ensure-tasks.ps1` 用于注册计划任务，通常需要管理员权限，会改变登录后的启动行为；它不是安装器的一部分。不要同时手动重复启动多个同类守护进程。
 

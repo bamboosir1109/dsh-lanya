@@ -50,6 +50,7 @@ if (-not (Get-Command Get-ProjectDataDir -ErrorAction SilentlyContinue)) { throw
 $workDir = Get-ProjectWorkDir
 $root = Join-Path $workDir 'napcat'
 $dafeiyuDir = Get-ProjectDataDir
+$worksOrigin = 'http://127.0.0.1:' + (Get-ProjectPanelPorts).Works + '/'
 # ---- retired in favour of mind.py -------------------------------------------
 #
 # lifeloop woke the agent on a random timer: every round started from nothing,
@@ -467,7 +468,7 @@ try {
           # Accept a bare name, a relative path, or an absolute path inside made/.
           $leaf = Split-Path $name -Leaf
           if (Test-Path (Join-Path $madeDir $leaf)) {
-            $extraLine = 'http://127.0.0.1:19388/' + [uri]::EscapeDataString($leaf)
+            $extraLine = $worksOrigin + [uri]::EscapeDataString($leaf)
           } else {
             Write-Log ('LINK target not found in made/: ' + $leaf)
           }
@@ -485,7 +486,7 @@ try {
         if ($mf.Name.StartsWith('_')) { continue }
         $stem = [System.IO.Path]::GetFileNameWithoutExtension($mf.Name)
         if ($stem.Length -ge 2 -and $textToSend -like ('*' + $stem + '*')) {
-          $extraLine = 'http://127.0.0.1:19388/' + [uri]::EscapeDataString($mf.Name)
+          $extraLine = $worksOrigin + [uri]::EscapeDataString($mf.Name)
           Write-Log ('auto-linked by name match: ' + $mf.Name)
           break
         }

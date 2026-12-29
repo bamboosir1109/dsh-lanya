@@ -1741,7 +1741,8 @@ function setTheme(name){
   document.documentElement.setAttribute('data-theme', saved);
 })();
 const $ = (id) => document.getElementById(id);
-const API  = 'http://127.0.0.1:19389';
+// Each panel listener serves its own workspace. Never guess a second port.
+const API  = location.origin;
 const APIX = '/api';
 let currentPage = 'overview';
 const recordStates = new Map(), recordRequests = new Map(), refreshingPages = new Set(), dirtyPages = new Set(), pageEdits = new Map();
@@ -1941,7 +1942,7 @@ async function api(path, opts, live){
       if(pending) pending.invalidated = true;
       recordRequests.delete(key);
     }
-    const response = await fetch(API + APIX + path, opts);
+    const response = await fetch(APIX + path, { ...opts, mode:'same-origin', redirect:'error' });
     const data = await response.json();
     if(!response.ok) throw new Error(typeof data.error === 'string' ? data.error.slice(0,200) : 'HTTP ' + response.status);
     if(data.ok && (pageEdits.get(page) || 0) === revision) { dirtyPages.delete(page); renderRecordSync(); }
@@ -1950,25 +1951,20 @@ async function api(path, opts, live){
   const key = (live ? 'live:' : 'read:') + path;
   if(!recordRequests.has(key)){
     const pending = (async () => {
-    const urls = [];
-    if(location.protocol === 'http:' || location.protocol === 'https:') urls.push(APIX + path);
-    if(location.origin !== API) urls.push(API + APIX + path);
     const read = async url => {
       const controller = new AbortController();
       const timeout = ['/budget', '/bili', '/live'].includes(path.split('?')[0]) ? 30000 : 15000;
       const timer = setTimeout(() => controller.abort(), timeout);
       try{
-        const response = await fetch(url, { ...opts, method:'GET', cache:'no-store', signal:controller.signal });
+        const response = await fetch(url, { ...opts, method:'GET', mode:'same-origin', redirect:'error', cache:'no-store', signal:controller.signal });
         if(!response.ok) throw new Error('HTTP ' + response.status);
         const data = await response.json();
         if(!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('记录格式无效');
         return data;
       }finally{ clearTimeout(timer); }
     };
-    for(const url of urls){
-      try{ return { data:await read(url), source:'live', at:Date.now() }; }
-      catch(e){ /* The alternate local service may still be available. */ }
-    }
+    try{ return { data:await read(APIX + path), source:'live', at:Date.now() }; }
+    catch(e){ /* Only a fresh snapshot from this workspace can be used offline. */ }
     const snapshot = !live && staticFor(path);
     if(snapshot){
       try{

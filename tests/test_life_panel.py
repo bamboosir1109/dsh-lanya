@@ -298,7 +298,7 @@ class OperatorTest(unittest.TestCase):
                     if url==self.origin+"/api/memes":
                         return route.fulfill(json={"ok":True,"groups":[dict(name="很长的分类标签",
                             tag="test",source="plugin",count=2,files=["one.png","two.png"])]})
-                    if url.startswith("http://127.0.0.1:19389/memes/plugin/test/"):
+                    if url.startswith(self.origin+"/memes/plugin/test/"):
                         return route.fulfill(content_type="image/svg+xml",
                             body='<svg xmlns="http://www.w3.org/2000/svg" width="150" height="65"></svg>')
                     if url.startswith(self.origin+"/"):
