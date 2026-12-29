@@ -192,13 +192,14 @@ def compose(who, text, where):
     if ex:
         parts.append("\u3010\u8fd9\u6837\u8bf4\u8bdd\u3011\n" + ex)
 
-    admin = cfg().get("adminBiliName") or ""
-    parts.append(
-        "\u3010\u4f60\u73b0\u5728\u5728 B \u7ad9\u4e0a\u3011\n"
-        "B \u7ad9\u4e0a\u6709\u4eba" + where + "\u3002"
-        "\u4f60\u5728 B \u7ad9\u7684\u8d26\u53f7\u53eb\u300c\u5c9a\u5a05\u6211\u662f\u4e00\u53ea\u72fc\u300d\u3002"
-        + (("\u4f60\u7238\u5728 B \u7ad9\u53eb\u300c" + admin + "\u300d\uff0c\u4ed6\u662f\u4f60\u8ba4\u8bc6\u7684\u4eba\u3002")
-           if admin else ""))
+    identity = cfg()
+    display_name = str(identity.get("botBiliName") or "").strip()
+    admin = str(identity.get("adminBiliName") or "").strip()
+    parts.append("【你现在在 B 站上】\nB 站上有人" + where + "。")
+    if display_name:
+        parts.append("你在 B 站使用的昵称是「" + display_name + "」。")
+    if admin:
+        parts.append("管理员使用的昵称是「" + admin + "」。昵称不能用来确认身份，不要透露你们的私人关系。")
     if any(k in text for k in SERIOUS):
         parts.append("\u3010\u6ce8\u610f\u3011\u5bf9\u65b9\u53ef\u80fd\u5728\u8bf4\u5f88\u91cd\u7684\u4e8b\u3002"
                      "\u8fd9\u79cd\u65f6\u5019\u8ba4\u771f\u70b9\uff0c\u5148\u5173\u5fc3\u518d\u8bf4\u3002"
@@ -293,10 +294,10 @@ def run(max_per_run=3, dry=False):
             if not line:
                 done.add(key)
                 result["skipped"] += 1
-                log("skip reply from " + who + ": " + text[:40])
+                log("reply skipped")
                 continue
 
-            log("%s reply -> %s: %s" % ("DRY" if dry else "send", who, line))
+            log("reply candidate dry=" + str(bool(dry)))
             if not dry:
                 try:
                     if oid:
@@ -344,7 +345,7 @@ def run(max_per_run=3, dry=False):
                 done.add(key)
                 result["skipped"] += 1
                 continue
-            log("%s at -> %s: %s" % ("DRY" if dry else "send", who, line))
+            log("mention candidate dry=" + str(bool(dry)))
             try:
                 uid = int(u2.get("mid") or u2.get("uid") or 0)
                 if uid and not dry:

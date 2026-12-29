@@ -35,7 +35,25 @@ SKIP_EXT = {
     ".woff2", ".pdf", ".pyc", ".log",
 }
 
-SELF = os.path.basename(os.path.abspath(__file__))
+# Look through escaped literals as well as the visible text. This deliberately
+# handles only character notation, never evaluating untrusted source.
+ESCAPE = re.compile(r"\\+u([0-9a-f]{4})|\[char\]\s*0x([0-9a-f]{4})", re.I)
+JOIN_CHARS = re.compile(r"(?<=[0-9a-f])\s*\+\s*(?=\[char\]\s*0x[0-9a-f]{4})", re.I)
+
+
+def decoded(line):
+    if "\\" not in line and "[char]" not in line.lower():
+        return line
+    if "[char]" in line.lower():
+        line = JOIN_CHARS.sub("", line)
+    return ESCAPE.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), line)
+
+
+def matches_terms(line, terms):
+    if not terms:
+        return False
+    plain = decoded(line)
+    return any(t and (t in line or t in plain) for t in terms)
 
 # A bare number only matters when the line is about an identity.
 IDENTITY_CONTEXT = re.compile(r"(?i)(qq|group|admin|uin|nick|owner|user_?id)")
@@ -53,6 +71,12 @@ SEVERITY_BLOCK = "block"
 SEVERITY_NOTE = "note"
 
 PATTERNS = [
+    ("credential", SEVERITY_BLOCK, re.compile(
+        r"(?i)(?<!\w)(?:github_pat_[a-z0-9_]{18,}|gh[pousr]_[a-z0-9]{20,}|"
+        r"sk-(?:proj-)?[a-z0-9_-]{20,}|AKIA[A-Z0-9]{16})(?!\w)")),
+    ("private-key", SEVERITY_BLOCK, re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("bearer-value", SEVERITY_BLOCK, re.compile(r"(?i)\bbearer\s+[a-z0-9_+./=-]{20,}")),
+    ("session-cookie", SEVERITY_BLOCK, re.compile(r"(?i)\b(?:SESSDATA|bili_jct|p_skey)=[a-z0-9_+.%/-]{16,}")),
     ("qq-number", SEVERITY_BLOCK, re.compile(r"[0-9]{5,11}")),
     ("email", SEVERITY_BLOCK, re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}")),
     ("hex-token", SEVERITY_BLOCK, re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])")),
@@ -82,12 +106,16 @@ def tracked_files(root, include_ignored):
 def local_terms(root):
     """Real names / pen names / anything else that must not ship."""
     path = os.path.join(root, "privacy-terms.local.json")
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            doc = json.load(fh)
-        return [str(t).strip() for t in doc.get("terms", []) if str(t).strip()]
-    except Exception:
+    if not os.path.exists(path):
         return []
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            terms = json.load(fh)["terms"]
+        if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
+            raise ValueError
+        return [t.strip() for t in terms if t.strip()]
+    except (OSError, KeyError, ValueError, TypeError):
+        raise ValueError("Cannot read privacy terms. Check the local JSON file.") from None
 
 
 def _qq_ok(line, match):
@@ -113,6 +141,14 @@ def _qq_ok(line, match):
 
 
 def scan_line(line):
+    plain = decoded(line)
+    raw = _scan_literal(line)
+    if plain == line:
+        return raw
+    return list(dict.fromkeys(raw + _scan_literal(plain)))
+
+
+def _scan_literal(line):
     hits = []
     # Same length, so match offsets stay usable for the "#" colour guard.
     norm = line.replace(BS, "/")
@@ -133,22 +169,24 @@ def scan_line(line):
     return hits
 
 
-def scan_file(path, terms):
+def scan_file(path, terms, root=REPO):
     findings = []
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            lines = fh.readlines()
-    except Exception:
-        return findings
-    rel = os.path.relpath(path, REPO)
-    if SELF in rel:
-        return findings
+        rel = os.path.relpath(path, root)
+    except ValueError:  # Standalone review on a different Windows volume.
+        rel = os.path.basename(path)
+    try:
+        with open(path, "rb") as fh:
+            content = fh.read()
+        codec = "utf-16" if content[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+        lines = content.decode(codec).splitlines()
+    except (OSError, UnicodeError):
+        return [(SEVERITY_BLOCK, "unreadable", "", rel, 0, "")]
     for i, line in enumerate(lines, 1):
-        for name, severity, hit in scan_line(line):
-            findings.append((severity, name, hit, rel, i, line.strip()[:120]))
-        for t in terms:
-            if t and t in line:
-                findings.append((SEVERITY_BLOCK, "local-term", t, rel, i, line.strip()[:120]))
+        for name, severity, _ in scan_line(line):
+            findings.append((severity, name, "", rel, i, ""))
+        if matches_terms(line, terms):
+            findings.append((SEVERITY_BLOCK, "local-term", "", rel, i, ""))
     return findings
 
 
@@ -169,7 +207,11 @@ def main():
     if files is None:
         return 2
 
-    terms = local_terms(root)
+    try:
+        terms = local_terms(root)
+    except ValueError as exc:
+        print(str(exc))
+        return 2
     findings = []
     scanned = 0
     for f in files:
@@ -178,12 +220,12 @@ def main():
         if os.path.splitext(f)[1].lower() in SKIP_EXT:
             continue
         scanned += 1
-        findings.extend(scan_file(f, terms))
+        findings.extend(scan_file(f, terms, root))
 
     blocks = [f for f in findings if f[0] == SEVERITY_BLOCK]
     notes = [f for f in findings if f[0] == SEVERITY_NOTE]
 
-    print("scanned %d file(s) under %s" % (scanned, root))
+    print("scanned %d file(s)" % scanned)
     if not terms:
         print("(no privacy-terms.local.json - only the built-in patterns ran)")
 
@@ -191,17 +233,17 @@ def main():
         print("")
         print("%d note(s) - environment, not identity:" % len(notes))
         for severity, name, hit, rel, line_no, ctx in notes:
-            print("  %-14s %-44s %s:%d" % (name, hit, rel, line_no))
+            print("  %-16s %s:%d" % (name, rel, line_no))
 
     if not blocks:
         print("")
-        print("clean: no identity leak found - safe to push")
+        print("clean: no blocking patterns found. Also review diffs and media manually.")
         return 0
 
     print("")
     print("%d BLOCK-level finding(s) - do NOT push until these are gone:" % len(blocks))
     for severity, name, hit, rel, line_no, ctx in blocks:
-        print("  %-14s %-24s %s:%d  %s" % (name, hit, rel, line_no, ctx))
+        print("  %-16s %s:%d" % (name, rel, line_no))
     print("")
     print("Placeholders that are fine: YOUR_ADMIN_QQ / YOUR_GROUP_ID / BOT_QQ.")
     return 1

@@ -137,7 +137,7 @@ def inspect_range(before, after, omit=()):
                   "--diff-merges=first-parent", "-p", "-U0", *revisions)
     for line in messages.splitlines() + [s[1:] for s in patches.splitlines() if s.startswith("+")]:
         require(not any(level == "block" for _, level, _ in scanner["scan_line"](line)) and
-                not any(term in line for term in terms), "Privacy pattern found in outgoing history.")
+                not scanner["matches_terms"](line, terms), "Privacy pattern found in outgoing history.")
 
 
 def publish(also=None, expected=None):

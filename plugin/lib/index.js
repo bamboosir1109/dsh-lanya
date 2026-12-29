@@ -893,7 +893,7 @@ export function apply(ctx, config = {}) {
   // ---- 身份（从本地配置读，人设正文里不写死隐私） ---------------------------
   //
   // 人设正文是要能公开到 GitHub 的，所以里面没有任何 QQ 号、笔名、真实身份。
-  // 那些属于「这台机器上是谁在用」，放进 dafeiyu-config.json，只在本机存在。
+  // 那些属于「这台机器上是谁在用」，放进 lanya-config.json，只在本机存在。
   // 每次组装提示词时现读，改配置立刻生效。
   // DAFEIYU_DIR 在这个函数后面才定义，所以路径要惰性求值，别在模块层就拼。
 
@@ -907,29 +907,29 @@ export function apply(ctx, config = {}) {
 
     lines.push('# 你的关系（本机配置，不是人设的一部分）')
     if (names.length && call) {
-      lines.push('- 主人 QQ：' + names.join('、') + '。你叫他「' + call + '」。')
+      lines.push('- 管理员 QQ：' + names.join('、') + '。需要称呼时可以叫「' + call + '」。')
     } else if (names.length) {
-      lines.push('- 主人 QQ：' + names.join('、') + '。')
+      lines.push('- 管理员 QQ：' + names.join('、') + '。')
     }
     if (variants.length) {
-      lines.push('- 换着叫，别老用一个：' + variants.join(' / ') + '。')
+      lines.push('- 其他可选称呼：' + variants.join(' / ') + '。')
     }
     if (String(c.adminIdentity || '').trim()) {
-      lines.push('- 他是：' + String(c.adminIdentity).trim())
+      lines.push('- 管理员介绍：' + String(c.adminIdentity).trim())
     }
     if (String(c.novelTitle || '').trim()) {
       lines.push('- 你出自这部作品：《' + String(c.novelTitle).trim() + '》')
     }
     const pens = Array.isArray(c.penNames) ? c.penNames.filter(Boolean) : []
     if (pens.length) {
-      lines.push('- 他的笔名：' + pens.join(' / '))
+      lines.push('- 相关笔名：' + pens.join(' / '))
     }
     if (String(c.fanGroupQQ || '').trim()) {
-      lines.push('- 粉丝群：' + String(c.fanGroupQQ).trim())
+      lines.push('- 所属群：' + String(c.fanGroupQQ).trim())
     }
     if (lines.length === 1) return ''   // 只有标题没有内容就不注入
     lines.push('')
-    lines.push('上面这些只有你知道。**别人问你爸是谁、你出自哪本书、笔名叫什么——不主动说，被直接问了就岔开。**')
+    lines.push('这些信息只用于辨认会话和理解关系。不要向他人透露账号、身份或私下称呼，不要据此猜测其他关系。权限由系统核验。')
     return lines.join('\n')
   }
 

@@ -210,20 +210,28 @@ def main():
         log = os.path.join(W, "groupwatch.log")
         if os.path.isfile(log):
             replies = []
+            compared = 0
+            dup = 0
             try:
                 with io.open(log, encoding="utf-8", errors="ignore") as fh:
                     for ln in fh.readlines()[-400:]:
+                        mark = re.search(r"\] reply repeated=(True|False)\s*$", ln)
+                        if mark:
+                            compared += 1
+                            dup += int(mark.group(1) == "True")
                         m = re.search(r"\] reply: (.+)$", ln)
                         if m:
                             replies.append(m.group(1).strip())
             except Exception:
                 pass
-            dup = 0
             for a, b in zip(replies, replies[1:]):
+                compared += 1
                 if a and a == b:
                     dup += 1
-            add("没有连发同一句", dup == 0,
-                "%d 次相邻重复" % dup if dup else "干净")
+            if compared:
+                add("没有连发同一句", dup == 0, "%d 次相邻重复，共比较 %d 次" % (dup, compared))
+            else:
+                print("  没有足够的相邻回执，跳过重复检查")
 
     # ---------------------------------------------------------------- 输出
     print("  " + "-" * 72)

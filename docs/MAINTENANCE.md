@@ -27,6 +27,20 @@ python -B tools/render_readme.py
 python -B -m unittest discover -s tools -p "test_*.py"
 ```
 
+## v1.4.0 正式版
+
+升级前按照[安全升级](#安全升级)备份并暂停写入。选择原工作区，保留原后端。安装器检测角色文件和项目设置后，只更新内容不同的程序。命令行用户可以先运行 `.\install.ps1 -Target $workspace -Force -WhatIf`。检查计划后再去掉 `-WhatIf`。如果已有 `napcat` 目录却找不到项目配置，必须显式传入原 `-DataDir`。安装器不会自行替换 DSH profile、修改外部插件或重启进程。升级完成后按[安装手册](INSTALL.md)更新插件目录和匹配的外部组件，再逐项验收。
+
+发布人员在 Windows 上从已审核的提交生成附件，输出目录必须在仓库外，且尚不存在。
+
+```powershell
+python -B tools/build_release.py --output (Join-Path $env:TEMP 'dsh-lanya-release-1.4.0')
+```
+
+构建需要 Python 3.10+、Git、npm 和 .NET Framework 的 C# 编译器。更新 `scripts/`、`server/`、`prompts/` 和 `panel/` 的文件名单时，同步检查 `config/install-files.json`。发布前比对本次提交、包内文件、图像、版本记录与校验文件。不要把工作区、聊天或整个用户目录作为打包输入。
+
+仅在明确授权正式发布后创建草稿。上传安装向导、Windows 压缩包、插件包、完整 Markdown 日志、离线检索页及校验表。逐项下载草稿附件比对，再设为最新正式版。公开后用无登录请求复核最新版本、标签、各项下载和校验值。对已经公开的版本不覆盖二进制文件，有变更时另发新版本。
+
 ## v1.4.0-dev.347 升级范围
 
 从 dev.346 更新时只需同步仓库，QQ、本机服务和 Persona 都可以保持运行。若从更早的主分支跨版本升级，先按[安全升级](#安全升级)备份工作区、插件原件与设置，再按[安装说明](INSTALL.md)逐项核对外部组件。需要电脑操作验证或只读摘要时，分别查看[电脑工具](COMPUTER.md#操作验证)和 [Persona](PERSONA.md)。下方按版本保留的局部升级步骤仅适用于各自标注的起始版本。
@@ -735,7 +749,7 @@ python -B scripts/patch_onebot_egress_activity.py --meme-dir $memePlugin --onebo
 
 ## 提交与隐私
 
-每批准备推送的更新必须有新的版本号，以根 `package.json` 为准，同时更新 README 当前版本、CHANGELOG 和 DEVLOG。开发预览从 `1.4.0-dev.1` 起逐批递增 `dev.N`，包括仅文档或修复更新；同批多个提交共用该批版本，已经推送的版本不再用于下一批改动。正式版本按兼容性递增 patch、minor 或 major。
+每批准备推送的更新必须有新的版本号，以根 `package.json` 为准，同时更新 README 当前版本、CHANGELOG 和 DEVLOG。正式版之后的开发预览切换到更高的目标版本，例如 `1.4.1-dev.1`，之后逐批递增 `dev.N`，包括仅文档或修复更新；同批多个提交共用该批版本，已经推送的版本不再用于下一批改动。正式版本按兼容性递增 patch、minor 或 major。
 
 ```powershell
 git status --short

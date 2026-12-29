@@ -1,6 +1,6 @@
 {
   "name": "dsh-lanya",
-  "version": "1.4.0-dev.347",
+  "version": "1.4.0",
   "description": "A modular QQ character kit for DeepSeek Harness with NapCatQQ or SnowLuma, revisable memory, Bilibili, GPT-SoVITS, Android and desktop tools. Companion services required.",
   "type": "module",
   "main": "plugin/lib/index.js",
@@ -38,6 +38,7 @@
     "tests/fixtures/**/LICENSE",
     "tests/fixtures/**/*.md",
     "config/project.json",
+    "config/install-files.json",
     "install.ps1",
     "/cordis.patch.yml",
     "docs/INSTALL.md",
@@ -84,7 +85,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-system-prompt": "^0.2.0-rc.2"
+    "@deepseek-ai/dsh-system-prompt": "^0.2.0-rc.2 || 0.3.0-rc.2"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

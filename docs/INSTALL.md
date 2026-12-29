@@ -1,10 +1,28 @@
 # 安装与升级
 
-从 `main` 获取[当前开发预览](../package.json)。已有部署先看[维护说明](MAINTENANCE.md)，保留自己的身份、配置和任务记录。首次安装可以先接通 QQ，再按需要添加[电脑工具](COMPUTER.md)和 [Persona 只读报告](PERSONA.md)。
+推荐使用 [v1.4.0 正式版](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0)。已有部署先看[维护说明](MAINTENANCE.md)，保留自己的身份、配置和任务记录。首次安装可以先接通 QQ，再按需要添加[电脑工具](COMPUTER.md)和 [Persona 只读报告](PERSONA.md)。
 
 要启用本机操作，在「电脑工具」页点击「一键安装」，按需选择[操作验证](COMPUTER.md#操作验证)项目。[主屏截图](COMPUTER.md#主屏截图)需要带 Tk 的 Python。主屏截图、模型看图与私聊交接默认关闭，按需要分别开启。
 
 本文面向独立安装。所有示例均使用示例目录和占位符；现有安装先确认自己的运行工作区，再操作。
+
+## Windows 安装包
+
+从 [v1.4.0 正式版](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0) 获取 [安装向导](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-setup.exe) 或 [Windows ZIP](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-windows.zip) 和 [SHA256SUMS.txt](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/SHA256SUMS.txt)。两种方式都不需要 Git。图形向导使用 Windows 自带或单独安装的 .NET Framework 4.8。安装器未做代码签名，请先核对发布来源、文件名与校验值。不要关闭系统防护或修改执行策略。
+
+在下载目录的 PowerShell 里运行下面的命令，核对下载文件对应的那一行。哈希不一致就停止。
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\dsh-lanya-1.4.0-setup.exe
+Get-Content -LiteralPath .\SHA256SUMS.txt
+```
+
+1. 直接打开 EXE，或先完整解压 ZIP 再打开其中的 `Setup.exe`。安装向导使用内置且经过校验的正式版文件，把插件源码保存在当前用户的 `%LOCALAPPDATA%\dsh-lanya\packages` 下。安装完成后如果 DSH 链接到这里，请保留此目录。
+2. 新部署选择独立工作区，角色目录留空时默认 `character`。已有部署先[备份](MAINTENANCE.md#安全升级)，选择原工作区、保持后端设置并勾选更新。缺少项目配置的已有安装须填写原角色目录名。
+3. 点「检查安装」查看新增、更新、保留和跳过数量。检查阶段只准备程序包并读取工作区。确认路径、关闭需要替换的程序后再点「开始安装」。检查之后如有文件发生变化，请重新检查。更新只替换有变化的程序，保留已有配置、人设、记忆和日记。出现冲突时先处理提示，遇到文件占用时会尝试回滚。
+4. 按[接入插件](#单独安装-dsh-插件)和下方配置表完成接入。向导可以复制插件命令，不会替你登录、切换 QQ、修改 DSH profile 或重启服务。工作区与插件程序目录是不同的位置。
+
+若偏好逐项检查文件，可直接使用 ZIP 内的源码。将 PowerShell 切换到解压后的 `install.ps1` 所在目录，设置 `$repo = (Get-Location).Path`，再按下文执行安装预览。另提供 [DSH 插件 tgz](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0.tgz) 供按包集成，安装程序、源码包和插件包按需选择，不必重复部署。
 
 ## 环境与边界
 
@@ -14,7 +32,7 @@
 | Node.js 22.13+ | DSH 插件与内置 SQLite 观察队列租约 | 否 |
 | Python 3.10+ | 面板与后台脚本 | 否 |
 | DSH | agent、工具与插件宿主 | 否 |
-| NapCatQQ 或 SnowLuma，以及 QQ | QQ 协议连接；开发版双后端验收见下文 | 否 |
+| NapCatQQ 或 SnowLuma，以及 QQ | QQ 协议连接；双后端验收见下文 | 否 |
 | dsh-onebot-qq | 把 OneBot 消息交给 DSH | 否 |
 | dsh-memento | 长期记忆 SQLite 接口 | 否 |
 | dsh-bili-scroll / B 站环境 | B 站工具 | 可选，另装 |
@@ -23,7 +41,7 @@
 
 面板服务主要使用 Python 标准库。视频抽帧、B 站访问和浏览器分别使用额外依赖，例如 `ffmpeg`、`bilibili_api`、`aiohttp`、Pillow、Playwright；按对应服务环境安装。安装器不下载依赖、不登录账号、不注册任务，也不启动进程。
 
-开发版本支持在首次部署时选择 NapCatQQ 或 SnowLuma，接口与进度见 [QQ 后端](QQ-BACKENDS.md)。SnowLuma 另行从官方发行页安装，保留自己的协议确认、WebUI、密码与扫码流程；本库不提供其专有组件或二进制安装器。其 Node 要求独立于 DSH：v2.4.1 完整 Windows 包自带 Node，Lite 包需要官方检查器认可的版本，不能只凭本库的最低 Node 版本判断。
+首次部署时可以选择 NapCatQQ 或 SnowLuma，接口与进度见 [QQ 后端](QQ-BACKENDS.md)。SnowLuma 另行从官方发行页安装，保留自己的协议确认、WebUI、密码与扫码流程；本库不提供其专有组件或二进制安装器。其 Node 要求独立于 DSH：v2.4.1 完整 Windows 包自带 Node，Lite 包需要官方检查器认可的版本，不能只凭本库的最低 Node 版本判断。
 
 ## 部署源码文件
 
@@ -52,7 +70,7 @@ Set-Location -LiteralPath $repo
 | `panel/panel.html` | `<角色目录>/made/lanya-panel.html` |
 | `panel/*.css`、`panel/*.js`、`panel/phone.html` | `<角色目录>/made/` 下同名文件，包括 `qq-backend.js` |
 | `config/project.json` | 新安装的 `config/project.json` |
-| `docs/persona.example.md` | 新安装的 `napcat/persona.md` |
+| `docs/persona.example.md` | 新安装的 `napcat/persona.md`，可改成自己的角色 |
 | 身份与旧群节奏兼容示例 | `<角色目录>/lanya-config.json`、`lanya-tunables.json` |
 
 安装器同时创建 `made/`、`notes/`、`diary/`、`people/`、`memes/`、`chats/`。已有的 `napcat/config/project.json` 优先保留，不再生成另一份遮蔽它的配置。新建项目配置会写入此次选择的 `dataDirName`。
@@ -66,7 +84,7 @@ Set-Location -LiteralPath $repo
 | 文件 | 至少检查什么 |
 |---|---|
 | `config/project.json`，旧安装可能在 `napcat/config/` | `dataDirName`、两个面板端口、OneBot/TTS 端口 |
-| `<角色目录>/lanya-config.json` | `adminQQ` 数组、`fanGroupQQ`、`botQQ`；可选称呼与身份介绍 |
+| `<角色目录>/lanya-config.json` | `adminQQ` 字符串数组、`fanGroupQQ`、`botQQ`。可选称呼、身份和 B 站昵称 `botBiliName` |
 | `<角色目录>/lanya-tunables.json` | 发言窗口、最小间隔与上限；`GroupId` 留空时从身份配置读取 |
 | `napcat/persona.md` | 角色设定与说话规则，避免把身份凭证写进正文 |
 
@@ -76,18 +94,29 @@ Set-Location -LiteralPath $repo
 
 新安装不创建旧 `activities.json` 清单，它不能授权统一主 agent 执行活动。升级保留已有文件供显式 legacy 兼容，不删除使用者的数据，也不将其中的 `enabled` 当作新版活动开关。
 
-老安装如果仍使用 `dafeiyu-config.json` 或 `dafeiyu-tunables.json`，安装器会保护它们，并跳过新的空模板。升级前先备份，再将它们明确迁移为对应 `lanya-*` 文件；部分后台脚本只识别新名称。已有角色目录或 `napcat/` 中的 `<角色目录名>-人设正文.md` 会保留，不生成一份优先级更高的空 `persona.md`。
+老安装如果仍使用 `dafeiyu-config.json` 或 `dafeiyu-tunables.json`，安装器会保护它们，并跳过新的空模板。部分组件只识别新名称。备份后在向导中选择「复制早期配置，保留原件」再重新检查，或在预览与部署两条命令中都加 `-CopyLegacySettings`。仅当新文件缺失且原件是有效 JSON 对象时，才会在同一角色目录下按新文件名复制。新文件已经存在时不合并、不覆盖。已有角色目录或 `napcat/` 中的 `<角色目录名>-人设正文.md` 会保留，不生成一份优先级更高的空 `persona.md`。
 
 ## 单独安装 DSH 插件
 
-安装器只部署后台文件，DSH 还需要加载插件。开发时可连接本地源码：
+安装器部署配套文件，DSH 还需要加载插件。把 `$repo` 设为安装向导给出的程序目录，或使用源码目录。将 `desktop` 换成实际的 profile。
 
 ```powershell
 Set-Location -LiteralPath $repo
 dsh plugin --profile desktop add ("link:" + $repo)
 ```
 
-当前公开预览以默认分支 `main` 为安装入口，按 README 克隆并连接同一份本地源码。拉取源码、部署配套服务与重载宿主是独立步骤，安装后核对实际加载版本；社区目录已收录且实时索引已同步，详见[收录说明](STORE.md)。根目录 `cordis.patch.yml` 只插入 `dsh-lanya`，不会覆盖模型、OneBot 准入、其他插件或整个 profile。`docs/cordis.patch.yml` 是历史完整 profile 示例，**不能整体应用到现有 profile**。
+正式版可以连接向导显示的程序目录，开发时可以连接默认分支 `main` 的本地源码。拉取源码、部署配套服务与重载宿主是独立步骤，安装后核对实际加载版本；社区目录已收录且实时索引已同步，详见[收录说明](STORE.md)。根目录 `cordis.patch.yml` 只插入 `dsh-lanya`，不会覆盖模型、OneBot 准入、其他插件或整个 profile。请勿用完整的其他 profile 覆盖自己的配置。
+
+如果终端找不到 `dsh`，可以在向导里点「复制插件命令」，选择已安装的 DSH 自带的 `resources\runtime\cli\bin\dsh.cmd`。核对命令中的绝对路径和 profile 后再执行。桌面版请先启动一次，等对应 profile 初始化。
+
+如果只想把插件添加到已部署好配套服务的环境，可在下载目录使用本地 tgz。与上面的 `link:` 命令二选一，校验后再执行。
+
+```powershell
+$bundle = (Resolve-Path -LiteralPath .\dsh-lanya-1.4.0.tgz).Path
+dsh plugin --profile desktop add ("file:" + $bundle)
+```
+
+本次在 DSH 0.3.0-rc.2、Cordis 4.2.0 和 dsh-system-prompt 0.3.0-rc.2 下验证了本地 `link:`、`file:` 两种插件接入方式和提示词组装。若宿主报告不兼容，请核对组件版本。不要跳过兼容性检查。
 
 在自己的 profile patch 中配置实际工作区。下面的 `<WORKDIR>` 必须换成本机绝对路径：
 

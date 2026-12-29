@@ -13,11 +13,11 @@
 
 **可扩展的 DSH QQ 角色集成包**
 
-[![开发预览](docs/assets/badge-preview.svg)](CHANGELOG.md) [![DeepSeek Harness 插件](docs/assets/badge-dsh.svg)](https://github.com/deepseek-ai/deepseek-harness) [![Windows 10 和 11](docs/assets/badge-windows.svg)](docs/INSTALL.md) [![MIT 许可](docs/assets/badge-license.svg)](LICENSE)
+[![正式版 v1.4.0](docs/assets/badge-release.svg)](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0) [![DeepSeek Harness 插件](docs/assets/badge-dsh.svg)](https://github.com/deepseek-ai/deepseek-harness) [![Windows 10 和 11](docs/assets/badge-windows.svg)](docs/INSTALL.md) [![MIT 许可](docs/assets/badge-license.svg)](LICENSE)
 
-**[在线体验](https://bamboosir1109.github.io/dsh-lanya/#demo)**　**[48 秒短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)**　**[安装](#quick-start)**　**[文档](#documentation)**
+**[在线体验](https://bamboosir1109.github.io/dsh-lanya/#demo)**　**[48 秒短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)**　**[下载 Windows 版](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0)**　**[安装](#quick-start)**　**[文档](#documentation)**
 
-<sub><a href="CHANGELOG.md">v1.4.0-dev.347</a>　·　Windows 本机部署　·　人设可换</sub>
+<sub><a href="https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0">v1.4.0 正式版</a>　·　<a href="CHANGELOG.md">完整更新日志</a>　·　<a href="https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/SHA256SUMS.txt">SHA-256 校验</a></sub>
 
 </div>
 
@@ -67,9 +67,13 @@
 
 ## 在 Windows 上开始
 
-准备 Windows 10 / 11、PowerShell 5.1、Git、Node.js 22.13+、Python 3.10+ 和可用的 DSH。QQ 后端、记忆插件与其他配套服务需[单独配置](docs/INSTALL.md#环境与边界)。
+[**下载安装向导 EXE**](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-setup.exe)　·　[Windows ZIP](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-windows.zip)　·　[DSH 插件包](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0.tgz)　·　[离线查版本](https://github.com/bamboosir1109/dsh-lanya/releases/download/v1.4.0/dsh-lanya-1.4.0-history.html)
 
-**取回主分支，预览文件。** 在 PowerShell 中为新角色选一个独立工作区。
+准备 Windows 10 / 11、PowerShell 5.1、Node.js 22.13+、Python 3.10+ 和可用的 DSH。QQ 后端、记忆插件与其他配套服务需[单独配置](docs/INSTALL.md#环境与边界)。
+
+**用安装向导。** 在 [GitHub Release](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0) 下载正式版，按[安装手册](docs/INSTALL.md)核对哈希。安装向导未签名。打开后选择工作区，点「检查安装」，确认计划再安装。已有角色先备份，选择原工作区并勾选更新。安装器会保留配置和人设，DSH 插件仍需单独接入。
+
+**从主分支安装。** 如果你希望跟进开发，用 Git 取回源码，在 PowerShell 中预览安装。
 
 ```powershell
 $workspace = Join-Path $env:USERPROFILE 'qq-character-work'

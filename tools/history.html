@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>dsh-lanya · 更新记录 · @VERSION@</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f8f5;--ink:#193544;--muted:#4d6970;--paper:#fff;--accent:#126b65;--line:#d5e3df;--chip:#e0f3ed}
+*{box-sizing:border-box}
+@media(prefers-color-scheme:dark){:root{--bg:#101b24;--ink:#edf5f5;--muted:#abc5c8;--paper:#182a35;--accent:#84dfc5;--line:#344e5a;--chip:#28443f}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Microsoft YaHei UI",sans-serif}
+main,header,footer,.filters{width:min(960px,92%);margin:auto}
+header{padding:60px 0 24px}
+.overline{font-size:12px;letter-spacing:.17em;font-weight:750;color:var(--accent)}
+h1{font-size:clamp(32px,6vw,56px);letter-spacing:-.04em;line-height:1.18;margin:12px 0}
+header p,footer,p{color:var(--muted);margin:0}
+nav{background:var(--bg);position:sticky;top:0;z-index:2;padding:14px 0 16px}
+.filters{display:grid;gap:10px;grid-template-columns:1fr auto auto;align-items:center}
+input,select,button{min-width:0;border-radius:12px;font:inherit;font-size:15px;border:1px solid var(--line);padding:11px 15px;color:var(--ink);background:var(--paper);height:48px}
+button{cursor:pointer;color:var(--accent);font-weight:600}
+button:hover,summary:hover{background:var(--chip)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.result{margin:0 0 16px;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+details{background:var(--paper);border:1px solid var(--line);border-radius:16px;margin:10px 0;overflow:hidden;scroll-margin-top:110px}
+summary{list-style:none;display:grid;gap:18px;grid-template-columns:158px 1fr 30px;align-items:center;cursor:pointer;padding:18px 22px;font-weight:600}
+summary::-webkit-details-marker{display:none}
+summary:focus-visible{outline-offset:-4px}
+summary b{color:var(--accent);font:600 14px ui-monospace,Consolas,monospace;letter-spacing:-.035em}
+summary::after{content:"+";justify-self:end;font-size:24px;font-weight:400;line-height:1;color:var(--accent)}
+details[open] summary::after{content:"−"}
+summary span{overflow-wrap:anywhere}
+pre{margin:0;padding:19px 23px 25px;white-space:pre-wrap;border-top:1px solid var(--line);font:15px/1.9 system-ui,"Microsoft YaHei UI",sans-serif;overflow-wrap:anywhere}
+details[open]{border-color:var(--accent)}
+footer{text-align:center;padding:32px 0 60px;font-size:13px}
+a{color:var(--accent);text-underline-offset:4px}
+@media(max-width:620px){
+header{padding-top:34px;padding-bottom:6px}
+.filters{grid-template-columns:minmax(0,1fr) auto}
+input{grid-column:1/-1}
+summary{padding:16px;gap:7px;grid-template-columns:1fr 24px}
+summary::after{grid-area:1/2/3/3}
+summary span{grid-column:1}
+pre{padding:15px;font-size:14px}
+details{scroll-margin-top:160px}
+}
+@media print{nav,.result,footer{display:none}body{background:#fff;color:#111}}
+</style>
+</head>
+<body id="top">
+<header>
+<div class="overline">DSH-LANYA　/　@VERSION@</div>
+<h1>每一版，改了什么？</h1>
+<p>从 v0.1.0 到 @VERSION@，共 @COUNT@ 条版本记录。可离线搜索标题与全文。</p>
+</header>
+<nav aria-label="筛选版本"><div class="filters">
+<input id="query" aria-label="搜索版本和改动" type="search" placeholder="试试「好友私聊」「记忆」或版本号" autocomplete="off">
+<select id="kind" aria-label="记录类型"><option value="all">全部记录</option><option value="core">非预览版本</option><option value="dev">开发记录</option></select>
+<button id="clear" type="button">清除筛选</button>
+</div></nav>
+<main>
+<div class="result"><p id="count" role="status" aria-live="polite">共 @COUNT@ 条</p><button id="expand" type="button">展开结果</button></div>
+<noscript>可逐条点击展开。启用页面脚本后可以在本地筛选全文。</noscript>
+<div id="entries">@ENTRIES@</div>
+</main>
+<footer>dsh-lanya　·　离线版本记录　·　<a href="#top">回到顶部 ↑</a></footer>
+<script>
+"use strict";
+const get=id=>document.getElementById(id);
+const normal=text=>text.toLowerCase().replace(/\s+/g,"");
+const entries=Array.from(document.querySelectorAll("details"),el=>({el,text:normal(el.textContent)}));
+const query=get("query"),kind=get("kind"),expand=get("expand");
+function paint(){
+ const terms=query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ let shown=0;
+ for(const {el,text} of entries){
+   const ok=(kind.value==="all"||kind.value===el.dataset.kind)&&terms.every(term=>text.includes(term));
+   el.hidden=!ok;
+   if(ok) shown++;
+ }
+ get("count").textContent=shown ? "找到 "+shown+" 条记录" : "没有找到匹配记录，试试其他词。";
+ expand.disabled=!shown;
+ syncButton();
+}
+function syncButton(){
+ const any=entries.some(({el})=>!el.hidden&&!el.open);
+ expand.textContent=any?"展开结果":"收起结果";
+}
+query.addEventListener("input",paint);
+kind.addEventListener("change",paint);
+get("clear").addEventListener("click",()=>{query.value="";kind.value="all";paint();query.focus()});
+expand.addEventListener("click",()=>{
+ const open=entries.some(({el})=>!el.hidden&&!el.open);
+ entries.forEach(({el})=>{if(!el.hidden)el.open=open});
+ syncButton();
+});
+get("entries").addEventListener("toggle",syncButton,true);
+function reveal(){
+ const entry=get(location.hash.slice(1));
+ if(entry&&entry.tagName==="DETAILS"){query.value="";kind.value="all";paint();entry.open=true;entry.scrollIntoView()}
+}
+window.addEventListener("hashchange",reveal);
+paint();reveal();
+</script>
+</body>
+</html>
