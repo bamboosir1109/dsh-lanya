@@ -218,7 +218,9 @@ class AndroidWorker:
             timeout = min(timeout, remaining)
         target = ("-s", self.serial) if device else ()
         command = [self.adb_exe, *target, *args]
-        options = {"capture_output": True, "timeout": timeout, "env": self.env}
+        # adb shell forwards inherited stdin, including unread host commands.
+        # Device operations here have no interactive input.
+        options = {"capture_output": True, "timeout": timeout, "env": self.env, "stdin": subprocess.DEVNULL}
         if os.name == "nt":
             options["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
@@ -239,6 +241,14 @@ class AndroidWorker:
     def shell(self, *words, timeout=30):
         # ADB's remote shell needs its own quoting even though shell=False here.
         return self.adb("shell", shlex.join(str(word) for word in words), timeout=timeout).decode("utf-8", "replace").strip()
+
+    def surface_report(self):
+        """One fixed read of boot, size, focus and input age. No caller-supplied shell fragments."""
+        return self.shell("sh","-c", (
+            "cat /proc/sys/kernel/random/boot_id && wm size && "
+            "dumpsys window | grep -E 'm(CurrentFocus|FocusedApp)=' && "
+            "dumpsys input | grep -E 'Input Dispatcher State:|RecentQueue:|MotionEvent, age=|KeyEvent, age='"
+        ),timeout=4)
 
     def online(self):
         if self.adb("get-state", timeout=5).strip() != b"device":

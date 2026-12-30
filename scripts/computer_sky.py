@@ -330,12 +330,12 @@ def navigate(root, grant, target, guard):
                    app=app,control=match[0]),guard,5)
 
 
-def native(root, grant, guard, target=None, *, test_empty=False):
+def native(root, grant, guard, target=None, *, test_empty=False, expected_reading=None):
     helper = Path(__file__).with_name("computer_controls.py")
     ordinary(helper)
     return process([sys.executable, "-I", "-S", "-B", helper],
                    dict(root=str(root), app=grant["app"], identity=grant["identity"], readout=grant.get("readout") is True,
-                        action="press" if target else "observe", target=target, test_empty=test_empty),
+                        action="press" if target else "observe", target=target, test_empty=test_empty, expected_reading=expected_reading),
                    guard, 7 if grant["app"] == "calculator" else 14)
 
 
@@ -349,12 +349,13 @@ def needs_zoom(app, view):
             any(names.count(label) > 1 for label in ("放大", "缩小", "zoom in", "zoom out")))
 
 
-def operate(store, revision, action, button, check, *, app=None, job=None, proof=None, text=None):
+def operate(store, revision, action, button, check, *, app=None, job=None, proof=None, text=None, expected_reading=None):
     with locked(folder(store), "foreground"):
-        return _operate(store, revision, action, button, check, app=app, job=job, proof=proof, text=text)
+        return _operate(store, revision, action, button, check, app=app, job=job, proof=proof,
+                        text=text, expected_reading=expected_reading)
 
 
-def _operate(store, revision, action, button, check, *, app, job, proof, text):
+def _operate(store, revision, action, button, check, *, app, job, proof, text, expected_reading=None):
     grant = handoff(store, revision)
     if proof is not None:
         grant = temporary(store,revision,foreground,grant,action,job,proof,text,check)
@@ -411,6 +412,19 @@ def _operate(store, revision, action, button, check, *, app, job, proof, text):
     need(button in view.get("controls",{}), "observe_again")
     target = dict(window=view["window"], control=view["controls"][button])
     save(file, {})  # consume once, even if the result is uncertain
+    narrow = framed or (actual in OFFICE and view.get("zoom") is True)
+    if expected_reading is not None:
+        # Consume the reference even if a document or display changed in place.
+        # Never save the previous number to the view, task journal or filenames.
+        need(grant.get("readout") is True and type(expected_reading) is dict and
+             ((actual in OFFICE and set(expected_reading)=={"zoom_percent"} and
+               type(expected_reading["zoom_percent"]) is int and 10<=expected_reading["zoom_percent"]<=500) or
+              (actual=="calculator" and set(expected_reading)=={"number"} and
+               type(expected_reading["number"]) is str and 0<len(expected_reading["number"])<=48)),
+             "observe_again")
+        if not narrow:
+            need(reading(runtime(store),grant,guard)==expected_reading, "observe_again")
+            guard()
     if actual in NAVIGATION:
         # This route is a single navigation, even if the caller were to
         # ignore the model-side stop and re-observe under the same job.
@@ -420,8 +434,8 @@ def _operate(store, revision, action, button, check, *, app, job, proof, text):
     try:
         if actual in NAVIGATION:
             result = navigate(runtime(store), grant, target, guard)
-        elif framed or (actual in OFFICE and view.get("zoom") is True):
-            result = native(runtime(store), grant, guard, target)
+        elif narrow:
+            result = native(runtime(store), grant, guard, target, expected_reading=expected_reading)
         else:
             result = sky(runtime(store), "press", guard, target=target)
     except Exception as exc:

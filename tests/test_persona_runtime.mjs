@@ -11,6 +11,9 @@ const entry = (at=Date.now()) => ({
 test('accepts only bounded measurements, never arbitrary text or targets', () => {
   const r=entry()
   assert.deepEqual(report(r),r)
+  const chain={...r,tests:[{...r.tests[0],id:'workflow'}]}
+  assert.deepEqual(report(chain),chain)
+  assert.throws(()=>report({...r,tests:[{...chain.tests[0],steps:[20,30,50]}]}))
   for (const change of [{note:'test'}, {v:0}, {at:Date.now()/1000}, {rounds:6}, {goal:0},
                          {goal:false}, {tests:[r.tests[0],r.tests[0]]}, {tests:[]}, {tests:null}])
     assert.throws(()=>report({...r,...change}))

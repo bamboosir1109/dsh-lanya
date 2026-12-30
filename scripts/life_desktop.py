@@ -63,26 +63,42 @@ def png(pixels):
             chunk(b"IDAT",zlib.compress(lines,3))+chunk(b"IEND",b""))
 
 
-def stroke(pixels, job):
-    coords = [job.get(k) for k in ("x","y","to_x","to_y")]
-    need(all(type(value) is int and 0 <= value < maximum
-             for value,maximum in zip(coords,(WIDTH,HEIGHT,WIDTH,HEIGHT))),"outside_canvas")
+def pen(job):
+    fields = ("x","y","to_x","to_y")
+    if "points" in job:
+        coords = job["points"]
+        need(not any(k in job for k in fields) and isinstance(coords,list)
+             and 4 <= len(coords) <= 64 and len(coords)%2 == 0,"invalid_path")
+    else:
+        coords = [job.get(k) for k in fields]
+    need(all(type(v) is int and 0 <= v < (HEIGHT if i%2 else WIDTH)
+             for i,v in enumerate(coords)), "outside_canvas")
+    width = job.get("width",5)
+    need(type(width) is int and 1 <= width <= 15 and width%2 == 1, "invalid_width")
     color = job.get("color","#296556")
     need(isinstance(color,str) and re.fullmatch(r"#[a-fA-F0-9]{6}",color), "invalid_ink")
-    ink = bytes.fromhex(color[1:])
+    return list(zip(coords[::2],coords[1::2])), width//2, bytes.fromhex(color[1:])
+
+
+def stroke(pixels, job):
+    """Prepare one continuous path off-screen. Invalid vertices never draw a partial line."""
+    points,radius,ink = pen(job)
+    brush = [(dy,int(((radius+.5)**2-dy*dy)**.5)) for dy in range(-radius,radius+1)]
     output = bytearray(pixels)
-    x0,y0,x1,y1 = coords
-    count = max(abs(x1-x0),abs(y1-y0),1)
-    for i in range(count+1):
-        x,y = round(x0+(x1-x0)*i/count), round(y0+(y1-y0)*i/count)
-        for dy in range(-2,3):
-            if 0 <= y+dy < HEIGHT:
-                margin = 1 if abs(dy)==2 else 2
-                left,right = max(x-margin,0),min(WIDTH,x+margin+1)
-                start = ((y+dy)*WIDTH+left)*3
-                output[start:start+(right-left)*3] = ink*(right-left)
+    samples = []
+    for (x0,y0),(x1,y1) in zip(points, points[1:]):
+        count = max(abs(x1-x0),abs(y1-y0),1)
+        for i in range(count+1):
+            x,y = round(x0+(x1-x0)*i/count), round(y0+(y1-y0)*i/count)
+            if "points" in job and i in (0,count//2):
+                samples.append((x,y))
+            for dy,margin in brush:
+                if 0 <= y+dy < HEIGHT:
+                    left,right = max(x-margin,0),min(WIDTH,x+margin+1)
+                    start = ((y+dy)*WIDTH+left)*3
+                    output[start:start+(right-left)*3] = ink*(right-left)
     need(output!=pixels,"stroke_unchanged")
-    return bytes(output), (x1,y1,tuple(ink))
+    return bytes(output), (*points[-1],tuple(ink),*samples)
 
 
 class Drawing:
@@ -138,14 +154,18 @@ class Drawing:
             self.pixels = updated
             self.strokes += 1
             self.check()
-            lease.verified(dict(strokes=self.strokes))
+            lease.verified(dict(strokes=self.strokes, segments=len(lease.job.get("points",[]))//2-1
+                                if "points" in lease.job else 1))
         else:
             need(lease.job["action"]=="observe","window_action_unavailable")
             photo = png(self.pixels)
         self.check()
         lease.bind(strokes=self.strokes)
         self.view = new_view()
-        return dict(frame(self.store.data,photo,self.view), kind="canvas", strokes=self.strokes)
+        return dict(frame(self.store.data,photo,self.view), kind="canvas", strokes=self.strokes,
+                    available=["observe","stroke"], size=[WIDTH,HEIGHT],
+                    hint="一笔可用 points 依次填 2 到 32 个点的扁平坐标，如 [20,50,80,10,120,60]。"
+                         "width 为 1 到 15 的奇数，color 用 #RRGGBB。只在当前画板落笔，expected 用最新 view。")
 
 
 def window(store):
@@ -174,8 +194,9 @@ def window(store):
         canvas.image = tk.PhotoImage(data=base64.b64encode(raw).decode("ascii"),format="png")
         canvas.itemconfigure(drawing,image=canvas.image)
         canvas.update_idletasks()
-        x,y,color = proof
-        return canvas.itemcget(drawing,"image")==str(canvas.image) and canvas.image.get(x,y)==color
+        x,y,color,*samples = proof
+        return (canvas.itemcget(drawing,"image")==str(canvas.image)
+                and all(canvas.image.get(px,py)==color for px,py in [(x,y),*samples]))
 
     pad = Drawing(store,lambda:window_status(hwnd),show)
     def release():

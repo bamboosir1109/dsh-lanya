@@ -51,7 +51,7 @@ def project(run):
         need(isinstance(s,dict) and s["test"]==t and valid_int(s["ms"],600000)
              and s["code"] in CODES | {"ok"})
         keys = s.get("steps",[])
-        need(isinstance(keys,list) and len(keys)==(4 if t=="calculator" and s["code"]=="ok" else 0)
+        need(isinstance(keys,list) and len(keys)==({"calculator":4,"workflow":3}.get(t,0) if s["code"]=="ok" else 0)
              and all(valid_int(ms,600000) for ms in keys))
         samples.append(dict(test=t,ms=s["ms"],code=s["code"],steps=keys))
     if run["status"] in {"complete","partial"}:
@@ -181,6 +181,10 @@ def worker(store, run, *, execute=probe, pause=time.sleep):
              "computer_stopped",409)
         if row["status"]=="countdown":
             need(now-row["at"] < 12000, "handoff_ended",409)
+        elif "workflow" in run["tests"] and now-row["updated"] >= 15000:
+            # A cold Office + Python + Office sample can outlast the inactive
+            # deadline. Only an active worker can renew it, never a panel read.
+            need(_record(root,current)=="running","computer_stopped",409)
 
     try:
         with locked(root,"bench-worker"):

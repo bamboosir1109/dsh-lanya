@@ -135,11 +135,216 @@ class AndroidCase(unittest.TestCase):
         self.assertEqual(refused["code"],"invalid_direction")
         self.assertEqual(len(self.worker.inputs),2)
 
+    def test_launcher_back_and_home_are_verified_without_reading_the_launcher(self):
+        original = self.worker.shell
+        def exit_app(*args, **kwargs):
+            if args[:2] == ("input","keyevent"):
+                self.worker.focus = "app.lawnchair"
+            return original(*args,**kwargs)
+        self.worker.shell = exit_app
+        for action in ("back", "home"):
+            self.worker.focus = APP
+            start = self.call()
+            with patch.object(la,"tree",return_value=self.nodes) as read:
+                home = self.call(action,expected=start["view"])
+                self.assertEqual((home["status"],home["kind"]),("observed","home"))
+                self.assertNotIn("view",home)
+                self.assertNotIn("file",home)
+                self.assertEqual(self.call()["kind"],"home")
+                self.assertEqual(read.call_count,1)
+            self.assertEqual(self.call(action,expected=start["view"])["code"],"stale_view")
+        self.assertEqual(len(self.worker.inputs),2)
+
+    def test_open_after_home_keeps_the_quiet_period_and_aborts_on_new_input(self):
+        original=self.worker.shell
+        opens=[]
+        clock=[0.0]
+        def command(*args,**kwargs):
+            if args[:2]==("input","keyevent"):
+                self.worker.focus="app.lawnchair"
+                self.worker.age=500
+            elif args[:2]==("am","start"):
+                opens.append(clock[0])
+                self.worker.focus=APP
+            return original(*args,**kwargs)
+        self.worker.shell=command
+        for mode in ("pause","touch","restart","success"):
+            self.worker.focus=APP
+            self.worker.age=40000
+            clock[0]=0
+            def tick(delay):
+                clock[0]+=delay
+                self.worker.age+=round(delay*1000)
+                if mode=="pause":
+                    self.worker.cmd.parent.mkdir(exist_ok=True)
+                    self.worker.cmd.write_text("{}")
+                if mode=="touch":
+                    self.worker.age=10
+                if mode=="restart":
+                    self.worker.boot="after"
+            with patch.object(la.time,"monotonic",side_effect=lambda:clock[0]):
+                with patch.object(la.time,"sleep"):
+                    view=self.call()
+                    self.assertEqual(self.call("home",expected=view["view"])["kind"],"home")
+                with patch.object(la.time,"sleep",side_effect=tick):
+                    result=self.call("open",app=APP)
+                if mode!="success":
+                    self.assertEqual(result["code"],"android_operator_active")
+                    self.assertFalse(opens)
+                    self.worker.cmd.unlink(missing_ok=True)
+                else:
+                    self.assertEqual(result["status"],"observed")
+                    self.assertEqual(len(opens),1)
+                    self.assertGreaterEqual(opens[0],9.5)
+                self.worker.boot="first"
+
+    def test_open_after_verified_navigation_distinguishes_a_human_touch_and_a_different_turn(self):
+        original=self.worker.shell
+        clock=[0.0]
+        launches=[]
+        self.nodes=[node("list",scrollable="true",bounds="[0,80][720,1160]")]
+        def advance(amount):
+            clock[0]+=amount
+            self.worker.age+=round(amount*1000)
+        def command(*args,**kwargs):
+            if args[:2]==("input","swipe"):
+                advance(.3)
+                self.worker.age=0
+                self.nodes[0]["text"]+="."
+            if args[:2]==("am","start"):
+                launches.append(self.worker.age)
+            return original(*args,**kwargs)
+        self.worker.shell=command
+        with patch.object(la.time,"monotonic",side_effect=lambda:clock[0]),patch.object(la.time,"sleep",side_effect=advance):
+            for mode in ("touched","later_turn","same"):
+                self.worker.age=30000
+                res=self.call("scroll",direction="down",expected=self.call()["view"])
+                self.assertEqual(res["status"],"observed")
+                advance(.8)
+                if mode=="touched":
+                    self.worker.age=20
+                if mode=="later_turn":
+                    prior=list(self.device.open_wait)
+                    prior[2]=key("other-turn")
+                    self.device.open_wait=tuple(prior)
+                opened=self.call("open",app=APP)
+                if mode=="same":
+                    self.assertEqual(opened["status"],"observed")
+                    self.assertEqual(len(launches),1)
+                    self.assertGreaterEqual(launches[0],10000)
+                else:
+                    self.assertEqual(opened["code"],"android_operator_active")
+                    self.assertFalse(launches)
+        self.assertIsNone(self.device.open_wait)
+
+    def test_empty_in_page_search_avoids_a_select_all_and_extra_dump(self):
+        self.worker.focus=la.READER
+        def field(text):
+            return node("find_query",text,focused="true",app=la.READER,**{"class":"android.widget.EditText"})
+        def call(*args):
+            return json.dumps({"one":{"index":1,"adb_host_ip":"127.0.0.1","adb_port":16111,"is_android_started":True}})
+        with patch.object(la.time,"sleep"):
+            for source,count in (("",1),("Previous",2)):
+                self.worker.inputs.clear()
+                from unittest.mock import Mock
+                read=Mock(return_value=[field("Python")])
+                la.enter_query(self.worker,la.READER,lambda:None,"Python",call=call,initial=[field(source)],read=read)
+                self.assertEqual(read.call_count,count)
+                self.assertEqual(len(self.worker.inputs),count-1)
+
+    def test_back_to_unrelated_window_or_restart_is_not_success(self):
+        original = self.worker.shell
+        def change(*args, **kwargs):
+            if args[:2] == ("input","keyevent"):
+                self.worker.focus = after
+                self.worker.boot = "second"
+            return original(*args,**kwargs)
+        self.worker.shell = change
+        for after,reason in ((la.READER,"android_focus_changed"),("app.lawnchair","android_restarted")):
+            self.worker.focus,self.worker.boot = APP,"first"
+            result = self.call("back",expected=self.call()["view"])
+            self.assertEqual((result["status"],result["code"]),("unknown",reason))
+            self.assertNotIn("view",result)
+
+    def test_scroll_is_bound_to_a_named_visible_pane_and_rechecks_it(self):
+        self.nodes = [node("list", scrollable="true", bounds=box) for box in
+                      ("[0,40][720,1190]", "[10,100][260,700]", "[290,100][680,700]")]
+        regions = la.scroll_regions(self.nodes,APP,(720,1280))
+        self.assertEqual(regions,[(0,700,720,490),(10,100,250,600),(290,100,390,600)])
+        start = self.call()
+        self.assertEqual([r["item"] for r in start["scroll_regions"]],[0,1,2])
+        self.assertEqual(self.call("scroll",expected=start["view"])["code"],"scroll_region_required")
+        for bad in (True, -1, 3):
+            self.assertEqual(self.call("scroll",expected=self.call()["view"],item=bad)["code"],"scroll_region_required")
+        stale = self.call()["view"]
+        self.nodes[1]["scrollable"] = "false"
+        self.assertEqual(self.call("scroll",expected=stale,item=0)["code"],"view_changed")
+        self.nodes[1]["scrollable"] = "true"
+        self.assertFalse(self.worker.inputs)
+        original = self.worker.shell
+        def move(*args,**kwargs):
+            if args[:2] == ("input","swipe"):
+                self.nodes[1]["selected"] = "true"
+            return original(*args,**kwargs)
+        self.worker.shell = move
+        result = self.call("scroll",expected=self.call()["view"],item=1,direction="down")
+        self.assertEqual(result["status"], "observed")
+        self.assertEqual(self.worker.inputs,[("input","swipe",135,550,135,250,340)])
+
+    def test_invalid_viewports_do_not_expose_scroll(self):
+        for props in ({"bounds":"[1,2][20,32]"},{"bounds":"[70,50][721,450]"},
+                      {"enabled":"false"},{"visible-to-user":"false"},{"class":"android.widget.HorizontalScrollView"}):
+            self.nodes=[node("list",scrollable="true",**props)]
+            self.assertNotIn("scroll",self.call()["available"])
+
     def test_discovery(self):
         self.assertEqual(set(self.call("apps")["apps"]),{APP,la.GAME,la.READER})
         self.assertEqual(la.home_package(self.worker),"app.lawnchair")
         self.assertEqual(self.call("open",app="com.tencent.mobileqq")["code"],"android_app_unavailable")
         self.assertEqual(self.call("open",app="org.example;touch")["code"],"android_app_unavailable")
+
+    def test_reader_catalog_matches_installed_apps_and_limits_open_to_named_documents(self):
+        from life_executor import validate
+        self.assertFalse(la.app_catalog([APP]))
+        known=self.call("apps")["catalog"]
+        self.assertEqual({x["app"] for x in known},{la.READER,la.GAME})
+        books=next(x for x in known if x["app"]==la.READER)["documents"]
+        self.assertEqual({x["document"] for x in books},set(la.DOCUMENTS))
+        with patch.object(self.worker,"shell",wraps=self.worker.shell) as shell:
+            for app,doc in [(APP,"about"),(la.READER,None),(la.READER,{}),(la.GAME,"quotes"),
+                            (la.READER,"https://not-allowed.invalid/"),(la.READER,"other")]:
+                with self.assertRaisesRegex(LifeError,"android_document_required"):
+                    validate(dict(device="android",action="open",app=app,document=doc))
+                self.assertEqual(self.call("open",app=app,document=doc)["code"],"android_document_required")
+            self.assertFalse(any(c.args[:2]==("am","start") for c in shell.call_args_list))
+
+    def test_reader_switch_waits_for_the_selected_document_without_opening_or_capturing_twice(self):
+        self.worker.focus=la.READER
+        def page(key,address=None):
+            url,title=la.DOCUMENTS[key]
+            return [node("url_bar",address or url,app=la.READER),
+                    node("",title+" | Python.org",app=la.READER,**{"class":"android.webkit.WebView"})]
+        old,new=page("about"),page("applications")
+        mixed=page("about",la.DOCUMENTS["applications"][0])
+        for rows in [mixed,page("about",la.READER_URL+"?x=1"),old+new,page("about","https://not-allowed.invalid/")]:
+            self.assertIsNone(la.public_reader(rows))
+        for views,code in [([old,old],"android_document_changed"),([old,mixed],"android_private_page"),
+                           ([mixed,new],None)]:
+            with patch.object(la,"tree",side_effect=views),patch.object(la.time,"sleep"), \
+                    patch.object(self.worker,"shell",wraps=self.worker.shell) as shell, \
+                    patch.object(self.worker,"adb",create=True,return_value=b"image") as shot, \
+                    patch.object(la,"verify_png",return_value=(720,1280)),patch.object(la,"frame",return_value={}):
+                res=self.call("open",app=la.READER,document="applications")
+            commands=[call.args for call in shell.call_args_list if call.args[:2]==("am","start")]
+            self.assertEqual(len(commands),1)
+            self.assertIn(la.DOCUMENTS["applications"][0],commands[0])
+            if code:
+                self.assertEqual(res["code"],code)
+                shot.assert_not_called()
+                self.assertNotIn("title",res)
+            else:
+                self.assertEqual(res["document"],"applications")
+                self.assertEqual(shot.call_count,1)
 
     def test_game_move_rechecks_board_and_does_not_submit_invalid_or_stale_moves(self):
         def board(score, moves, cells):
@@ -160,6 +365,8 @@ class AndroidCase(unittest.TestCase):
                 patch.object(self.worker, "shell", side_effect=after_swipe):
             game = self.call()
             self.assertIn("left", game["legal"])
+            self.assertEqual(game["before_spawn"]["left"],dict(gain=4,highest=4,empty=15))
+            self.assertEqual(set(game["before_spawn"]),set(game["legal"]))
             self.assertNotIn("up", game["legal"])
             blocked = self.call("move", expected=game["view"], direction="up")
             self.assertEqual(blocked.get("code"), "invalid_move")
@@ -171,6 +378,109 @@ class AndroidCase(unittest.TestCase):
             self.assertEqual(self.call("move", expected=blocked["view"], direction="left")["code"], "stale_view")
             self.assertEqual(len(self.worker.inputs), 1)
             self.assertEqual(self.worker.inputs[0][:2], ("input", "swipe"))
+
+    def test_guard_reads_a_single_report_and_rejects_conflicting_or_incomplete_fields(self):
+        report=("01234567-1234-4321-9999-123456789abc\nPhysical size: 720x1280\nOverride size: 512x800\n"
+                " mCurrentFocus=Window{x u0 org.example.books/.Main}\nInput Dispatcher State:\n"
+                "RecentQueue: length=2\n MotionEvent, age=3000ms\n KeyEvent, age=250ms")
+        self.worker.surface_report = lambda: report
+        self.assertEqual(la.surface_state(self.worker),(APP,(512,800),report.splitlines()[0],250))
+        with patch.object(self.worker,"surface_report",return_value=report+"\n mFocusedApp=Activity{x u0 com.example.other/.Main}"):
+            with self.assertRaisesRegex(LifeError,"android_focus_changed"):
+                la.surface_state(self.worker)
+        for truncated in (report.partition("\n")[2], report.split(" MotionEvent")[0]):
+            self.worker.surface_report = lambda: truncated
+            with self.assertRaises(LifeError):
+                la.surface_state(self.worker)
+
+    def test_private_reader_has_no_match_or_click_authority_from_labels(self):
+        self.worker.focus = la.READER
+        self.nodes = [node("find_toolbar",app=la.READER), node("find_status","1/3",app=la.READER),
+                      node("find_query","Python",app=la.READER,focused="true"),
+                      node("find_next_button",app=la.READER), node("close_find_button",app=la.READER)]
+        self.assertEqual(self.call()["code"],"android_private_page")
+        options,count = la.find_controls(self.nodes,(720,1280))
+        self.assertEqual(set(options),{"find_next","close_search"})
+        self.assertEqual(count,{"current":1,"total":3})
+        self.assertFalse(self.worker.inputs)
+        self.nodes.append(node("find_next_button",app=la.READER))
+        self.assertNotIn("find_next",la.find_controls(self.nodes,(720,1280))[0])
+        self.nodes[1]["text"] = "300 of 3"
+        self.assertIsNone(la.find_controls(self.nodes,(720,1280))[1])
+        self.nodes.append(node("url_bar","https://elsewhere.invalid/",app=la.READER))
+        self.device.reader_ready = True
+        self.assertEqual(self.call()["code"],"android_private_page")
+        self.assertFalse(self.worker.inputs)
+
+    def test_hidden_reader_must_have_an_unbroken_document_and_never_returns_pixels(self):
+        self.worker.focus = la.READER
+        def web():
+            area=node("","About Python",app=la.READER,scrollable="true",bounds="[0,80][720,1200]",
+                      **{"class":"android.webkit.WebView"})
+            return [area]+[node("",f"Public label {i}",app=la.READER,**{
+                "class":"android.widget.TextView","resource-id":"","clickable":"false"}) for i in range(24)]
+        original=self.worker.shell
+        def change(*args,**kwargs):
+            if args[:2]==("input","swipe"):
+                self.nodes=web()
+            return original(*args,**kwargs)
+        with patch.object(self.worker,"adb",create=True,return_value=b"image") as capture, \
+                patch.object(la,"verify_png",return_value=(720,1280)),patch.object(la,"frame",return_value={}), \
+                patch.object(self.worker,"shell",side_effect=change):
+            for cause in ("touch","expired","boot","content"):
+                self.nodes=[node("url_bar",la.READER_URL,app=la.READER)]+web()
+                view=self.call()
+                count=capture.call_count
+                down=self.call("scroll",direction="down",expected=view["view"])
+                self.assertTrue(down["toolbar_hidden"])
+                self.assertEqual(down["scroll_directions"],["up"])
+                self.assertNotIn("focus_search",down["available"])
+                self.assertTrue(self.call()["toolbar_hidden"])
+                if cause=="touch":
+                    self.device.measured_at-=10
+                    self.worker.age=4000
+                elif cause=="expired":
+                    self.device.measured_at-=40
+                elif cause=="boot":
+                    self.worker.boot="other"
+                else:
+                    self.nodes[-1]["text"]="Changed heading"
+                self.assertEqual(self.call()["code"],"android_private_page")
+                self.assertEqual(capture.call_count,count)
+                self.worker.age=40000
+        self.assertEqual(len(self.worker.inputs),4)
+
+    def test_android_round_requires_terminal_proof_and_reads_back_a_fresh_board(self):
+        def setup(cells, status):
+            self.nodes = [node("title", status,app=la.GAME),
+                node("board", app=la.GAME, **{"content-desc":"2048 board","bounds":"[40,200][680,840]"}),
+                node("reset", "New game", app=la.GAME,bounds="[32,900][688,1000]")] + [
+                node("tile",app=la.GAME, **{"content-desc":str(n) if n else "Empty"}) for n in cells]
+        self.worker.focus = la.GAME
+        full = [2,4,2,4,4,2,4,2]*2
+        terminal = "Score 120 Moves 54\nNo moves left"
+        initial=self.worker.shell
+        def press(*args,**kwargs):
+            if args[:2]==("input","tap"):
+                setup([2,4]+[0]*14,"Score 0 Moves 0")
+            return initial(*args,**kwargs)
+        with patch.object(self.worker,"adb",create=True,return_value=b"frame"), patch.object(la,"verify_png",return_value=(720,1280)), \
+                patch.object(la,"frame",return_value={}), patch.object(self.worker,"shell",side_effect=press):
+            for cells,label in (([2,2]+[0]*14,terminal),(full,"Score 120 Moves 54")):
+                setup(cells,label)
+                screen=self.call()
+                self.assertNotIn("new_round",screen["available"])
+                self.assertEqual(self.call("new_round",expected=screen["view"])["code"],"game_not_over")
+                self.assertFalse(self.worker.inputs)
+            setup(full,terminal)
+            screen=self.call()
+            self.assertIn("new_round",screen["available"])
+            result=self.call("new_round",expected=screen["view"])
+            self.assertEqual((result["moves"],result["score"]),(0,0))
+            self.assertTrue(result["legal"])
+            self.assertNotIn("new_round",result["available"])
+            self.assertEqual(self.call("new_round",expected=screen["view"])["code"],"stale_view")
+            self.assertEqual(self.worker.inputs,[("input","tap",360,950)])
 
     def test_unreadable_input_state_is_not_an_idle_device(self):
         for age, code in ((None, "android_input_unknown"), (10, "android_operator_active")):

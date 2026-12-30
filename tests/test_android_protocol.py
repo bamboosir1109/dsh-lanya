@@ -57,6 +57,7 @@ class AndroidProtocolTests(unittest.TestCase):
     def run_adb(self, argv, **kwargs):
         self.calls.append(argv)
         self.assertEqual(argv[1:3], ["-s", "emulator-5556"])
+        self.assertEqual(kwargs["stdin"],subprocess.DEVNULL)
         self.assertEqual(kwargs["env"]["TEMP"], str(self.root / "android" / "temp"))
         args = argv[3:]
         stdout = b""

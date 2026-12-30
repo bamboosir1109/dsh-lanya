@@ -335,6 +335,40 @@ class ComputerTest(unittest.TestCase):
             self.call("artifact",step=result["step"],format="xlsx")
         self.assertNotIn("test.csv",json.dumps(ct.active_state(self.store)))
 
+    def test_verified_workbook_can_feed_an_experiment_without_retyping_or_new_access(self):
+        table=self.call("table",ids=self.ids())
+        step=table["step"]
+        content=self.call("results",step=step,format="xlsx")
+        self.assertEqual(content["sheets"],1)
+        self.assertEqual(content["text"].splitlines(),self.raw.decode().splitlines())
+        self.assertTrue(content["untrusted"])
+        self.assertNotIn("path",content)
+        fake=dict(ok=True,result=8,stdout="",stderr="",error="")
+        with patch("computer_lab.run",return_value=(fake,[])) as lab:
+            run=self.call("experiment",table_step=step,code="result=8")
+            self.assertEqual(run["status"],"done")
+            self.assertEqual(lab.call_args.args[2][0]["text"],content["text"])
+            self.assertEqual(run["data"]["materials"][0]["sha256"],content["sha256"])
+            for extra in (dict(source="desktop"),dict(ids=self.ids()),dict(subdir=".")):
+                with self.assertRaisesRegex(LifeError,"provide_one_table"):
+                    self.call("experiment",table_step=step,code="result=0",**extra)
+            with self.assertRaisesRegex(LifeError,"verified_table_required"):
+                self.call("experiment",table_step=run["step"],code="result=0")
+            with self.assertRaisesRegex(LifeError,"artifact_unavailable"):
+                self.call("results",format="xlsx")
+            with self.assertRaisesRegex(LifeError,"artifact_unavailable"):
+                self.call("results",step=step,format="pdf")
+            file=Path(self.call("artifact",step=step,format="xlsx")["path"])
+            file.write_bytes(b"replaced")
+            with self.assertRaisesRegex(LifeError,"content_changed"):
+                self.call("results",step=step,format="xlsx")
+            with self.assertRaisesRegex(LifeError,"content_changed"):
+                self.call("experiment",table_step=step,code="result=0")
+            self.request["job"]=secrets.token_hex(16)
+            with self.assertRaisesRegex(LifeError,"no_result"):
+                self.call("experiment",table_step=step,code="result=0")
+            self.assertEqual(lab.call_count,1)
+
     def test_replaced_attachment_and_path_spoof(self):
         ids=self.ids()
         info=self.file.stat()
@@ -443,6 +477,27 @@ class ComputerTest(unittest.TestCase):
             self.assertEqual(lend.call_count,2)
         with self.assertRaises(LifeError):
             self.call("observe", readout=True)
+
+    def test_control_rechecks_the_observed_value_and_spends_a_stale_reference(self):
+        grant=dict(app="word",status="lent",nonce="b"*32,revision=1,readout=True)
+        view=dict(window="a"*64,controls=[dict(role="button",name="放大")])
+        with patch.object(sky,"handoff",return_value=grant),patch.object(sky,"sky",return_value={"view":view}) as provider, \
+                patch.object(sky,"reading",side_effect=[{"zoom_percent":110},{"zoom_percent":120}]) as sample:
+            result=self.call("observe",app="word")
+            button=result["data"]["buttons"][0]["id"]
+            # The window and button identity stayed the same while the value changed.
+            self.request["control_reading"]=result["data"]["reading"]
+            for _ in range(2):
+                with self.assertRaisesRegex(LifeError,"observe_again"):
+                    self.call("press",button=button)
+            self.assertEqual(provider.call_count,1)
+            self.assertEqual(sample.call_count,2)
+            self.assertNotIn("zoom_percent",json.dumps(ct.active_state(self.store)))
+            with self.assertRaisesRegex(LifeError,"invalid_computer_action"):
+                self.call("observe")
+            del self.request["control_reading"]
+            with self.assertRaisesRegex(LifeError,"invalid_computer_action"):
+                self.call("press",button=button,control_reading={"zoom_percent":110})
 
     def test_window_readings_are_live_only_and_never_replayed_from_task_results(self):
         grant=dict(app="calculator",status="lent",nonce="b"*32,revision=1,expires=time.time()+120,readout=True)

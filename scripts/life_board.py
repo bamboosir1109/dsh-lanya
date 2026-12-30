@@ -31,6 +31,13 @@ def choices(cells):
     return result
 
 
+def previews(options):
+    """Comparable, pre-spawn facts. Never rank moves or predict the random tile."""
+    return {direction: dict(gain=move["gained"], empty=move["board"].count(0),
+                            highest=max(move["board"]))
+            for direction, move in options.items()}
+
+
 def verify_move(old, direction, new):
     option = old["options"].get(direction)
     need(option and valid_board(new["board"]), "progress_unverified")

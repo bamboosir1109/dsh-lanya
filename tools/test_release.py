@@ -45,9 +45,18 @@ class PublicRelease(unittest.TestCase):
     def test_release_assets_have_unambiguous_versioned_links(self):
         readme = (ROOT / "README.md").read_text(encoding="utf8")
         demo = (DOCS / "index.html").read_text(encoding="utf8")
-        now = version().split("-dev.")[0]
-        if "-dev." in version():
-            self.skipTest("A development snapshot may link to the previous stable installer")
+        # Preview builds still need working links to the first stable entry.
+        releases = re.findall(r"^## v(\d+\.\d+\.\d+)(?=\s|$)",
+                              (ROOT / "CHANGELOG.md").read_text(encoding="utf8"), re.M)
+        self.assertTrue(releases)
+        now = releases[0]
+        if "-dev." not in version():
+            self.assertEqual(version(),now)
+        for text in (readme,demo):
+            self.assertIn("v"+version(),text)
+            links = re.findall(r"/releases/download/v([^/]+)/",text)
+            self.assertTrue(links)
+            self.assertEqual(set(links),{now})
         root = f"https://github.com/bamboosir1109/dsh-lanya/releases/download/v{now}/"
         for suffix in ("-setup.exe", "-windows.zip", "-history.html"):
             for text in (readme, demo):

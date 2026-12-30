@@ -575,6 +575,57 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(self.call("observe", resume=start["receipt"])["code"], "resume_not_current")
         self.assertIsNone(self.browser.page)
 
+    def test_pointer_drag_is_one_observed_move_and_recovery_does_not_replay(self):
+        view = self.start()
+        self.browser.page.evaluate("""() => {
+            window.dragLog = []
+            for (const k of ['pointerdown','pointerup','keydown'])
+                document.addEventListener(k,e=>dragLog.push([e.type,e.isTrusted]))
+        }""")
+        for i in range(5):
+            direction = view["legal"][i%len(view["legal"])]
+            preview = view["before_spawn"][direction]
+            after = self.call("play",expected=view["view"],direction=direction,method="drag")
+            self.assertEqual(after["status"],"observed",after.get("code"))
+            self.assertEqual(after["moves"],i+1)
+            self.assertEqual(after["score"],view["score"]+preview["gain"])
+            self.assertEqual(after["board"].count(0),preview["empty"]-1)
+            view = after
+        self.assertEqual(self.browser.page.evaluate("dragLog"),[["pointerdown",True],["pointerup",True]]*5)
+        self.browser.close()
+        restored = self.call("observe",resume=view["receipt"])
+        self.assertEqual(restored["board"],view["board"])
+        self.assertEqual(restored["moves"],5)
+
+    def test_obstructed_board_and_interruption_do_not_commit_a_drag(self):
+        view = self.start()
+        self.browser.page.evaluate("""() => {
+            const overlay=document.createElement('div')
+            overlay.style.cssText='position:fixed;inset:0;z-index:1000'
+            document.body.append(overlay)
+        }""")
+        result = self.call("play",expected=view["view"],direction=view["legal"][0],method="drag")
+        self.assertEqual(result["code"],"board_obstructed")
+        self.assertEqual(self.browser.observe()["moves"],0)
+        view = self.start()
+        mouse = self.browser.page.mouse
+        down = mouse.down
+        pressed = False
+        def press():
+            nonlocal pressed
+            down()
+            pressed = True
+        def stop():
+            if pressed:
+                raise LifeError("interrupted")
+        with patch.object(mouse,"down",side_effect=press), patch.object(mouse,"up") as release:
+            result = self.call("play",expected=view["view"],direction=view["legal"][0],method="drag",check=stop)
+            self.assertTrue(pressed)
+            release.assert_not_called()
+            self.assertEqual((result["status"],result["code"]),("unknown","interrupted"))
+            self.assertIsNone(self.browser.page)
+            self.assertNotIn("view",result)
+
     def test_real_moves_stale_view_and_repeat(self):
         result = self.start()
         self.assertEqual(hashlib.sha256(Path(result["file"]).read_bytes()).hexdigest(), result["sha256"])

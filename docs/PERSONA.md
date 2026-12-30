@@ -28,7 +28,7 @@ v1.4.0-dev.346 在[电脑工具](COMPUTER.md#操作验证)中加入了 [Persona]
 
 ## 专用部署条件
 
-普通安装只复制桥接代码。WSL、Persona、数据库、官方 SDK 和账户配置由部署者单独提供。没有这些组件也可以使用本地的其余七项验证。已有其他 Hub 的设备请保留原实例。不要把私人配置拷到源码或分发包里。
+普通安装只复制桥接代码。WSL、Persona、数据库、官方 SDK 和账户配置由部署者单独提供。没有这些组件也可以使用本地的其余八项验证。已有其他 Hub 的设备请保留原实例。不要把私人配置拷到源码或分发包里。
 
 参考[上游安装说明](https://github.com/nwverse/persona/blob/v0.26.0/docs/operations/getting-started.md)、[Windows 支持范围](https://github.com/nwverse/persona/blob/v0.26.0/docs/operations/windows.md)与[管理员说明](https://github.com/nwverse/persona/blob/v0.26.0/docs/operations/admin.md)。附带的启动器针对以下固定配置，升级版本时先复核路径、协议、文件清单和散列。
 

@@ -21,10 +21,10 @@ ID = re.compile("[0-9a-f]{32}")
 ACTIONS = {
     "status": set(), "list": {"source","query","subdir","offset"},
     "read": {"source","subdir","ids","offset"}, "collect": {"source","subdir","ids"},
-    "experiment": {"source","subdir","ids","code","params"},
+    "experiment": {"source","subdir","ids","code","params","table_step"},
     "table": {"source","subdir","ids","rows","office","fit"},
     "report": {"title","body","office","sources","experiment","job"},
-    "observe": {"app"}, "press": {"button"}, "results": {"job","step","offset"},
+    "observe": {"app"}, "press": {"button"}, "results": {"job","step","offset","format"},
     "artifact": {"job","step","format"},
 }
 MUTATIONS = frozenset(("collect","experiment","report","table","observe","press"))
@@ -181,15 +181,23 @@ def page(text, offset=0):
 
 def result(store, job, args):
     if "step" not in args:
+        need("format" not in args and args["action"]!="artifact", "artifact_unavailable")
         return dict(job=job, steps=receipts(store,job)[:24]) if "job" in args else dict(recent=list_jobs(store))
     step = identifier(args["step"])
     _, info = latest(store, job, step)
-    if args["action"] == "artifact":
+    if args["action"] == "artifact" or "format" in args:
         fmt = args.get("format")
-        need(fmt in EXPORTS and info["status"] in ("done","partial"), "artifact_unavailable")
+        need(type(fmt) is str and fmt in EXPORTS and info["status"] in ("done","partial"), "artifact_unavailable")
         path, raw = from_result(store, job, step, EXPORTS[fmt])
         need(len(raw)<=10*1024*1024, "artifact_too_large")
-        return dict(path=str(path), name=path.name, sha256=sha(raw), bytes=len(raw))
+        if args["action"]=="artifact":
+            return dict(path=str(path), name=path.name, sha256=sha(raw), bytes=len(raw))
+        # Read only a hash-verified artifact. This never selects it for delivery.
+        need(fmt!="plot","no_extractable_text")
+        doc = documents.read_data(raw,path.name,runtime(store))
+        return dict(job=job,step=step,format=fmt,bytes=len(raw),sha256=sha(raw),
+                    **page(doc["text"],args.get("offset",0)),
+                    **{k:doc[k] for k in ("pages","sheets","read_sheet") if k in doc})
     _, raw = from_result(store, job,step,"result.json")
     return dict(**info, **page(raw.decode("utf8"), args.get("offset",0)))
 
@@ -213,7 +221,7 @@ def collect(directory, materials, check):
 
 def number(value):
     if re.fullmatch(r"-?(?:0|[1-9]\d{0,13})(?:\.\d{1,12})?(?:[Ee][+-]?\d{1,2})?", value):
-        n = float(value)
+        n = int(value) if re.fullmatch(r"-?\d+",value) else float(value)
         if math.isfinite(n) and abs(n) < 1e15:
             return n
     return value
@@ -244,6 +252,20 @@ def use_office(store, app, directory, check, fit=False):
     except (LifeError, OSError) as e:
         check()
         return dict(application=app, verified=False, reason=e.code if isinstance(e,LifeError) else "office_unavailable")
+
+
+def table_input(store, job, args, check):
+    """Re-use only a completed workbook from this job. No path, new source or Python attachment."""
+    need(not any(k in args for k in ("ids","source","subdir")), "provide_one_table")
+    step = identifier(args["table_step"])
+    _,row = latest(store,job,step)
+    need(row["action"]=="table" and row["status"]=="done", "verified_table_required")
+    check()
+    path,raw = from_result(store,job,step,"table.xlsx")
+    data = documents.read_data(raw,path.name,runtime(store))
+    need(data.get("format")=="csv" and data.get("sheets")==1, "verified_table_required")
+    check()
+    yield None, raw, data, dict(name=path.name, step=step, bytes=len(raw), sha256=sha(raw))
 
 
 def experiment(store, directory, materials, args, check, write):
@@ -358,6 +380,8 @@ def mutate(store, request, args, check, revision):
     try:
         materials = selected(store, request,args,check)
         if action == "experiment":
+            if "table_step" in args:
+                materials = table_input(store,job,args,check)
             details = experiment(store,work,materials,args,check,write)
         elif action == "collect":
             details = collect(work,materials,check)
@@ -373,7 +397,8 @@ def mutate(store, request, args, check, revision):
             details = report(store,work,request,args,job,check,write)
         else:
             details = operate(store, revision, action, args.get("button"), check, app=args.get("app"),
-                              job=job, proof=request.get("window_proof"), text=request.get("direct_text"))
+                              job=job, proof=request.get("window_proof"), text=request.get("direct_text"),
+                              expected_reading=request.get("control_reading"))
         # Only the current model turn receives the live reading. The computer
         # task files, receipts and panel must not retain a previous result.
         reading = details.pop("reading", None) if action in ("observe", "press") else None
@@ -484,6 +509,8 @@ def dispatch(store, request):
     need(type(action) is str and action in ACTIONS and set(args)-{"action"} <= ACTIONS[action], "invalid_computer_action")
     for field in ("office","fit"):
         need(field not in args or type(args[field]) is bool)
+    if "control_reading" in request:
+        need(action=="press" and type(request["control_reading"]) is dict,"invalid_computer_action")
     if "window_proof" in request:
         need(action in ("observe","press") and type(request["window_proof"]) is dict, "invalid_computer_action")
     if action=="status":

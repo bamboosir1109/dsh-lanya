@@ -64,19 +64,34 @@ QUOTE_METHOD = r'''    async expandQuote(messageId, chatId) {
         if (!id || !scope) return unavailable('invalid_reference');
         // One deadline for lookup plus at most three quoted images. A late
         // completion cannot change settings or dispatch another input.
-        const deadline = Date.now() + 3500;
+        const clock = () => globalThis.performance?.now() ?? Date.now();
+        const deadline = clock() + 3500;
+        // A fired timer consumes the deadline even when clocks disagree. A
+        // stalled request must not start a fallback lookup or another image.
+        let expired = false;
+        const closed = () => expired || clock() >= deadline;
         const wait = async task => {
-            const remaining = deadline - Date.now();
-            if (remaining <= 0) throw new Error('quote_timeout');
+            const remaining = deadline - clock();
+            if (expired || remaining <= 0) throw new Error('quote_timeout');
             let timer;
-            try { return await Promise.race([task(), new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error('quote_timeout')), remaining);
-            })]); } finally { clearTimeout(timer); }
+            try {
+                const value = await Promise.race([task(), new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        expired = true;
+                        reject(new Error('quote_timeout'));
+                    }, Math.ceil(remaining));
+                })]);
+                if (closed()) throw new Error('quote_timeout');
+                return value;
+            } finally { clearTimeout(timer); }
         };
         try {
             let data;
             try { data = await wait(() => this.ctx.call('get_msg', { message_id: Number(id) })); }
-            catch { data = null; }
+            catch (error) {
+                if (closed()) throw error;
+                data = null;
+            }
             const sameId = value => value && quotedId(value.message_id) === id;
             const group = scope[1] === 'group';
             if (data && (!sameId(data) || data.message_type && data.message_type !== scope[1] ||
@@ -124,13 +139,15 @@ QUOTE_METHOD = r'''    async expandQuote(messageId, chatId) {
             let text = parsed.text.slice(0, 12000), attemptedImages = 0;
             const verifiedImages = [];
             for (const ref of parsed.media.filter(ref => ref.kind === 'image').slice(0, 3)) {
+                if (closed()) break;
                 attemptedImages++;
-                let image;
+                let image, resolving = true;
                 try { image = await wait(() => this.ctx.media.resolve(ref, async (kind, file) => {
-                    if (kind !== 'image') return undefined;
+                    if (kind !== 'image' || !resolving || closed()) return undefined;
                     const value = await this.ctx.call('get_image', { file });
                     return { url: value.url, file: value.file };
                 })); } catch { image = undefined; }
+                finally { resolving = false; }
                 if (image?.kind === 'image' && typeof image.path === 'string' && image.path) {
                     verifiedImages.push({ path: image.path, requires_read_image: true });
                 }
@@ -172,6 +189,27 @@ SCOPE_CACHE = r'''    // Metadata only; no bodies, credentials or persisted owne
         this.messageScopes.set(id, chatId);
     }
 '''
+
+
+def refresh_quote(raw):
+    """Upgrade just the reviewed v1 quote method, retaining the selected backend."""
+    import patch_onebot_backend_context as backend
+    text = raw.decode('utf-8')
+    newline = '\r\n' if '\r\n' in text else '\n'
+    text = text.replace('\r\n', '\n')
+    start, end = '    async expandQuote(messageId, chatId) {', '    /**\n     * Fetch an inbound QQ file'
+    if (text.replace('\n', newline).encode('utf-8') != raw or text.count(backend.MARKER) > 1 or
+            text.count(MARKER) != 1 or text.count('LANYA_POLICY_PATCH_V1') != 1 or
+            text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end)):
+        raise PatchError('Expected a unique reviewed scoped inbound method')
+    previous = text[text.index(start):text.index(end)]
+    bound = backend.MARKER in text
+    expected = ('94a951c79496cdb60d6685139dee738e44107fdd6de39f35f43e390d075ef40e' if bound else
+                '527decbcf9f5512838c6ae429064b467b0376fe4b72a2447d518f4ecf3e63c44')
+    if hashlib.sha256(previous.encode('utf-8')).hexdigest() != expected:
+        raise PatchError('Unknown or already refreshed quote method')
+    method = replace_once(QUOTE_METHOD, backend.HISTORY, backend.REPLACEMENT) if bound else QUOTE_METHOD
+    return replace_once(text, previous, method).replace('\n', newline).encode('utf-8')
 
 
 def transform(name, raw):
@@ -224,12 +262,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', required=True)
     parser.add_argument('--name', required=True, choices=['bridge.js', 'inbound.js', 'prompt.js'])
+    parser.add_argument('--refresh-quote', action='store_true', help='Refresh only the exact prior scoped inbound.js quote method')
     parser.add_argument('--expected-sha256')
     parser.add_argument('--output')
     args = parser.parse_args()
     source = Path(args.input)
     raw, signature = read_regular(source)
-    output = transform(args.name, raw)
+    if args.refresh_quote and args.name != 'inbound.js':
+        parser.error('--refresh-quote applies only to inbound.js')
+    output = refresh_quote(raw) if args.refresh_quote else transform(args.name, raw)
     before = hashlib.sha256(raw).hexdigest()
     if args.output:
         if args.expected_sha256 != before:
