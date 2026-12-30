@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -55,6 +56,91 @@ class PanelBiliMainAgentTests(unittest.TestCase):
         self.addCleanup(self.clock.stop)
         self.panel = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.panel)
+
+    def test_only_bound_console_warms_without_holding_up_service(self):
+        conf = json.loads(self.config.read_text(encoding='utf-8'))
+        conf.update(panelStaticPort=21001, panelPort=21002)
+        self.config.write_text(json.dumps(conf), encoding='utf-8')
+        self.panel.project_conf.load(reload=True)
+        started, release = threading.Event(), threading.Event()
+        threads = []
+
+        def slow_read():
+            threads.append(threading.current_thread())
+            started.set()
+            release.wait(5)
+
+        def serve():
+            self.assertTrue(started.wait(2))
+            self.assertTrue(threads[0].daemon)
+            self.assertTrue(threads[0].is_alive())
+            self.assertFalse(release.is_set())
+
+        with mock.patch.object(self.panel, 'panel_main_activity', side_effect=slow_read) as read, \
+                mock.patch.object(self.panel, 'ThreadingHTTPServer') as server, \
+                mock.patch('sys.argv', ['panel', '--port', '21001']), mock.patch('builtins.print'):
+            self.assertIsNone(self.panel._warm_console_activity(21002))
+            self.assertIsNone(self.panel._warm_console_activity(19388))
+            read.assert_not_called()
+            bound = server.return_value.__enter__.return_value
+            bound.server_port = 21001
+            bound.serve_forever.side_effect = serve
+            try:
+                self.panel.main()
+            finally:
+                release.set()
+                for worker in threads:
+                    worker.join(3)
+            read.assert_called_once_with()
+            bound.serve_forever.assert_called_once_with()
+            self.assertFalse(threads[0].is_alive())
+            server.side_effect = OSError('in use')
+            with self.assertRaises(OSError):
+                self.panel.main()
+            read.assert_called_once_with()
+
+    def test_warmup_failure_never_stops_server_or_discloses_session_errors(self):
+        with mock.patch.object(self.panel, 'panel_main_activity', side_effect=RuntimeError('PRIVATE_FIXTURE')), \
+                mock.patch.object(threading, 'excepthook') as hook, mock.patch('sys.stderr', new_callable=io.StringIO) as err:
+            worker = self.panel._warm_console_activity(19388)
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+            hook.assert_not_called()
+            self.assertEqual(err.getvalue(), '')
+        with mock.patch.object(threading.Thread, 'start', side_effect=RuntimeError('no worker')):
+            self.assertIsNone(self.panel._warm_console_activity(19388))
+
+    def test_warmed_activity_accepts_appends_and_rechecks_owner_on_every_request(self):
+        import panel_activity as activity
+        import test_panel_activity as fixture
+        base = fixture.PanelActivityTests()
+        base.setUp()
+        self.addCleanup(base.doCleanups)
+        base.call('bili_video_info', {'bvid': fixture.BV, 'title': 'Fixture'}, args={'bvid': fixture.BV})
+        raw = base.write()
+        self.now.return_value = fixture.NOW / 1000
+        options = dict(workspace=str(base.work), agent_preset='Fixture',
+                       identity_file=base.identity, dsh_home=base.home)
+        with mock.patch.object(self.panel, '_panel_native_record_options', return_value=options), \
+                mock.patch.object(activity, '_TOOL_CACHE', activity.ReadCache()), \
+                mock.patch.object(activity, '_native_events', wraps=activity._native_events) as scan:
+            worker = self.panel._warm_console_activity(19388)
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(scan.call_count, 1)
+            read = lambda: self.panel.panel_main_activity()['mainAgent']
+            self.assertEqual(read()['counts']['details'], 1)
+            self.assertEqual(scan.call_count, 1)
+            base.call('bili_video_info', {'bvid': fixture.BV, 'title': 'Updated'}, args={'bvid': fixture.BV})
+            tail = base.rows[-2:]
+            with base.path.open('ab') as output:
+                for row in tail:
+                    output.write((json.dumps(row) + '\n').encode())
+            self.assertGreater(base.path.stat().st_size, len(raw))
+            self.assertEqual(read()['counts']['details'], 2)
+            self.assertEqual(scan.call_count, 2)
+            base.identity.write_text('{"adminQQ":["404"]}', encoding='utf-8')
+            self.assertEqual(read()['records'], [])
 
     def route(self, path, body):
         handler = object.__new__(self.panel.Handler)

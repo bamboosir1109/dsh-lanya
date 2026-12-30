@@ -3488,6 +3488,26 @@ class Handler(SimpleHTTPRequestHandler):
         return self._json(404, {"ok": False, "error": "no such route"})
 
 
+def _warm_console_activity(bound_port):
+    """Start one optional read on the console listener. Never fetch Bili or trigger tools."""
+    def read():
+        try:
+            panel_main_activity()
+        except Exception:
+            # A later request still performs its normal verified read. Do not
+            # log exception details from private session files at startup.
+            return
+
+    try:
+        if bound_port != int(project_conf.get("panelStaticPort", 19388)):
+            return
+        worker = threading.Thread(target=read, name="panel-activity-warmup", daemon=True)
+        worker.start()
+        return worker
+    except (ValueError, TypeError, OverflowError, OSError, RuntimeError):
+        return  # The listener can serve requests without a warm cache.
+
+
 def main():
     port = int(os.environ.get("LANYA_PANEL_PORT") or project_conf.get("panelPort", 19389))
     if "--port" in sys.argv:
@@ -3496,9 +3516,10 @@ def main():
         except Exception:
             pass
     os.makedirs(ROOT, exist_ok=True)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print("lanya panel server on http://127.0.0.1:%d/lanya-panel.html" % port, flush=True)
-    srv.serve_forever()
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as srv:
+        print("lanya panel server on http://127.0.0.1:%d/lanya-panel.html" % srv.server_port, flush=True)
+        _warm_console_activity(srv.server_port)
+        srv.serve_forever()
 
 
 if __name__ == "__main__":
