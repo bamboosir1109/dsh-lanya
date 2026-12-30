@@ -1,11 +1,11 @@
-/** Ordinary friends, synthetic private messages, no platform or model calls. */
+/** Synthetic private and configured group inputs, no platform or model calls. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export function registerFriendCases(fixture, backendFixture, driverFixture, settled) {
+export function registerFriendCases(fixture, backendFixture, driverFixture, settled, listeningGroup) {
   const friend = '202'
   const incoming = (time, message_id, text, extra = {}) => ({
     time, message_id, message_type: 'private', sub_type: 'friend', user_id: Number(friend),
@@ -36,6 +36,129 @@ export function registerFriendCases(fixture, backendFixture, driverFixture, sett
     const check = () => adapter.checkOnlineFriends()
     const sends = () => h.calls.filter(x => /^send_/.test(x.action))
     return { h, adapter, feed, check, first, backend, sends }
+  }
+  // Start with a healthy socket and an empty reconnect window. The next
+  // record exists only on the backend, never on the live inbound route.
+  async function missed(t, group, provider = 'snowluma') {
+    const h = await (group ? listeningGroup(t) : fixture(t))
+    const a = h.bridge.lanyaPolicy, scope = h.chat.chatId
+    const backend = backendFixture(h, provider)
+    if (group) h.deps.policy.dmPolicy = 'disabled'
+    else {
+      a.config.autonomousPrivateScope = scope
+      h.deps.policy.allowAllUsers = false
+    }
+    h.agent.status = 'idle'
+    const call = h.deps.connection.call, reads = []
+    const feed = { list: [101], rows: [] }
+    h.deps.connection.call = async (action, params) => {
+      if (action === 'get_friend_list') return feed.list.map(user_id => ({ user_id }))
+      if (action !== (group ? 'get_group_msg_history' : 'get_friend_msg_history')) return call(action, params)
+      reads.push({ ...params })
+      await feed.intercept?.()
+      return { messages: feed.rows }
+    }
+    a.startRequested = true
+    a.noteConnectionStatus(true)
+    await a.reconnectReviewAttempt
+    assert.equal(a.reconnectReview, null)
+    reads.length = 0
+    const at = Math.floor(a.now() / 1000) + 3
+    const question = incoming(at, -57, 'missed question', group
+      ? { message_type: 'group', sub_type: 'normal', group_id: 303 }
+      : { sender: { user_id: 101 }, user_id: 101, target_id: 999 })
+    if (group) question.message.unshift({ type: 'at', data: { qq: '999' } })
+    feed.rows.push(question)
+    h.advance(30_000)
+    return { h, a, scope, backend, feed, reads, question, check: () => a.checkOnlineFriends() }
+  }
+  for (const group of [false, true]) {
+    const channel = group ? 'configured mention' : 'primary private'
+    test('online gap repairs ' + channel + ' once as historical member input', async t => {
+      const { h, a, scope, feed, reads, question, check } = await missed(t, group)
+      if (group) feed.rows.push({ ...question, time: question.time + 20, message_id: 62,
+        message: [{ type: 'text', data: { text: 'unrelated chatter' } }] })
+      await Promise.all([check(), check()])
+      assert.deepEqual(reads, [group ? { group_id: 303, count: 12 } : { user_id: 101, count: 12 }])
+      assert.equal(h.pending.length, 1)
+      assert.match(h.pending[0].content[0].text, /missed question/)
+      assert.doesNotMatch(h.pending[0].content[0].text, /unrelated chatter/)
+      const { current } = await a.policy.snapshot(scope)
+      assert.equal(current.controlAllowed, false)
+      assert.equal(current.replyReview.attempted, true)
+      assert.equal(current.replyReview.recoveredFromHistory, true)
+      h.start(); assert.equal((await h.preStep()).kind, 'enter')
+      assert.equal(h.chat.activeTurnRole, 'member')
+      assert.equal((await h.decide('reply', { text: 'one answer' })).sent, true)
+      await h.end()
+      await h.receive('late socket copy', { message_id: question.message_id, message: question.message })
+      h.advance(30_000); await check()
+      assert.equal(h.pending.length, 0)
+      assert.equal(h.calls.filter(x => /^send_/.test(x.action)).length, 1)
+      const log = fs.readFileSync(path.join(h.directory, 'interaction-health.jsonl'), 'utf8')
+      const stages = log.trim().split('\n').map(JSON.parse).filter(r => r.phase.endsWith('_history_staged'))
+      assert.equal(stages.length, 1)
+      assert.equal(stages[0].reason, 'online_gap')
+      assert.equal(group ? stages[0].direct_at : stages[0].operator, true)
+      assert.doesNotMatch(log, /missed question|one answer|unrelated chatter/)
+    })
+    test('online gap respects ' + channel + ' boundaries', async t => {
+      const cases = ['grace', 'already answered', 'command', 'recent live input', 'before socket', 'mixed accounts',
+        'duplicate id', 'reselected', 'revoked', 'busy', 'listing failed', 'wrong sender', 'silent', 'disabled']
+      if (group) cases.push('at all', 'another person', 'text only', 'mixed targets', 'another group', 'anonymous', 'quote only')
+      else cases.push('not a friend', 'removed during read', 'not primary', 'temporary', 'no admin', 'not allowlisted')
+      for (const reason of cases) await t.test(reason, async t => {
+        const { h, a, scope, backend, feed, reads, question, check } = await missed(t, group, 'napcat')
+        const policy = h.deps.policy
+        if (reason === 'grace') feed.rows.push({ ...question, message_id: 62, time: question.time + 25 })
+        if (reason === 'already answered') feed.rows.push({ ...question, message_id: 60, time: question.time + 20,
+          sender: { user_id: 999 }, user_id: 999, target_id: group ? undefined : 101 })
+        if (reason === 'command') question.message.at(-1).data.text = ' /reset'
+        if (reason === 'recent live input') feed.intercept = () => group ? h.mention() : h.receive('fresh')
+        if (reason === 'before socket') question.time -= 10
+        if (reason === 'mixed accounts') question.self_id = 888
+        if (reason === 'duplicate id') feed.rows.push({ ...question, time: question.time + 1 })
+        if (reason === 'reselected') feed.intercept = () => backend.select('snowluma', 2)
+        if (reason === 'revoked') feed.intercept = () => {
+          if (group) policy.groupPolicy = 'disabled'
+          else policy.adminUsers.length = 0
+        }
+        if (reason === 'busy') h.agent.status = 'running'
+        if (reason === 'listing failed') feed.intercept = () => { throw Error('temporary') }
+        if (reason === 'wrong sender') question.user_id = 505
+        if (reason === 'silent') {
+          if (group) {
+            policy.adminUsers.push('202')
+            await h.mention()
+          } else await h.receive('pause')
+          h.start(); await h.preStep()
+          assert.equal((await h.decide('silence', { control_update: true })).accepted, true)
+          await h.end(); await Promise.all([...a.replyReviewWrites])
+          question.time += 31; h.advance(30_000)
+        }
+        if (reason === 'disabled') policy[group ? 'groupPolicy' : 'dmPolicy'] = 'disabled'
+        if (reason === 'at all') question.message[0].data.qq = 'all'
+        if (reason === 'another person') question.message[0].data.qq = 101
+        if (reason === 'text only') question.message = [{ type: 'text', data: { text: '@999 in a sentence' } }]
+        if (reason === 'mixed targets') question.message.push({ type: 'at', data: { qq: '101' } })
+        if (reason === 'another group') question.group_id = 404
+        if (reason === 'anonymous') question.sub_type = 'anonymous'
+        if (reason === 'quote only') question.message[0] = { type: 'reply', data: { id: '61' } }
+        if (reason === 'not a friend') feed.list = []
+        if (reason === 'removed during read') feed.intercept = () => { feed.list = [] }
+        if (reason === 'not primary') a.config.autonomousPrivateScope = 'private:202'
+        if (reason === 'temporary') question.sub_type = 'group'
+        if (reason === 'no admin') policy.adminUsers.length = 0
+        if (reason === 'not allowlisted') { policy.dmPolicy = 'allowlist'; policy.allowFrom = ['202'] }
+        await check()
+        assert.equal(h.pending.length, Number(reason === 'recent live input'))
+        assert.equal(h.calls.filter(x => /^send_/.test(x.action)).length, 0)
+        assert.equal(Boolean((await a.policy.snapshot(scope))?.current?.replyReview?.recoveredFromHistory), false)
+        if (['not a friend', 'not primary', 'disabled', 'silent', 'busy', 'no admin', 'not allowlisted'].includes(reason)) {
+          assert.equal(reads.length, 0)
+        }
+      })
+    })
   }
   test('online friend check repairs missed private questions once without a reconnect', async t => {
     const { h, adapter, feed, first, check, sends } = await setup(t)

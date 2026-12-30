@@ -185,7 +185,7 @@ test('assembled bridge persists private admission on the pinned volume and times
 })
 
 registerComputerCases(fixture, repo)
-registerFriendCases(fixture, backendFixture, nativeDriverFixture, driverSettled)
+registerFriendCases(fixture, backendFixture, nativeDriverFixture, driverSettled, listeningGroup)
 
 async function prepareMissedReply(t) {
   const h = await fixture(t), adapter = h.bridge.lanyaPolicy

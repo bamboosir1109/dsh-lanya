@@ -189,7 +189,7 @@ const NATIVE_CONTEXT_KINDS = new Set(['agent-instructions', 'runtime-context', '
 const QQ_RUNTIME_SECTION = 'This is a QQ conversation. Current channel facts and protocols are supplied in the latest plugin:dsh-lanya-turn-context message for the admitted turn. Older such messages are historical context, not current permissions. Only actual registered tools and their current guards can authorize actions or confirm delivery. Respond naturally to the current speaker; use qq_decide with text for an ordinary reply, qq_send_meme for a fitting real image reaction, or choose idle/defer when appropriate. Do not narrate tool receipts.'
 const nativeContextOnly = (messages, pending) => messages.every(message => typeof message?.id === 'string' &&
   message.id && !pending.has(message.id) && NATIVE_CONTEXT_KINDS.has(message.source?.kind))
-// A healthy socket does not guarantee that every private event was pushed.
+// A healthy socket does not guarantee every direct input was pushed.
 // Limit server-side history reads and always give the live route first refusal.
 const FRIEND_HISTORY_GRACE_MS = 12_000
 const FRIEND_HISTORY_BATCH = 5
@@ -267,6 +267,36 @@ function onlineFriendTail(rows, peer, bot, window) {
     else candidates.push(row)
   }
   return candidates.filter(row => row.time * 1000 > barrier)
+}
+
+// During an uninterrupted connection only an explicit, structured @ of
+// this account is actionable. An active group can have unrelated chatter
+// during the grace period. It must neither open a turn nor starve a mention.
+function onlineMentionTail(rows, peer, bot, window) {
+  const ids = new Set(), direct = []
+  let barrier = 0
+  for (const row of rows) {
+    if (!plain(row) || !Number.isSafeInteger(row.time) || row.time <= 0) return []
+    const at = row.time * 1000
+    if (at < window.since || at < window.connectedAt - FRIEND_RECONNECT_WINDOW_MS) continue
+    const sender = groupHistorySender(row), id = String(row.message_id)
+    if (at > window.connectedAt || !sender || row.message_type !== 'group' || String(row.group_id) !== peer ||
+        row.self_id != null && String(row.self_id) !== bot ||
+        !/^-?[1-9][0-9]{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)) || ids.has(id)) return []
+    ids.add(id)
+    if (sender === bot) { barrier = Math.max(barrier, at); continue }
+    if (!Array.isArray(row.message)) return []
+    const mentions = row.message.filter(segment => segment?.type === 'at')
+    const forBot = segment => segment.data?.qq === bot || segment.data?.qq === Number(bot)
+    if (!mentions.some(forBot)) continue
+    if (at > window.verifiedAt) return []
+    const text = row.message.filter(historyTextSegment).map(s => s.data.text).join('').trim()
+    if (row.message.length > 12 || !mentions.every(forBot) ||
+        row.message.some(s => !historyTextSegment(s) && !historySupplement.has(s?.type) && !historyMention(s)) ||
+        text.startsWith('/') || !text && !historyMediaKinds(row.message).length) barrier = Math.max(barrier, at)
+    else direct.push(row)
+  }
+  return direct.filter(row => row.time * 1000 > barrier)
 }
 
 function groupHistoryPrecedes(first, second) {
@@ -1169,8 +1199,12 @@ export class OneBotDecisionAdapter {
           [detail.checked, detail.failed].every(n => Number.isSafeInteger(n) && n >= 0) &&
           detail.checked + detail.failed <= FRIEND_HISTORY_BATCH) {
         Object.assign(fields, { checked: detail.checked, failed: detail.failed, roster_ok: detail.roster_ok })
+        if (detail.friends_enabled === false) fields.friends_enabled = false
+        for (const lane of ['owner_check', 'group_check']) {
+          if (['read', 'empty', 'skipped', 'unavailable'].includes(detail[lane])) fields[lane] = detail[lane]
+        }
       }
-      if (phase === 'friend_history_staged' && typeof detail.batch_input === 'string' &&
+      if ((phase === 'friend_history_staged' || phase === 'group_history_staged') && typeof detail.batch_input === 'string' &&
           /^[a-f0-9]{24}$/.test(detail.batch_input)) fields.batch_input = detail.batch_input
       if (phase === 'delivery' && fields.status === 'sent' && typeof detail.output === 'string' && /^[a-f0-9]{24}$/.test(detail.output)) {
         fields.output = detail.output
@@ -1270,7 +1304,7 @@ export class OneBotDecisionAdapter {
     if (!this.nativeClaims || this.bridge.stopping) return
     const at = this.now()
     this.friendWatch = connected ? { since: at, socket: this.deps.connection?.socket,
-      nextAt: at + 25_000, after: '', retry: new Map(), attempt: null } : null
+      nextAt: at + 25_000, after: '', retry: new Map(), latestLive: new Map(), attempt: null } : null
     if (!connected) {
       this.reconnectReview = { since: at }
       return
@@ -1282,11 +1316,23 @@ export class OneBotDecisionAdapter {
     if (this.startRequested) this.checkReconnectHistory()
   }
 
+  onlineTargets() {
+    const policy = this.deps.policy, { autonomousPrivateScope: primary, contextualGroupScope: group } = this.config
+    const friends = Boolean(policy && policy.dmPolicy !== 'disabled' && (policy.dmPolicy === 'allowlist'
+      ? policy.allowFrom?.length : policy.allowAllUsers === true))
+    return { friends,
+      primary: typeof primary === 'string' && /^private:[1-9][0-9]{0,15}$/.test(primary) &&
+        Number.isSafeInteger(Number(primary.slice(8))) && policy?.adminUsers?.includes(primary.slice(8)) &&
+        this.replyReviewAllowed(primary, primary.slice(8)) ? primary : null,
+      group: this.contextualGroupEnabled(group) && Number.isSafeInteger(Number(group.slice(6))) &&
+        this.groupReplyReviewAllowed(group) ? group : null }
+  }
+
   checkOnlineFriends() {
-    const watch = this.friendWatch, policy = this.deps.policy, at = this.now()
-    if (!watch || watch.socket !== this.deps.connection?.socket || !policy ||
-        policy.dmPolicy === 'disabled' || (policy.dmPolicy === 'allowlist'
-          ? !policy.allowFrom?.length : policy.allowAllUsers !== true)) return
+    const watch = this.friendWatch, at = this.now()
+    if (!watch || watch.socket !== this.deps.connection?.socket) return
+    const { friends, primary, group } = this.onlineTargets()
+    if (!friends && !primary && !group) return
     if (watch.attempt) return watch.attempt
     if (at < watch.nextAt || !this.nativeClaims || !this.startRequested || this.bridge.stopping ||
         this.deps.connection?.connected !== true) return
@@ -1344,9 +1390,17 @@ export class OneBotDecisionAdapter {
       const ready = () => sameWindow() && this.now() - window.connectedAt <= FRIEND_RECONNECT_WINDOW_MS &&
         this.backendGuard.edge(connection, selected.stamp)
       if (!ready()) return
+      const targets = watch && this.onlineTargets()
+      const probes = {}
+      if (targets?.group) {
+        window.scopes.push(targets.group)
+        probes.group_check = 'skipped'
+      }
+      if (targets?.primary) probes.owner_check = 'skipped'
       const privateAllowed = scope =>
         /^private:[1-9][0-9]{0,15}$/.test(scope) && Number.isSafeInteger(Number(scope.slice(8))) &&
-          (!watch || !this.deps.policy.adminUsers?.includes(scope.slice(8))) &&
+          (!watch || (scope === targets.primary ? this.onlineTargets().primary === scope
+            : targets.friends && !this.deps.policy.adminUsers?.includes(scope.slice(8)))) &&
           this.replyReviewAllowed(scope, scope.slice(8))
       if (!window.scopes) {
         window.scopes = [...this.bridge.chats.keys()].filter(privateAllowed)
@@ -1361,7 +1415,7 @@ export class OneBotDecisionAdapter {
       // Known chats and the configured group can start their history reads
       // while the current friend list is still being fetched.
       const discoverFriends = async () => {
-        if (window.friends) return
+        if (window.friends || watch && !targets.friends && !targets.primary) return
         try {
           const list = await this.intentPlanner.friendRows()
           if (!ready()) return
@@ -1380,8 +1434,17 @@ export class OneBotDecisionAdapter {
             friends.add(scope)
           }
           window.friends = friends
-          if (watch) batch.push(...onlineFriendBatch(watch, friends, at))
-        } catch (error) { this.log('warn', 'reconnect_friend_list_unavailable:' + error.name) }
+          if (watch) {
+            // The primary peer is checked once per tick, outside the rotating
+            // five ordinary friends. Never discover extra administrators.
+            const ordinary = new Set(friends)
+            if (targets.primary && ordinary.delete(targets.primary)) batch.push(targets.primary)
+            batch.push(...onlineFriendBatch(watch, ordinary, at))
+          }
+        } catch (error) {
+          if (targets?.primary) probes.owner_check = 'unavailable'
+          this.log('warn', 'reconnect_friend_list_unavailable:' + error.name)
+        }
       }
       const friendLookup = discoverFriends()
       let stagedInput = false, checked = 0, failed = 0
@@ -1389,10 +1452,11 @@ export class OneBotDecisionAdapter {
         if (!ready()) { window.scopes.push(scope); return }
         const group = scope.startsWith('group:')
         const peer = scope.slice(group ? 6 : 8)
-        const allowed = (sender) => group && sender === undefined
-          ? this.contextualGroupEnabled(scope) && this.groupReplyReviewAllowed(scope)
-          : (!group || this.contextualGroupEnabled(scope)) && (!watch || window.friends.has(scope) && privateAllowed(scope)) &&
-            this.replyReviewAllowed(scope, sender ?? peer)
+        const probe = watch && (group ? 'group_check' : scope === targets.primary ? 'owner_check' : null)
+        const allowed = sender => group
+          ? this.contextualGroupEnabled(scope) && this.groupReplyReviewAllowed(scope) &&
+            (sender === undefined || this.replyReviewAllowed(scope, sender))
+          : (!watch || window.friends?.has(scope) && privateAllowed(scope)) && this.replyReviewAllowed(scope, sender ?? peer)
         if (!allowed()) return
         const chat = this.bridge.chats.get(scope)
         const newScope = !chat && (group || window.friends?.has(scope))
@@ -1421,10 +1485,14 @@ export class OneBotDecisionAdapter {
           if (!Array.isArray(history?.messages) || history.messages.length > 12) throw new TypeError('Invalid reconnect history response')
           let messages = history.messages
           if (watch) {
-            checked++
-            fetched = true
-            watch.retry.delete(scope)
-            messages = onlineFriendTail(messages, peer, selected.expectedAccount, window)
+            if (probe) probes[probe] = messages.length ? 'read' : 'empty'
+            else {
+              checked++
+              fetched = true
+              watch.retry.delete(scope)
+            }
+            const tail = group ? onlineMentionTail : onlineFriendTail
+            messages = tail(messages, peer, selected.expectedAccount, window)
             if (!messages.length) return
           }
           const latestOwner = await this.trustedOwner(scope)
@@ -1436,13 +1504,13 @@ export class OneBotDecisionAdapter {
           const since = Math.max(Math.floor(window.since / 1000) * 1000, window.connectedAt - FRIEND_RECONNECT_WINDOW_MS)
           const recent = messages.filter(row => plain(row) && Number.isSafeInteger(row.time) && row.time > 0 &&
             row.time * 1000 <= now && (!group || row.message_type === 'group' && String(row.group_id) === peer))
-          if (group) this.restoreRecentGroupText(scope, owner, recent, now, selected.expectedAccount)
+          if (group && !watch) this.restoreRecentGroupText(scope, owner, recent, now, selected.expectedAccount)
           const rows = recent.filter(row => row.time * 1000 >= since)
           // A later live/platform message can already have received a reply.
           // Only consider the newest unanswered tail during this reconnect.
           const ownRows = rows.filter(row => String(row.sender?.user_id) === selected.expectedAccount)
           const known = new Set(state?.seen.map(row => row.messageId))
-          const lastKnownAt = Math.max(-1, ...rows.filter(row => known.has(String(row.message_id))).map(row => row.time * 1000))
+          const lastKnownAt = Math.max(watch?.latestLive.get(scope) ?? -1, ...rows.filter(row => known.has(String(row.message_id))).map(row => row.time * 1000))
           const receipts = new Map()
           for (const row of rows) {
             const at = row.time * 1000, messageId = String(row.message_id)
@@ -1473,20 +1541,21 @@ export class OneBotDecisionAdapter {
           const batch = [...receipts.values()].sort((a, b) => a.at - b.at).slice(-8)
           if (batch.length) {
             const sender = batch.at(-1).sender
-            if (watch) {
+            if (watch && !group) {
               // Refresh only when an unseen batch is about to be staged.
               if (!canStage(sender) || !(await this.intentPlanner.friendRows()).some(row => String(row?.user_id) === peer) ||
                   !canStage(sender)) return
             }
             const staged = await this.policy.stageReconnectedInput({ scope, sender, expectedRevision: state?.revision ?? 0,
               receipts: batch, owner, reconnectedAt: window.connectedAt,
-              canStage: () => batch.every(receipt => canStage(receipt.sender)) })
+              canStage: () => batch.every(receipt => canStage(receipt.sender) &&
+                receipt.at > (watch?.latestLive.get(scope) ?? -1)) })
             if (staged) {
               stagedInput = true
               const tail = batch.at(-1).messageId
               for (const { messageId } of batch) this.diagnose(scope, messageId, group ? 'group_history_staged' : 'friend_history_staged', {
-                ...(!group && messageId !== tail && { batch_input: identity(scope, tail).slice(0, 24) }),
-                ...(watch && { reason: 'online_gap', operator: false }),
+                ...(messageId !== tail && { batch_input: identity(scope, tail).slice(0, 24) }),
+                ...(watch && { reason: 'online_gap', ...(group ? { direct_at: true } : { operator: scope === targets.primary }) }),
               })
               onStaged?.()
             }
@@ -1494,7 +1563,10 @@ export class OneBotDecisionAdapter {
           }
         } catch (error) {
           // Keep transient lookup failures eligible for the next recovery pass.
-          if (watch) {
+          if (probe) {
+            probes[probe] = 'unavailable'
+            this.log('warn', 'online_history_unavailable:' + error.name)
+          } else if (watch) {
             if (fetched) checked--
             failed++
             watch.retry.set(scope, this.now() + 90_000)
@@ -1521,7 +1593,9 @@ export class OneBotDecisionAdapter {
       if (sameWindow() && next < batch.length) window.scopes = batch.slice(next).concat(window.scopes)
       const windowReady = ready()
       if (watch && windowReady) {
-        this.diagnose('friend-check', 'tick', 'friend_history_check', { checked, failed, roster_ok: Boolean(window.friends) })
+        this.diagnose('friend-check', 'tick', 'friend_history_check', {
+          checked, failed, roster_ok: Boolean(window.friends), friends_enabled: targets.friends, ...probes,
+        })
       } else if (!watch && windowReady && window.friends && !window.scopes.length) this.reconnectReview = null
       return stagedInput && windowReady
     })()
@@ -1798,7 +1872,9 @@ export class OneBotDecisionAdapter {
     this.incoming.set(scope, (this.incoming.get(scope) || 0) + 1)
     const current = { inbound, arrival, arrivedAt: this.now(), binding: null, disposition: null }
     const playing = this.leisureActive?.values().next().value
+    const directAt = inbound.kind === 'group' && this.groupAddressed(inbound)
     this.diagnose(scope, inbound.messageId, 'received', {
+      ...(inbound.kind === 'group' && { direct_at: directAt }),
       reason: inbound.kind === 'private' ? (inbound.lanyaTemporaryPrivate ? 'private_temporary' : 'private_direct') : 'group',
       device: playing?.device ?? 'idle',
       ...(inbound.kind === 'private' && { operator: this.deps.policy.adminUsers.includes(inbound.userId) }),
@@ -1827,6 +1903,14 @@ export class OneBotDecisionAdapter {
         return { accepted: false, reason: backend.reason }
       }
       current.backendReadyAt = this.now()
+      // A live decision (including a deliberate filter before admission)
+      // must win over a racing history read, even without a policy revision.
+      const watch = this.friendWatch
+      if (watch && watch.socket === current.backendSocket && !inbound.lanyaInjected &&
+          (directAt && this.contextualGroupEnabled(scope) ||
+           scope === this.config.autonomousPrivateScope && inbound.kind === 'private' && !inbound.lanyaTemporaryPrivate)) {
+        watch.latestLive.set(scope, Math.max(watch.latestLive.get(scope) ?? 0, current.arrivedAt))
+      }
       this.computer.bindPipeline()
       return await this.context.run(current, run)
     }

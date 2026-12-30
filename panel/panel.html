@@ -2004,6 +2004,13 @@ function fmtSize(n){ return n<1024 ? n+' B' : (n<1048576 ? (n/1024).toFixed(1)+'
 function fmtTime(ts){ return new Date(ts*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}); }
 
 let componentActionPending = false;
+function autonomyBudgetWaiting(autonomy, budget){
+  const bucket = (budget?.gate_usage || budget?.usage)?.buckets?.autonomy;
+  return autonomy?.mode === 'unified' && autonomy.status === 'processing' &&
+    budget?.availability === 'available' && budget.enforcement?.runtime_gate_bound === true &&
+    budget.enforcement?.runtime_owner_verified === true && bucket?.can_start_new_turn === false &&
+    bucket.blocked_reason === 'insufficient_reserve';
+}
 function autonomyLabel(a){
   if((a || {}).reason === 'observer_evidence_missing') return '主 agent 托管，部分观察证据缺失';
   return ({waiting:'主 agent 托管，等待自主机会',scheduled:'主 agent 托管，已约复查',
@@ -2118,7 +2125,11 @@ async function refreshOverview(previewOnly=false){
     if(generation !== overviewGeneration) return;
     renderOverview(state);
     overviewVerifiedAt = Date.now();
-    await budgetRead;
+    const budget = await budgetRead;
+    if(generation === overviewGeneration && budget && autonomyBudgetWaiting(state.autonomy, budget)){
+      const label = $('partsBody').querySelector('[data-autonomy]');
+      if(label) label.textContent = '自主机会等待额度，QQ 来信单独计费';
+    }
   }catch(e){
     if(generation !== overviewGeneration) return;
     overviewVerifiedAt = 0;
@@ -2166,7 +2177,7 @@ function renderOverview(s){
       const aging = c.aging > 0 ? ' <span style="color:#ff9b9b;font-size:11px">卡住 ' + c.aging + '</span>' : '';
       const tr = document.createElement('tr');
       tr.innerHTML = '<td><span class="dot ' + cls + '"></span><span class="nm">' + meta[0] + '</span>' + aging + '</td>'
-        + '<td class="dsc">' + (c.service ? (s.services_pending ? '正在核验服务归属…' : panelServiceLabel(c.service)) : managed ? autonomyLabel(c.autonomy) : meta[1]) + '</td>'
+        + '<td class="dsc"' + (managed && !c.service ? ' data-autonomy' : '') + '>' + (c.service ? (s.services_pending ? '正在核验服务归属…' : panelServiceLabel(c.service)) : managed ? autonomyLabel(c.autonomy) : meta[1]) + '</td>'
         + '<td class="num">' + (c.count ?? '—') + '</td>'
         + '<td class="num">' + (c.mb ?? '—') + ' MB</td>'
         + '<td class="op">' + btn + '</td>';
@@ -2649,6 +2660,7 @@ async function loadActivityBudget(){
     if(epoch !== budgetSettingsEpoch) return;
     if(!result.ok) throw new Error('预算暂不可用');
     renderBudgetSummary(result.budget);
+    return result.budget;
   }catch(error){ if(epoch === budgetSettingsEpoch){ if(error.code === 'budget_currency_mismatch'){ setText('liveMoney','预算单位未确认'); $('liveMoneySub').title = error.message; return; } setText('liveMoney','预算状态未确认'); setText('liveMoneySub','读取失败，不能按零费用判断'); } }
 }
 
@@ -2689,11 +2701,20 @@ function renderReplyTimes(report){
   };
   setText('replyAsOf',(report.partial?'部分记录可用 · ':'近 24 小时 · ')+clock(report.until_ms)+' 更新');
   if(!replySelected){
-    const recent=replyLanes.filter(([id])=>data[id]?.latest)
-      .sort(([a],[b])=>data[b].latest.received_at-data[a].latest.received_at);
+    const stamp=id=>data[id]?.last_input?.at ?? data[id]?.latest?.received_at;
+    const recent=replyLanes.filter(([id])=>stamp(id)).sort(([a],[b])=>stamp(b)-stamp(a));
     replySelected=recent[0]?.[0] ?? replyLanes.find(([id])=>data[id])?.[0] ?? null;
   }
   const current=replySelected || 'owner';
+  const outcomes=[
+    ['transport_accepted','已受理'],['decided_quiet','选择安静'],['coalesced','连发合并'],['handed_off','转下一轮'],
+    ['delivery_uncertain','结果未知'],['partial_transport','部分受理'],['delivery_suppressed','已拦截'],
+    ['not_admitted','未进入会话'],['friend_history_staged','等待补查'],['group_history_staged','等待补查'],
+    ['blocked','处理受阻'],['delivery_refused','发送被拒'],['ended_without_confirmed_transport','结束未确认'],
+    ['superseded_turn','由新消息接替'],['superseded_preparation','由后续消息接替'],['preparation_failed','准备失败'],
+    ['active','处理中'],['pending','排队中'],['preparing','准备中'],['group_listening','旁听中']
+  ];
+  const labelFor=status=>outcomes.find(([key])=>key===status)?.[1] || '状态待核对';
   for(const [id,label] of replyLanes){
     const stat=data[id]?.accepted;
     let button=lanes.querySelector('[data-lane="'+id+'"]');
@@ -2705,17 +2726,25 @@ function renderReplyTimes(report){
     button.setAttribute('aria-pressed',String(current===id)); button.replaceChildren();
     make(button,'span',label); make(button,'strong',duration(stat?.p50_ms));
     make(button,'small',stat?.samples ? '中位数 · '+stat.samples+' 条'+
-      (stat.p95_ms==null?'':' · P95 '+duration(stat.p95_ms)) : '等待可核对的回复');
+      (stat.p95_ms==null?'':' · P95 '+duration(stat.p95_ms)) : '暂无计时样本');
+    const recent=data[id]?.last_input;
+    if(recent) make(button,'small',(recent.recovered?'补收 ':'收到 ')+clock(recent.at)+' · '+labelFor(recent.status));
+    else if(!stat?.samples) make(button,'small',report.partial?'直接来信记录不完整':
+      id==='direct_at'?'近 24 小时未记录到直接 @':'近 24 小时未记录到直接来信');
   }
   detail.replaceChildren();
   const info=data[current], counts=info?.counts || {}, last=info?.latest;
   if(!info){ make(detail,'p','这个时段没有可统计的直接来信。','reply-help'); return; }
-  const outcomes=[
-    ['transport_accepted','已受理'],['decided_quiet','选择安静'],['coalesced','连发合并'],['handed_off','转下一轮'],
-    ['delivery_uncertain','结果未知'],['partial_transport','部分受理'],['delivery_suppressed','已拦截'],
-    ['not_admitted','未进入会话'],['friend_history_staged','等待补查'],['blocked','处理受阻'],['delivery_refused','发送被拒'],['ended_without_confirmed_transport','结束未确认'],
-    ['superseded_turn','由新消息接替'],['preparation_failed','准备失败'],['active','处理中'],['pending','排队中'],['preparing','准备中']
-  ];
+  if(current==='direct_at' && info.last_listened_at){
+    make(detail,'p','最近收到普通群消息 '+clock(info.last_listened_at)+' · 旁听和 @全体不计入直接 @。','reply-help');
+  }
+  if(info.probe){
+    const {at,result}=info.probe, late=report.until_ms-at>120000;
+    const note=({read:'已读取近期记录',empty:'接口返回空记录，无法单凭此确认没有来信',
+      skipped:'本轮未查，等待会话空闲或权限核对',unavailable:'暂时读不到记录'})[result];
+    if(note) make(detail,'p','最近巡检 '+clock(at)+' · '+note+(late?' · 超过两分钟没有更新':''),
+      late || result==='unavailable'?'reply-alert':'reply-help');
+  }
   const labels=outcomes.filter(([k])=>counts[k]).map(([k,label])=>label+' '+counts[k]);
   if(labels.length) make(detail,'p',labels.join('　·　'),'reply-help');
   if(current==='friend' && info.check){
@@ -2725,12 +2754,12 @@ function renderReplyTimes(report){
       late?'超过两分钟没有巡检记录':''];
     make(detail,'p',parts.filter(Boolean).join(' · '),note || late?'reply-alert':'reply-help');
   }
-  if(current==='friend' && info.recovered) make(detail,'p','近 24 小时从在线历史补收 '+info.recovered+' 条，交给模型判断是否需要回答。','reply-help');
+  if(info.recovered) make(detail,'p','近 24 小时从在线历史补收 '+info.recovered+' 条，交给模型判断是否需要回答。','reply-help');
   if(current==='friend' && info.error_deferrals) make(detail,'p','近 24 小时有 '+info.error_deferrals+' 条因模型报错安排过延后复查。','reply-help');
   if(info.long_open) make(detail,'p','有 '+info.long_open+' 条超过 30 秒没有新进展，需核对。','reply-alert');
   if(!last) return;
   const device={browser:'网页活动中',android:'安卓活动中',desktop:'使用画板时',notice:'提醒处理中'}[last.device];
-  make(detail,'div','最近一次　'+clock(last.received_at)+' 收到 · '+duration(last.elapsed_ms)+
+  make(detail,'div','最近一次已受理　'+clock(last.received_at)+' 收到 · '+duration(last.elapsed_ms)+
     (device?' · '+device:''),'reply-stats');
   if(last.parts_ms){
     const stages=[['admission','收件','#5484e7'],['waiting','排队','#e8aa45'],['prepare','准备','#9066ca'],
@@ -3852,11 +3881,7 @@ async function loadLive(){
     if(budget){
       try { requireCnyBudget(budget); } catch { budget = null; }
     }
-    const bucket = (budget?.gate_usage || budget?.usage)?.buckets?.autonomy;
-    const budgetWaiting = autonomy.mode === 'unified' && autonomy.status === 'processing' &&
-      budget?.availability === 'available' && budget.enforcement?.runtime_gate_bound === true &&
-      budget.enforcement?.runtime_owner_verified === true && bucket?.can_start_new_turn === false &&
-      bucket.blocked_reason === 'insufficient_reserve';
+    const budgetWaiting = autonomyBudgetWaiting(autonomy, budget);
     const status = budgetWaiting ? '自主机会等待额度' : autonomyLabel(autonomy);
     const check = $('liveCheck');
     if(check) check.disabled = componentActionPending || autonomy.mode !== 'unified' || autonomy.can_request_check !== true;
