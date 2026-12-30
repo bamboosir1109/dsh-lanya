@@ -88,6 +88,33 @@ async function fixture(t) {
     now: () => now, advance: ms => { now += ms } }
 }
 
+test('relative reviews anchor once, return a single scoped plan and never trigger an action', async t=>{
+  const h=await fixture(t), scope='private:101'
+  const other=await h.create('An unrelated pause')
+  const args={action:'create',goal:'Compare the two samples',status:'paused',review_in_minutes:20}
+  const exec=h.exec(scope), original=h.now()
+  const once=await h.planner.intent(args,exec)
+  assert.equal(once.intent.next_review_at,original+1200000)
+  assert.ok(!Object.hasOwn(once.intent,'review_in_minutes'))
+  h.advance(1200000)
+  assert.deepEqual(await h.planner.intent(args,exec),once)
+  const pick={action:'list',intent_id:once.intent.intent_id}
+  const item=await h.planner.intent(pick,h.exec(scope))
+  assert.equal(item.capacity.open,2)
+  assert.deepEqual(item.intents,[once.intent])
+  assert.ok(!JSON.stringify(item).includes(other.goal))
+  assert.deepEqual((await h.planner.intent({...pick,intent_id:'f'.repeat(64)},h.exec(scope))).intents,[])
+  await assert.rejects(h.planner.intent({...pick,intent_id:'foo'},h.exec(scope)),/identifier/)
+  for (const review_in_minutes of [false,null,1.25,'1',-1,10081]) {
+    await assert.rejects(h.planner.intent({...args,review_in_minutes},h.exec(scope)),/interval/)
+  }
+  await assert.rejects(h.planner.intent({...args,next_review_at:h.now()},h.exec(scope)),/interval/)
+  const edited=await h.planner.intent({...pick,action:'update',expected_revision:1,review_in_minutes:0},h.exec(scope))
+  assert.equal(edited.intent.next_review_at,null)
+  assert.equal(edited.intent.status,'paused')
+  assert.equal(h.sends.length+h.dispatched.length,0)
+})
+
 test('scoped intentions retain CAS history and agent-report status without writing memory facts', async t => {
   const h = await fixture(t), intent = await h.create()
   assert.equal(intent.summary_is_agent_report, true)
@@ -131,6 +158,41 @@ test('active capacity includes reactivation and foreign binding refusal preserve
   const foreign = createIntentStore({ file: h.planner.store.file, botBinding: 'foreign-synthetic-binding' })
   assert.throws(() => foreign.update({ owner: h.owner, scope: 'private:101', operationKey: hash('foreign'), action: 'create', fields: { goal: 'Must not write' } }), /binding mismatch/)
   assert.deepEqual(fs.readFileSync(h.planner.store.file), before)
+})
+
+test('automatic prompts keep every goal but never turn paused or uncertain work into a command', async t => {
+  const h = await fixture(t), scope='private:101'
+  const created=[]
+  for (let i=0;i<16;i++) {
+    const goal=await h.create('Plan '+i)
+    const row=await h.planner.intent({action:'update',intent_id:goal.intent_id,expected_revision:1,
+      status:'paused',reason:'private detail',next_step:'check the current view',agent_summary:'synthetic report',
+      ...(i===0 && {next_review_at:h.now()+1000})},h.exec(scope))
+    created.push(row.intent)
+  }
+  const brief=()=>h.planner.context(scope,h.owner,{compact:true})
+  const first=brief()
+  assert.deepEqual(first.capacity,{open:16,limit:16,available:0,paused:16})
+  assert.match(first.review,/已满/)
+  assert.equal(first.intents.length,16)
+  assert.ok(first.intents.every(x=>x.revision===2 && !x.linkable && !x.tool_receipts && !x.agent_summary))
+  assert.ok(!JSON.stringify(first).includes('private detail'))
+  assert.deepEqual(h.planner.context('private:202',h.owner,{compact:true}).intents,[])
+  assert.equal(h.planner.context(scope,h.owner).intents[0].reason,'private detail')
+  h.advance(1000)
+  const due=brief().intents.filter(x=>x.due)
+  assert.equal(due.length,1)
+  assert.equal(due[0].agent_summary,'synthetic report')
+  assert.equal(due[0].linkable,false)
+  await h.planner.intent({action:'update',intent_id:due[0].intent_id,expected_revision:due[0].revision,status:'active'},h.exec(scope))
+  const active=brief().intents.filter(x=>x.linkable)
+  assert.equal(active.length,1)
+  assert.equal(active[0].intent_id,created[0].intent_id)
+  assert.equal(active[0].revision,3)
+  h.advance(7*86400000)
+  assert.equal(brief().intents.filter(x=>x.linkable).length,0)
+  assert.equal(brief().automatic_execution,false)
+  assert.equal(h.sends.length,0)
 })
 
 test('only actual expiring relationship handles and recent live known shared-group members may be proposed', async t => {

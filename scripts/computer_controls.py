@@ -206,6 +206,11 @@ def run(request):
     if not callable(lookup()):
         return {"pressed": False, "unavailable": True}
     authorize()
+    if request.get("expected_reading") is not None:
+        if request.get("readout") is not True or observe().get("reading")!=request["expected_reading"]:
+            return {"pressed": False, "unavailable": True}
+        # A stop may arrive while the two matching UIA samples are being read.
+        authorize()
     if not office and request.get("test_empty") is True:
         # The operator may have started typing in this same window since the
         # empty observation. Recheck the entire keypad and display before input.

@@ -15,7 +15,7 @@ from life_brief import guide
 from life_executor import validate
 from life_guard import Lease
 from life_state import LifeError, Store, key
-from life_surface import INSPECT, WebSurface, destination, evidence, permits
+from life_surface import INSPECT, PLAY_INTERVAL, WebSurface, destination, evidence, permits
 
 HOME = 'https://www.bilibili.com/'
 BV = 'BV1234567890'
@@ -659,6 +659,43 @@ class SurfaceTest(unittest.TestCase):
         self.assertEqual(replaced["code"],"view_changed")
         self.assertNotIn("played",replaced)
 
+    def test_rejected_play_ends_early_and_a_retired_timer_cannot_pause_another_clip(self):
+        self.call('player',self.open(),item=1)
+        page=self.browser.web.page
+        # An already queued timer may run even if the old request was closed.
+        trace=page.evaluate("""(() => {
+            const start="""+PLAY_INTERVAL+"""
+            const timer=window.setTimeout,clear=window.clearTimeout,callbacks=[]
+            let stops=0
+            try {
+                window.setTimeout=fn=>callbacks.push(fn)
+                window.clearTimeout=()=>{}
+                const v={play:async()=>{},pause:()=>stops++}
+                const a=start(v,1000)
+                a.close()
+                const b=start(v,1000)
+                callbacks[0]()
+                const continued=window.__activeMedia===v && !b.closed
+                callbacks[1]()
+                b.close()
+                return [continued,stops,b.closed,window.__activeMedia===null]
+            } finally {window.setTimeout=timer;window.clearTimeout=clear}
+        })()""")
+        self.assertEqual(trace,[True,2,True,True])
+        page.locator('video').evaluate("""v=>{
+            Object.defineProperties(v,{duration:{value:30},readyState:{value:4}})
+            v.play=()=>Promise.reject(new Error('PRIVATE_FAILURE'))
+        }""")
+        view=self.call("observe")
+        with patch.object(page,"wait_for_timeout",wraps=page.wait_for_timeout) as pause:
+            refused=self.call("watch",view,item=0,seconds=10)
+        self.assertLess(pause.call_count,5)
+        self.assertEqual((refused['status'],refused['code']),('unknown','playback_declined'))
+        self.assertNotIn('PRIVATE_FAILURE',json.dumps(refused))
+        self.assertNotIn('played',refused)
+        self.assertFalse(refused['progress'])
+        self.assertIsNone(self.browser.web.page)
+
     def test_end_of_clip_never_restarts_or_claims_a_new_segment(self):
         self.call('player',self.open(),item=1)
         page=self.browser.web.page
@@ -678,6 +715,29 @@ class SurfaceTest(unittest.TestCase):
             self.assertFalse(tail["progress"])
             self.assertFalse({"played","samples","visible_captions"} & tail.keys())
         self.assertTrue(self.call("finish",tail)["closed"])
+
+    def test_hover_is_a_real_pointer_observation_not_a_click_or_publication(self):
+        start = self.open()
+        self.assertIn("hover",start["items"][1]["actions"])
+        page = self.browser.web.page
+        page.evaluate("""() => {
+            window.probes=[]
+            for (const k of ['pointerover','click','play'])
+                document.addEventListener(k,e=>probes.push([e.type,e.isTrusted]),true)
+        }""")
+        result = self.call("hover",start,item=1)
+        self.assertEqual(result["status"],"observed",result.get("code"))
+        self.assertEqual(result["progress"],[dict(hovered=True)])
+        self.assertTrue(page.locator("a").first.evaluate("el=>el.matches(':hover')"))
+        self.assertEqual(page.evaluate("probes"),[["pointerover",True]])
+        self.assertEqual(page.url,HOME)
+        self.assertNotIn("played",result)
+        self.assertEqual(self.call("click",start,item=1)["code"],"stale_view")
+        page.locator("a").first.evaluate("el=>el.style.marginLeft='60px'")
+        current = self.call("observe")
+        page.locator("a").first.evaluate("el=>el.style.marginLeft='120px'")
+        self.assertEqual(self.call("hover",current,item=1)["code"],"view_changed")
+        self.assertEqual(self.call("hover",self.call("observe"),item=0)["code"],"invalid_item")
 
     def test_fresh_element_only_no_retarget_or_reuse(self):
         first=self.open()

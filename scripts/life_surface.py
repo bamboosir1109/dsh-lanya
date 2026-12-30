@@ -24,7 +24,7 @@ CARD_STATS = re.compile(r"(?:\d+(?:\.\d+)?[万亿]?\s+){1,3}\d+(?::[0-5]\d){1,2}
 SECTIONS = re.compile(r"/v/popular(?:/(?:all|rank|weekly|history))?/?")
 SEARCH_TERMS = re.compile(r"[\u3400-\u9fffA-Za-z0-9 ·《》、，。！？（）\-.,!?]{1,64}")
 ACTIONS = {
-    "browse": ("url",), "click": ("expected", "item"), "player": ("expected","item"),
+    "browse": ("url",), "hover": ("expected","item"), "click": ("expected", "item"), "player": ("expected","item"),
     "type": ("expected", "item", "text"),
     "enter": ("expected", "item"), "watch": ("expected", "item", "seconds", "start_sec"),
     "seek": ("expected", "item", "seconds"), "back": ("expected",),
@@ -264,16 +264,39 @@ def evidence(before, after, elapsed, seconds):
     return dict(start_sec=round(start,2),end_sec=round(end,2),frames=frames)
 
 
+# One deadline per explicit play. A timer left over from a previous command on
+# the same video must not pause the next one. Keep state in a local JS handle,
+# including when the browser rejects play() asynchronously.
+PLAY_INTERVAL = """(v, ms) => {
+    const clip = {started:false, rejected:false, closed:false}
+    window.__activeMedia=v
+    v.muted=true
+    clip.close=()=>{
+        if (clip.closed) return
+        clip.closed=true
+        clearTimeout(timer)
+        if (window.__activeMedia===v) window.__activeMedia=null
+        v.pause()
+    }
+    const timer=setTimeout(clip.close,ms)
+    try {
+        v.play().then(()=>{clip.started=true},()=>{if(!clip.closed) clip.rejected=true})
+    } catch (_) { clip.rejected=true }
+    return clip
+}"""
+
+
 # Read only cues on a currently displayed track. No transcript download,
 # auto-enabling subtitles, out-of-interval text or synthetic narration.
-VISIBLE_CUES = """v => {
+VISIBLE_CUES = """(v,clip) => {
     const plain = Array.from(v.textTracks).filter(t => t.mode === 'showing' &&
         ['subtitles','captions'].includes(t.kind)).flatMap(t => Array.from(t.activeCues || [], c => c.text))
     const rendered = Array.from(document.querySelectorAll('.bpx-player-subtitle-item-text'))
         .filter(n => n.checkVisibility({opacityProperty:true, visibilityProperty:true}) &&
             n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().top < innerHeight &&
             n.getBoundingClientRect().bottom > 0).map(n => n.innerText)
-    return {at:v.currentTime,text:[...new Set(plain.concat(rendered))].join(' ').slice(0,200)}
+    return {at:v.currentTime,text:[...new Set(plain.concat(rendered))].join(' ').slice(0,200),
+        rejected:clip.rejected,failed:!!v.error,stopped:clip.closed || (clip.started && v.paused)}
 }"""
 
 
@@ -565,7 +588,7 @@ class WebSurface:
             elif role=="video" and one_video and self.waiting_detail(target):
                 actions = ["player"]
             elif role=="link":
-                actions = ["player","click"] if info.get("bvid") else ["click"]
+                actions = ["player","click","hover"] if info.get("bvid") else ["click","hover"]
             elif role=="searchbox":
                 actions = ["type"]
                 if info["value"] and info["value"]==self.typed and (SEARCH,self.typed,0) not in self.declined:
@@ -641,6 +664,31 @@ class WebSurface:
         if role=="searchbox":
             need(current["value"]==info["value"],"view_changed")
         return element, current, dest
+
+    def hover(self, lease):
+        """Only move over a currently offered public card. No click, focus or playback."""
+        element, current, target = self.selected(lease,"link")
+        box = current["box"]
+        origin = self.controls.boxes[lease.job["item"]][1:]
+        need(all(abs(a-b)<=1 for a,b in zip(box,origin)), "view_changed")
+        left,top,w,h = box
+        position = current.get("position")
+        if position:
+            x,y = current["origin"]
+            point = [x+position["x"], y+position["y"]]
+        else:
+            point = [left+w/2,top+h/2]
+        self.check_page()
+        lease.before()
+        self.page.mouse.move(*point)
+        self.page.wait_for_timeout(180)
+        self.check_page()
+        lease.check()
+        self.controls.check(lease)
+        hovered = element.evaluate("""(el,p) => el.isConnected && el.matches(':hover') &&
+            el.contains(document.elementFromPoint(...p)) && el.href""",point)
+        need(hovered and destination(hovered,link=True)==target,"hover_unconfirmed")
+        lease.verified(dict(hovered=True))
 
     def navigate(self, lease, url):
         from playwright.sync_api import Error
@@ -754,20 +802,20 @@ class WebSurface:
         # can expose two more moments without changing the requested duration.
         samples = []
         due = [.24,.63] if secs >= 5 else [.36]
+        # The in-page deadline also limits playback if the caller disappears.
+        clip = element.evaluate_handle(PLAY_INTERVAL, round(secs*1000))
         try:
-            # The in-page deadline also limits playback if the caller disappears.
-            element.evaluate("""(v,ms)=>{
-              window.__activeMedia=v;v.muted=true
-              setTimeout(()=>{if(window.__activeMedia===v){window.__activeMedia=null;v.pause()}},ms)
-              v.play().catch(()=>{})
-            }""",round(secs*1000))
             while time.monotonic()-start<secs:
                 self.page.wait_for_timeout(145)
                 lease.check()
                 if time.monotonic() >= sample_at:
                     self.check_page()
                     sample_at = time.monotonic()+.4
-                    value = element.evaluate(VISIBLE_CUES)
+                    value = element.evaluate(VISIBLE_CUES, clip)
+                    need(not value["rejected"], "playback_declined")
+                    need(not value["failed"], "playback_failed")
+                    if value["stopped"]:
+                        break
                     line = safe_label(value["text"],140)
                     if line and len(captions)<12 and (not captions or captions[-1]["text"]!=line):
                         captions.append(dict(at=round(value["at"],2),text=line))
@@ -777,7 +825,10 @@ class WebSurface:
                     if sample and (not samples or sample[0]>samples[-1][0] and sample[1]!=samples[-1][1]):
                         samples.append(sample)
         finally:
-            element.evaluate("v=>{window.__activeMedia=null;v.pause()}")
+            try:
+                clip.evaluate("clip=>clip.close()")
+            finally:
+                clip.dispose()
         self.check_page()
         after = element.evaluate(INSPECT)
         need(after, "view_changed")
@@ -889,6 +940,8 @@ class WebSurface:
             self.expected = (PLAYER,target[1],target[2])
             self.player_titles[self.expected] = safe_label(title,80)
             self.navigate(lease,public_page(self.expected))
+        elif action=="hover":
+            self.hover(lease)
         elif action=="click":
             element,current,target = self.selected(lease,"link")
             self.follow(lease,element,target,current.get("position"))
@@ -910,8 +963,11 @@ class WebSurface:
             previous = self.page.evaluate("window.scrollY")
             step = 1 if job.get("direction","down")=="down" else -1
             lease.before()
-            self.page.mouse.move(540,630)
-            self.page.mouse.wheel(0,step*490)
+            viewport = self.page.viewport_size
+            self.page.mouse.move(viewport["width"]//2,int(viewport["height"]*.78))
+            self.check_page()
+            lease.check()
+            self.page.mouse.wheel(0,step*int(viewport["height"]*.67))
             self.page.wait_for_timeout(400)
             current = self.page.evaluate("window.scrollY")
             lease.verified(dict(direction="down" if step>0 else "up") if (current-previous)*step>0 else None)

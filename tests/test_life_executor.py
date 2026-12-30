@@ -226,6 +226,102 @@ class ExecutorTest(unittest.TestCase):
         self.assertEqual(len({instance for instance,_ in beats}),1)
         browser.return_value.close.assert_called_once_with()
 
+    def test_recent_device_order_upgrades_on_admission_without_rewriting_history(self):
+        store = self.store
+        def slots():
+            return [row["id"] for row in store.snapshot(devices=True)["by_device"]["browser"]]
+        def index_order():
+            with store.connect() as db:
+                return [(r[2],r[3]) for r in db.execute("PRAGMA index_xinfo(recent_device_actions)") if r[5]]
+        def end(index):
+            uid = key("tied",index)
+            store.begin(uid,"browser","observe",self.plan,self.turn)
+            store.check(uid,True)
+            self.assertTrue(store.finish(uid,"observed",summary={"moves":index,"score":index*4}))
+            return uid
+        previous = [end(i) for i in range(13)]
+        flags = store.settings()
+        with store.connect(True) as db:
+            db.execute("DROP INDEX recent_device_actions")
+        self.assertEqual(slots(),previous[::-1][:12])
+        self.assertEqual(index_order(),[])
+        with self.assertRaisesRegex(LifeError,"already_submitted"):
+            end(0)
+        self.assertEqual(index_order(),[])
+        previous.append(end(13))
+        self.assertEqual(index_order(),[("actor",0),("device",0),("started",0)])
+        self.assertEqual(slots(),previous[::-1][:12])
+        self.assertEqual(store.settings(),flags)
+        self.assertEqual([r["summary"]["moves"] for r in store.snapshot(20)["activity"]],list(range(13,-1,-1)))
+
+    def test_background_choices_distinguish_clips_and_a_forgotten_device_without_resubmitting(self):
+        s = self.store
+        s.manage(dict(action="switch",revision=1,feature="android",enabled=True))
+        def add(index,device,action,status,summary,code=""):
+            self.now += 1
+            uid=key("item",index)
+            s.begin(uid,device,action,key("device-episode",index//10),self.turn)
+            s.check(uid,True)
+            s.finish(uid,status,code=code,summary=summary)
+        add(0,"android","move","observed",dict(moves=17,score=84))
+        add(1,"android","back","unknown",{},"android_focus_changed")
+        for n in range(2,82):
+            part=dict(start_sec=n,end_sec=n+1,frames=18)
+            add(n,"browser","watch","observed",dict(played=part,steps=[part],surface="web",bvid="BV"+str(n%2)*10))
+        self.assertNotIn("by_device",s.snapshot())
+        value=guide(s,full=True)
+        self.assertEqual(len(value["recent"]),5)
+        self.assertEqual(set(value["devices"]),{"browser","android"})
+        self.assertEqual(value["devices"]["browser"]["clips"],12)
+        self.assertEqual(value["devices"]["browser"]["videos"],2)
+        self.assertNotIn("looks_only",value["devices"]["browser"])
+        facts=value["devices"]["android"]
+        self.assertEqual((facts["sample"],facts["observed"],facts["unconfirmed"]),(2,1,1))
+        self.assertIn("待核对",facts["last"])
+        self.assertIn("第 17 步",facts["last_verified"])
+        self.assertEqual(facts["mode"],"等设备上线")
+        [mobile]=[x for x in value["recent"] if x["device"]=="android"]
+        self.assertNotIn("resume",mobile)
+        self.assertNotIn("by_device",value)
+        add(83,"browser","observe","observed",{})
+        add(84,"browser","observe","observed",{})
+        self.assertEqual(guide(s,full=True)["devices"]["browser"]["looks_only"],2)
+        with patch.object(s,"snapshot",side_effect=AssertionError("no history on live chat")):
+            self.assertNotIn("devices",guide(s,full=False))
+        self.now+=7*86400000
+        self.assertFalse(guide(s,full=True)["recent"])
+        self.assertNotIn("last", guide(s,full=True)["devices"]["android"])
+        s.manage(dict(action="switch",revision=2,feature="android",enabled=False))
+        self.assertNotIn("android",guide(s,full=True)["devices"])
+        s.manage(dict(action="stop",revision=3))
+        self.assertNotIn("devices",guide(s,full=True))
+
+    def test_returning_home_or_closing_does_not_erase_progress_or_unknown_results(self):
+        from life_brief import device_brief
+        played=dict(start_sec=1,end_sec=4,frames=28)
+        def event(action,at,status="observed",**info):
+            return dict(device="browser",episode="episode",operation=action,status=status,code="",
+                        started=at,summary=info)
+        sample=[event("finish",8), event("watch",7,"unknown",played=played,steps=[played]),
+                event("watch",6,played=played,steps=[],bvid="BV1234567890"),
+                event("watch",5,played=played,steps=[played],bvid="BV1234567890",title="A")]
+        mobile=[dict(event("home",4,at_home=True),device="android"),
+                dict(event("open",3,moves=12,score=56),device="android")]
+        snapshot=dict(workers={},by_device=dict(browser=sample,android=mobile))
+        result=device_brief(snapshot)
+        b=result["browser"]
+        self.assertIn("结束浏览",b["last"])
+        self.assertIn("1–4 秒",b["last_verified"])
+        self.assertEqual((b["last_verified_at"],b["unknown_steps"],b["last_unknown"]["at"]),(5,1,7))
+        self.assertEqual(b["clips"],1)
+        self.assertNotIn("播放《",b["last_unknown"]["fact"])
+        self.assertIn("启动器",result["android"]["last"])
+        self.assertIn("第 12 步",result["android"]["last_verified"])
+        self.assertNotIn("resume",str(result))
+        sample.pop()
+        mobile.pop(0)
+        self.assertFalse(any("last_verified" in d for d in device_brief(snapshot).values()))
+
     def test_live_guide_does_not_wait_for_a_locked_activity_database_or_reuse_permissions(self):
         def live():
             tools = {"entertainment": dict(primary_identity_valid=True, primary_internal_leisure=True)}
@@ -279,6 +375,14 @@ class ExecutorTest(unittest.TestCase):
             self.assertNotIn("activity_notes",text)
             self.assertNotIn("local_games",text)
         self.assertEqual(self.store.path.read_bytes(),before)
+
+    def test_malformed_observation_is_not_verified_playback_or_a_private_target(self):
+        entry=dict(device="browser",operation="watch",status="observed")
+        for steps in (1,None,[None],[{"frames":0}],[]):
+            summary=dict(bvid="BV"+"A"*10,steps=steps,played={"start_sec":1,"end_sec":3},target=[])
+            self.assertIn("未核实播放",describe(dict(entry,summary=summary)))
+            self.assertIn("待核对",describe(dict(entry,status="unknown",summary=summary)))
+            self.assertNotIn("target",describe(dict(entry,summary={"target":{"private":"hidden"}})))
 
     def test_expired_observation_is_never_reported_as_success(self):
         uid=key("expired")

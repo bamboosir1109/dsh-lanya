@@ -13,6 +13,8 @@
 
 **可扩展的 DSH QQ 角色集成包**
 
+[主分支 v1.4.1-dev.1](CHANGELOG.md)　·　[鼠标拖放与手机操作](docs/LEISURE.md)　·　[Excel → Python → Word 实测](docs/COMPUTER.md#操作验证)
+
 [![正式版 v1.4.0](docs/assets/badge-release.svg)](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0) [![DeepSeek Harness 插件](docs/assets/badge-dsh.svg)](https://github.com/deepseek-ai/deepseek-harness) [![Windows 10 和 11](docs/assets/badge-windows.svg)](docs/INSTALL.md) [![MIT 许可](docs/assets/badge-license.svg)](LICENSE)
 
 **[在线体验](https://bamboosir1109.github.io/dsh-lanya/#demo)**　**[48 秒短片 ▶](https://bamboosir1109.github.io/dsh-lanya/#story)**　**[下载 Windows 版](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0)**　**[安装](#quick-start)**　**[文档](#documentation)**
@@ -34,6 +36,14 @@
   <br>
   <sub>点图试一试，拖动耗时目标看看哪些步骤超时。公开演示只用示例数据，不连接 QQ 或你的电脑。</sub>
 </p>
+
+### 把一份表格交给她试试
+
+> “用 Excel 看看这几组数据有什么趋势，换个方法验算，画张图整理进 Word。先留在电脑上。”
+
+主分支支持把刚生成的工作表直接交给离线 Python。她可以读回 Word 和 PDF 核对数值，原件保留。没有资料也能试，在 **电脑工具 → 操作验证** 单独勾选「跨应用报告」，用临时样本看三个阶段的耗时。[查看操作和授权范围](docs/COMPUTER.md)
+
+想看看她自己会选什么，可以打开[日常探索](docs/LEISURE.md)。主模型能根据近期进展判断是继续读、玩一局、换个方向，还是就此收工。桌面窗口需要本人明确交出。上方正式版下载仍为 v1.4.0，试用这些新功能请从主分支安装。
 
 <a id="gallery"></a>
 

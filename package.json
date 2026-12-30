@@ -1,6 +1,6 @@
 {
   "name": "dsh-lanya",
-  "version": "1.4.0",
+  "version": "1.4.1-dev.1",
   "description": "A modular QQ character kit for DeepSeek Harness with NapCatQQ or SnowLuma, revisable memory, Bilibili, GPT-SoVITS, Android and desktop tools. Companion services required.",
   "type": "module",
   "main": "plugin/lib/index.js",

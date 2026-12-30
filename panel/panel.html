@@ -737,6 +737,13 @@ html[data-theme="light"] :is(#computerKit,#kitShortcut){--positive:#08765f;--att
 #explore .exp-tile{min-width:0;padding:16px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 6%,var(--card)),var(--card))}
 #explore .exp-tile[data-on="true"]{border-color:color-mix(in srgb,var(--acc) 38%,var(--line))}
 #explore .exp-detail{font-size:12px;line-height:1.8;color:var(--fg2);margin:4px 0 0}
+@supports(grid-template-rows:subgrid){#explore .exp-tile{display:grid;grid-row:span 4;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);row-gap:4px;align-items:start}}
+#explore .exp-evidence{margin:8px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+#explore .exp-evidence time{display:block;color:var(--fg2);font-size:12px;font-variant-numeric:tabular-nums}
+#explore .exp-evidence p{margin:3px 0}
+#explore .exp-progress{margin:8px 0;padding:6px 10px;border-left:3px solid color-mix(in srgb,var(--acc) 52%,var(--line));border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--acc) 5%,var(--card))}
+#explore .exp-progress p{margin:2px 0 0}
+#explore .exp-evidence small{font-size:12px;color:var(--fg2)}
 #explore .exp-sub{font-weight:600;font-size:14px;line-height:1.6;color:var(--fg)}
 #explore .exp-pill{display:inline-flex;align-items:center;gap:7px;color:var(--fg2);font-size:12px}
 #explore .exp-pill:before{content:"";width:7px;height:7px;border-radius:100%;background:var(--dim)}
@@ -3137,7 +3144,7 @@ function renderAutonomyPlans(value){
 // Operator requests must return to this exact origin. Do not use the generic fallback port.
 const loadLeisure = (() => {
   const titles = {browser:'独立浏览器',android:'安卓应用',desktop:'桌面画板'};
-  const notes = {browser:'她自己选视频、控制播放，也能翻阅公开文章、逐步玩 2048。',android:'在专用模拟器里根据当前画面选择操作。遇到登录或权限页会停下。',desktop:'仅限画板。还需在窗口内亲自交出控制权。'};
+  const notes = {browser:'悬停看卡片、播放视频、翻阅文章，或拖动棋盘玩 2048。',android:'按当前画面选择应用和滑动区域。遇到登录或权限页会停下。',desktop:'亲自交出画板后，她可以连续画线和调节笔宽。仅限这张画板。'};
   const states = {observed:'已核对', running:'进行中', queued:'排队中', unknown:'待核对', cancelled:'已中断', unavailable:'未执行', blocked:'已暂停', error:'未完成'};
   const kinds = {interact:'互动授权',permission:'系统权限',login:'登录协助'};
   const notices = {pending:'尚未私聊',attempting:'提醒结果待查',sent:'私聊已受理',unknown:'提醒结果待查，不会重发'};
@@ -3468,10 +3475,11 @@ const loadLeisure = (() => {
     const cases={
       map:['OpenSky 定位','排除重叠的按钮'],
       files:['文件读写','回读表格和文档'],
-      browser:['独立浏览器','离线页面点击两次'],
+      browser:['独立浏览器','点击、滚动、悬停与拖放核对'],
       lab:['离线实验','计算并核对平方和'],
       excel:['Excel 实算','核对直线斜率和截距'],
       word:['Word 导出','读取 PDF 核对内容'],
+      workflow:['跨应用报告','Excel 数据交给 Python 作图，Word 导出后核对 PDF'],
       calculator:['桌面计算器','切换窗口实按'],
       persona:['Persona 连接','核对本机节点和 Hub']
     };
@@ -3513,7 +3521,7 @@ const loadLeisure = (() => {
       const shareBusy=newest()?.shared==='sending';
       const hint=!enabled?'请先启用电脑工具。':lent?'请先收回交接中的窗口。':
         !tests.length?'至少选择一项。':!valid?'目标需为 100 到 60000 的整数。':
-        '共 '+n+' 次。'+(tests.some(x=>['word','excel'].includes(x))?'Office 需要本机安装，启动时间计入耗时。':'')+
+        '共 '+n+' 次。'+(tests.some(x=>['word','excel','workflow'].includes(x))?'Office 需要本机安装，启动时间计入耗时。':'')+
         '使用临时样本。超过目标会标出，任务继续。';
       setText('checkAdvice',hint);
       $('checkCalc').hidden=!tests.includes('calculator');
@@ -3601,7 +3609,7 @@ const loadLeisure = (() => {
         all.forEach((s,i)=>{
           const fail=s.code!=='ok';
           const p=node('p','','第 '+(i+1)+' 轮 · '+fmt(s.ms)+(fail?' · '+(reasons[s.code]||'未完成，请检查组件'):s.ms>row.goal?' · 超过目标':' · 通过')+
-            (s.steps?.length?' · 按键 '+s.steps.map(fmt).join(' / '):''));
+            (s.steps?.length?(s.test==='workflow'?' · '+s.steps.map((ms,j)=>['Excel ','Python ','Word '][j]+fmt(ms)).join(' · '):' · 按键 '+s.steps.map(fmt).join(' / ')):''));
           if(fail||s.ms>row.goal)p.dataset.tone=fail?'error':'warn';
           wrap.append(p);
         });
@@ -3700,7 +3708,31 @@ const loadLeisure = (() => {
         name==='desktop'?(lent?'已交接':'未交接'):ready?'进程在线':name==='browser'?'按需启动':'等待设备进程';
       const pill=node('div','exp-pill',status);
       pill.dataset.live=String(flags[name]&&!paused&&!d.resting&&(name==='desktop'?!!lent:!!ready));
-      tile.append(top,pill,node('p','exp-detail',notes[name])); return tile;
+      tile.append(top,pill,node('p','exp-detail',notes[name]));
+      const recent=d.devices?.[name];
+      if(recent && flags[name] && !paused){
+        const detail=node('div','exp-evidence');
+        if(recent.sample>0 && recent.last && Number.isSafeInteger(recent.last_at)){
+          const last=node('time','',time.format(recent.last_at)+' · 北京时间');
+          last.dateTime=new Date(recent.last_at).toISOString();
+          const prefix=(name==='android'?'安卓':label)+' · ';
+          const content=text=>text.startsWith(prefix)?text.slice(prefix.length):text;
+          detail.append(last,node('p','',content(recent.last)));
+          if(recent.last_verified){
+            const block=node('div','exp-progress');
+            const when=Number.isSafeInteger(recent.last_verified_at)?' · '+time.format(recent.last_verified_at):'';
+            block.append(node('small','','此前核实'+when),node('p','',content(recent.last_verified)));
+            detail.append(block);
+          }
+          const sample='近 7 天最近 '+recent.sample+' 步，已核对 '+recent.observed+' 步';
+          const unknown=recent.unknown_steps?'，'+recent.unknown_steps+' 步结果待核对':'';
+          const play=recent.clips?'，'+(recent.videos?recent.videos+' 个视频，':'')+recent.clips+' 次片段播放':'';
+          const look=recent.looks_only?'。最近 '+recent.looks_only+' 步只查看了画面或应用列表':'';
+          detail.append(node('small','',sample+unknown+play+look));
+        }else detail.append(node('small','','近 7 天暂无已结束的操作'));
+        tile.append(detail);
+      }
+      return tile;
     });
     $('expDevices').replaceChildren(...devices);
     const handoff=$('expHandoff'); handoff.hidden=!flags.desktop;

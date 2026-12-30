@@ -26,6 +26,9 @@ PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 TARGET = re.compile(r"(?:android:[a-zA-Z0-9_.]+|web:[a-z0-9.-]+|desktop:[a-z0-9_.-]+)(?:#[a-f0-9]{32})?")
 DEVICES = {"android": "android", "web": "browser", "desktop": "desktop"}
 CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# SQLite stores rowid as the final ascending key. A reverse scan gives
+# started DESC, rowid DESC together, even for steps in the same millisecond.
+DEVICE_INDEX = "CREATE INDEX IF NOT EXISTS recent_device_actions ON operations(actor,device,started ASC);"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS controls(
  actor TEXT PRIMARY KEY, revision INTEGER NOT NULL, flags TEXT NOT NULL);
@@ -48,7 +51,7 @@ CREATE TABLE IF NOT EXISTS mail(
 CREATE TABLE IF NOT EXISTS interactions(
  actor TEXT, target TEXT, action TEXT, item TEXT, operation TEXT, status TEXT, created INTEGER,
  PRIMARY KEY(actor,target,action,item));
-"""
+""" + DEVICE_INDEX
 
 
 # The same UPDATE that revokes a queued job records that no worker claimed it.
@@ -255,10 +258,10 @@ class Store:
         need(not daylight or not resting(self.now()), "resting", 409)
         return rev
 
-    def snapshot(self, limit=18):
-        return _read_or_prepare(self._snapshot, limit)
+    def snapshot(self, limit=18, *, devices=False):
+        return _read_or_prepare(self._snapshot, limit, devices)
 
-    def _snapshot(self, limit):
+    def _snapshot(self, limit, devices=False):
         with self.connect(snapshot=True) as db:
             revision, flags = self._config(db)
             result = dict(schema="dsh-leisure/v1", revision=revision, settings=flags, resting=resting(self.now()),
@@ -274,14 +277,31 @@ class Store:
                 result["workers"][row["device"]] = dict(state=row["state"], updated=row["updated"],
                                                          fresh=0 <= self.now() - row["updated"] <=
                                                          (5000 if row["device"] == "desktop" else 6000))
-            for row in db.execute("SELECT id,device,operation,started,expires,finished,status,code,summary,episode "
-                                  "FROM operations WHERE actor=? ORDER BY started DESC,rowid DESC LIMIT ?", (self.actor, limit)):
-                item = dict(row, summary=json.loads(row["summary"]))
-                if item["status"] in ("queued", "running") and self.now() >= item["expires"]:
-                    if item["device"] == "browser" and item["status"] == "queued":
-                        item["summary"] = {"unclaimed": True}
-                    item.update(status="unknown" if item["status"] == "running" else "cancelled", code="expired")
-                result["activity"].append(item)
+            now = self.now()
+            def rows(extra, args):
+                query = ("SELECT id,device,operation,started,expires,finished,status,code,summary,episode "
+                         "FROM operations WHERE actor=? " + extra + " ORDER BY started DESC,rowid DESC LIMIT ?")
+                for row in db.execute(query, (self.actor, *args)):
+                    try:
+                        info = json.loads(row["summary"])
+                    except (TypeError, ValueError, RecursionError):
+                        info = None
+                    item = dict(row, summary=info if isinstance(info,dict) else {})
+                    if item["status"] in ("queued","running") and now >= item["expires"]:
+                        if item["device"]=="browser" and item["status"]=="queued":
+                            item["summary"] = {"unclaimed": True}
+                        item.update(status="unknown" if item["status"]=="running" else "cancelled", code="expired")
+                    elif not isinstance(info,dict) and item["status"] in ("observed","blocked"):
+                        item.update(status="unknown",code="record_unreadable")
+                    yield item
+            result["activity"] = list(rows("", (limit,)))
+            if devices and not flags["paused"]:
+                # One busy player must not evict the last phone or canvas fact.
+                # Internal projection only, never sent as raw mail or kept in a chat.
+                result["by_device"] = {
+                    name: list(rows("AND device=? AND started>? AND started<=?", (name,now-7*86400000,now,12)))
+                    for name in FEATURES if flags[name]
+                }
             return result
 
     def manage(self, body):
@@ -431,6 +451,9 @@ class Store:
             db.execute(STOP_ACTIVE + " AND expires<=?", ("expired", now, self.actor, now))
             need(not db.execute("SELECT 1 FROM operations WHERE actor=? AND device=? AND status IN "
                                 "('queued','running')", (self.actor, device)).fetchone(), "device_busy", 409)
+            # Existing installations may never open the settings page again.
+            # Upgrade within an accepted write, never on a read or heartbeat.
+            db.execute(DEVICE_INDEX)
             db.execute("INSERT INTO operations VALUES(?,?,?,?,?,?,?,'queued','', '{}',NULL,?,?)",
                        (uid, self.actor, device, operation, rev, now, now + int(lifetime*1000), episode, run))
             if envelope is not None:

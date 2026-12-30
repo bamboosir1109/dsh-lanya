@@ -55,6 +55,38 @@ class InboundContextPatchTests(unittest.TestCase):
             run = subprocess.run(['node', '--check', str(target)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_quote_refresh_preserves_the_exact_host_and_backend_and_rejects_drift(self):
+        import patch_onebot_backend_context as backend
+        # Reconstruct the last released timer without a second copy of the
+        # full parser. Both resulting methods must match the pinned digests.
+        timer = """        const deadline = Date.now() + 3500;
+        const wait = async task => {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) throw new Error('quote_timeout');
+            let timer;
+            try { return await Promise.race([task(), new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('quote_timeout')), remaining);
+            })]); } finally { clearTimeout(timer); }
+        };
+        try {
+            let data;
+            try { data = await wait(() => this.ctx.call('get_msg', { message_id: Number(id) })); }
+            catch { data = null; }
+"""
+        newer = patch.transform('inbound.js', self.inbound())
+        for full in (newer, backend.transform('inbound.js', newer)):
+            text = full.decode()
+            old = text[:text.index('        const clock = () =>')] + timer + text[text.index('            const sameId = value =>'):]
+            old = old.replace('                if (closed()) break;\n', '').replace('let image, resolving = true;', 'let image;')
+            old = old.replace(' || !resolving || closed()', '').replace('                finally { resolving = false; }\n', '')
+            for newline in ('\n', '\r\n'):
+                self.assertEqual(patch.refresh_quote(old.replace('\n', newline).encode()), text.replace('\n', newline).encode())
+            for wrong in (full, old.replace('3500;', '7000;').encode(), old.replace(patch.MARKER, '').encode(),
+                          old.replace('const id = quotedId', 'const id = badId').encode(), (backend.MARKER + old).encode(),
+                          old.replace('\n', '\r\n', 1).encode()):
+                with self.assertRaises(policy.PatchError):
+                    patch.refresh_quote(wrong)
+
     def test_incremental_prompt_matches_current_standard_and_keeps_other_layers(self):
         raw = (REPO / 'tests/fixtures/onebot_egress/lib/prompt.js').read_bytes()
         current = policy.transform('prompt.js', raw)

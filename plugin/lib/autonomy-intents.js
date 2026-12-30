@@ -174,7 +174,10 @@ export function createIntentStore({ file, botBinding, now = Date.now }) {
   function update({ owner, scope, operationKey, action, intentId, expectedRevision, fields = {}, receipts = [] }) {
     const key = intentOwnerScopeKey(owner, scope)
     if (!id(operationKey) || !['create', 'update'].includes(action) || !plain(fields) ||
-        Object.keys(fields).some(field => !['goal', 'reason', 'next_step', 'agent_summary', 'status', 'next_review_at'].includes(field))) throw new Error('Invalid intent operation')
+        Object.keys(fields).some(field => !['goal', 'reason', 'next_step', 'agent_summary', 'status', 'next_review_at', 'review_in_minutes'].includes(field))) throw new Error('Invalid intent operation')
+    if (Object.hasOwn(fields,'review_in_minutes') && (Object.hasOwn(fields,'next_review_at') ||
+        !Number.isSafeInteger(fields.review_in_minutes) || fields.review_in_minutes<0 || fields.review_in_minutes>10080))
+      throw new Error('Invalid intent review interval')
     if (action === 'create') { intentId = hash('intent', key, operationKey); expectedRevision = 0 }
     if (!id(intentId) || !integer(expectedRevision)) throw new Error('Intent revision required')
     const argsHash = hash(JSON.stringify([key, action, intentId, expectedRevision, fields]))
@@ -194,6 +197,12 @@ export function createIntentStore({ file, botBinding, now = Date.now }) {
         intent_id: intentId, revision: expectedRevision + 1, goal: '', reason: '', next_step: '', agent_summary: '', status: 'planned',
         next_review_at: null, created_at: time, ...prior, ...fields, tool_receipts: receipts.slice(-8),
         updated_at: time, summary_is_agent_report: true }
+      // Resolve relative time inside the original transaction, after idempotency
+      // lookup. A duplicate call must never push a review further into the future.
+      if (Object.hasOwn(fields,'review_in_minutes')) {
+        value.next_review_at = fields.review_in_minutes ? time+fields.review_in_minutes*60000 : null
+        delete value.review_in_minutes
+      }
       value.revision = expectedRevision + 1
       if (!EDITABLE.has(value.status)) throw new Error('Only host receipts can mark an uncertain action')
       parseRecord(JSON.stringify(value), owner, scope)
@@ -339,9 +348,10 @@ export class AutonomyPlanner {
   definitions() {
     const json = { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }
     return [{ name: 'qq_intent', description: 'Read or CAS-update this conversation’s short intentions. Store goals, a brief decision reason and the next step, never raw thinking. Summaries are agent reports, not verified memory facts. Does not send QQ or start a scheduler.',
-      parameters: { action: { type: 'string', required: true, enum: ['list', 'create', 'update'] }, intent_id: { type: 'string' }, expected_revision: { type: 'number' },
+      parameters: { action: { type: 'string', required: true, enum: ['list', 'create', 'update'] }, intent_id: { type: 'string', description:'list 可选，只读这一条未关闭的计划。update 必填。' }, expected_revision: { type: 'number' },
         goal: { type: 'string' }, reason: { type: 'string' }, next_step: { type: 'string' }, agent_summary: { type: 'string' },
-        status: { type: 'string', enum: [...EDITABLE] }, next_review_at: { type: 'number' } }, output: json, isConcurrencySafe: () => false, execute: (args, exec) => this.intent(args, exec) },
+        status: { type: 'string', enum: [...EDITABLE] }, next_review_at: { type: 'number', description:'可选，复查时间为 Unix 毫秒，不会自动执行。' },
+        review_in_minutes: { type: 'number', description:'或填 1–10080 分钟，0 取消复查。下次有机会时提示，不另设闹钟。' } }, output: json, isConcurrencySafe: () => false, execute: (args, exec) => this.intent(args, exec) },
     { name: 'qq_social_candidates', description: 'Read real friend/shared-group candidates for the configured primary main agent. Names/relationship/recent live appearance metadata only. A roster alone is unfamiliar; this tool sends nothing. Group search and joining are unsupported.',
       parameters: { action: { type: 'string', required: true, enum: ['friends', 'groups', 'members'] }, group_ref: { type: 'string' }, limit: { type: 'number' } },
       output: json, isConcurrencySafe: () => false, execute: (args, exec) => this.socialCandidates(args, exec) },
@@ -374,18 +384,50 @@ export class AutonomyPlanner {
       check: () => this.adapter.captureExec(exec) === b.record && !exec.signal?.aborted &&
         (!b.record.binding.owner || sameOwner(b.record.binding.owner, b.owner)) && this.adapter.bridge.effectiveCwd(b.scope) === b.owner.cwd }, run)
   }
-  context(scope, owner) { return { schema: 'dsh-autonomy-intentions/v1', intents: this.store.list(owner, scope), summaries_are_agent_reports: true,
-    automatic_execution: false, instruction: 'Continue or revise a small intention using actual tools, then update qq_intent with confirmed progress and the next step. Keep only concise goals and decision summaries, never raw thinking. A plan is not action evidence or a memory fact. Personal initiative may include a real candidate proposal; it never borrows a ticket or another conversation’s private notes.' } }
+  context(scope, owner, { compact = false } = {}) {
+    const rows = this.store.list(owner, scope)
+    const capacity = { open: rows.length, limit: INTENT_ACTIVE_LIMIT,
+      available: Math.max(0,INTENT_ACTIVE_LIMIT-rows.length), paused: rows.filter(x=>x.status==='paused').length }
+    const now = this.adapter.now()
+    // Only the automatic prompt is compact. Keep every scoped goal and revision
+    // addressable, including older paused items when the notebook is full.
+    const intents = compact ? rows.map(row => {
+      const {intent_id,revision,status,goal,next_step,next_review_at,updated_at} = row
+      const age = now - updated_at
+      const due = next_review_at != null && next_review_at <= now
+      const ready = ['planned','active'].includes(status) && age >= 0 && age < 7*86_400_000
+      return { intent_id, revision, status, goal, next_step, updated_at, linkable:ready,
+        ...(next_review_at != null && {next_review_at, due}),
+        ...(row.tool_receipts.some(r=>r.outcome==='unknown') && {uncertain_receipt:true}),
+        ...((ready || due || rows.length<=2) && {agent_summary:row.agent_summary}) }
+    }) : rows
+    const review = compact && rows.length
+      ? '结合当前目标和已核实的进展判断。due 表示到了复查时间，不代表要继续。查一条用 qq_intent list 带 intent_id。需要等条件改变时可以暂停并设 review_in_minutes，复查完填 0 取消。'
+        + '关联设备时只用 linkable 为真的计划。若自己决定继续暂停或过期的计划，先用 qq_intent update 带 intent_id 和最新 expected_revision 改为 active，核对结果后再观察。'
+        + '结果不明的外部动作不能重试，blocked_unknown 保持不动。'
+        + (capacity.available ? '' : '当前计划已满，先复核已有目标。只把确已完成或决定放弃的计划逐条改为 completed 或 abandoned，不为腾位置随意结束或重复创建。')
+      : ''
+    return { schema: 'dsh-autonomy-intentions/v1', intents, capacity, summaries_are_agent_reports: true,
+      automatic_execution: false, ...(review && {review}),
+      instruction: 'Continue or revise a small intention using actual tools, then update qq_intent with confirmed progress and the next step. Keep only concise goals and decision summaries, never raw thinking. A plan is not action evidence or a memory fact. Personal initiative may include a real candidate proposal; it never borrows a ticket or another conversation’s private notes.' }
+  }
   observeLive(scope, owner, inbound, binding) {
     if (!scope.startsWith('group:') || binding?.origin !== 'live' || inbound?.chatId !== scope || inbound.lanyaInjected === true || !peerId(inbound.userId) || typeof inbound.messageId !== 'string') return
     this.store.rememberSighting(owner, scope, inbound.userId, safeName(inbound.nickname), hash(scope, inbound.messageId))
   }
   async intent(args, exec) {
-    if (!plain(args) || !['list', 'create', 'update'].includes(args.action) || Object.keys(args).some(key => !['action', 'intent_id', 'expected_revision', 'goal', 'reason', 'next_step', 'agent_summary', 'status', 'next_review_at'].includes(key))) throw new Error('Invalid qq_intent arguments')
+    if (!plain(args) || !['list', 'create', 'update'].includes(args.action) || Object.keys(args).some(key => !['action', 'intent_id', 'expected_revision', 'goal', 'reason', 'next_step', 'agent_summary', 'status', 'next_review_at', 'review_in_minutes'].includes(key))) throw new Error('Invalid qq_intent arguments')
     const b = await this.bound(exec)
-    if (args.action === 'list') return { ok: true, ...this.context(b.scope, b.owner), memory_fact_written: false, automatic_send: false }
+    if (args.action === 'list') {
+      const plans = this.context(b.scope, b.owner)
+      if (Object.hasOwn(args,'intent_id')) {
+        if (!id(args.intent_id)) throw new Error('Invalid intent identifier')
+        plans.intents = plans.intents.filter(row=>row.intent_id===args.intent_id)
+      }
+      return { ok: true, ...plans, memory_fact_written: false, automatic_send: false }
+    }
     if (typeof exec.callId !== 'string' || !exec.callId) throw new Error('Intent tool call identity required')
-    const fields = Object.fromEntries(['goal', 'reason', 'next_step', 'agent_summary', 'status', 'next_review_at'].filter(key => args[key] !== undefined).map(key => [key, args[key]]))
+    const fields = Object.fromEntries(['goal', 'reason', 'next_step', 'agent_summary', 'status', 'next_review_at', 'review_in_minutes'].filter(key => args[key] !== undefined).map(key => [key, args[key]]))
     const receipts = readIntentReceipts(exec.agent.session, b.record.turn)
     for (const [index, outcome] of b.record.outcomes.entries()) if (['sent', 'unknown', 'suppressed'].includes(outcome)) receipts.push({ tool_name: 'qq_egress', outcome: outcome === 'suppressed' ? 'rejected' : outcome, time: this.adapter.now(), receipt_key: hash('egress', b.key, b.record.turn, index, outcome) })
     await this.recheck(b, exec)

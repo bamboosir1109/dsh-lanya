@@ -7,7 +7,7 @@ import time
 
 from life_brief import latest_browser_checkpoints, video_history
 from life_guard import frame, new_view, require_view
-from life_board import choices, valid_board, verify_move
+from life_board import choices, previews, valid_board, verify_move
 from life_state import HEX, LifeError, key, need, ordinary, site
 from life_reader import Article, fetch
 from life_surface import WebSurface
@@ -329,6 +329,7 @@ class Browser:
                        save=key(lease.store.actor, lease.uid, self.round, board, self.state["moves"], self.state["score"]),
                        highest=max(self.state["board"]), new_game=new)
             result.update(kind="2048", game=self.round, new_game=new, legal=list(self.state["options"]),
+                          before_spawn=previews(self.state["options"]), methods=["keyboard","drag"],
                           available=["observe","finish"] + (["play"] if self.state["options"] else []),
                           **{k:self.state[k] for k in ("board", "score", "moves", "state")})
         return result
@@ -337,6 +338,39 @@ class Browser:
         require_view(expected, self.view)
         need(0 <= time.monotonic() - self.view_time <= 90, "view_expired")
         need(self.observe() == self.state, "view_changed")
+
+    def drag(self, lease, direction):
+        """One primary-pointer gesture inside the verified, offline board only."""
+        def path():
+            return self.page.evaluate("""direction => {
+                const board = document.querySelector('#board')
+                if (!board || !board.checkVisibility()) return null
+                const {x,y,width,height} = board.getBoundingClientRect()
+                const [dx,dy] = {up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]}[direction]
+                const length = Math.floor(Math.min(width,height)/4)
+                const start = [Math.floor(x+width/2),Math.floor(y+height/2)]
+                const end = [start[0]+dx*length,start[1]+dy*length]
+                return length>=48 && [start,end].every(p=>board.contains(document.elementFromPoint(...p)))
+                    ? [start,end] : null
+            }""",direction)
+        points = path()
+        need(points,"board_obstructed")
+        lease.check()
+        mouse = self.page.mouse
+        mouse.move(*points[0])
+        need(self.observe()==self.state and path()==points,"view_changed")
+        lease.before()
+        try:
+            mouse.down()
+            mouse.move(*points[1], steps=8)
+            need(self.observe()==self.state and path()==points,"view_changed")
+            lease.check()
+            mouse.up()
+        except Exception:
+            # Releasing would itself commit the move. Discard the isolated
+            # context on interruption, never complete or retry a partial drag.
+            self.close()
+            raise
 
     def play(self, lease):
         """The agent provides exactly one direction. Validation never plays the game."""
@@ -347,13 +381,18 @@ class Browser:
         lease.bind(target="2048", game=self.round)
         if old["state"] != "playing" or direction not in old["options"]:
             return dict(self.present(lease), code="invalid_move", status="blocked")
-        lease.before()
+        method = lease.job.get("method","keyboard")
+        need(method in ("keyboard","drag"),"invalid_method")
         self.view = None
-        self.page.keyboard.press("Arrow" + direction.capitalize())
+        if method == "drag":
+            self.drag(lease,direction)
+        else:
+            lease.before()
+            self.page.keyboard.press("Arrow" + direction.capitalize())
         new = self.observe()
         progress = verify_move(old, direction, new)
         self.state = new
-        lease.bind(moves=new["moves"], score=new["score"], highest=max(new["board"]))
+        lease.bind(moves=new["moves"], score=new["score"], highest=max(new["board"]), method=method)
         lease.verified(progress)
         return self.present(lease)
 
@@ -434,9 +473,18 @@ class Browser:
                     return dict(self.present(lease), status="blocked", code="end_of_page")
                 lease.before()
                 self.view = None
-                self.page.evaluate("k => window.scrollBy(0, k*Math.floor(innerHeight * 0.80))",step)
-                self.page.wait_for_function("([start,k]) => (window.scrollY-start)*k>0", arg=[before,step], timeout=1000)
+                viewport = self.page.viewport_size
+                self.page.mouse.move(viewport["width"]//2,viewport["height"]//2)
+                lease.check()
+                self.page.mouse.wheel(0,step*int(viewport["height"]*.8))
+                # The article is inert. Page-side animation-frame polling can
+                # time out even after the compositor moved the viewport.
+                deadline = time.monotonic()+1
                 after = self.observe()
+                while (after["position"]-before)*step <= 0 and time.monotonic()<deadline:
+                    lease.check()
+                    self.page.wait_for_timeout(32)
+                    after = self.observe()
                 need((after["position"]-before)*step > 0, "scroll_unconfirmed")
                 self.state = after
                 lease.verified(dict(position=after["position"],direction="down" if step>0 else "up"))

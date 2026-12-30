@@ -201,6 +201,74 @@ test('quoted markup remains escaped historical evidence; nickname cannot forge a
   assert.match(content, /\\u003c/)
 })
 
+// Drive only the timer callback, without advancing the wall clock. Timers
+// may run before the clock reaches the next tick on a busy desktop.
+function earlyTimeout(t) {
+  let fire
+  t.mock.method(globalThis, 'setTimeout', callback => { fire = callback })
+  return () => { assert.equal(typeof fire, 'function'); fire() }
+}
+
+test('a fired lookup timeout is final even with time left on the clock', async t => {
+  const h = fixture(), calls = [], expire = earlyTimeout(t)
+  h.ctx.call = async action => {
+    calls.push(action)
+    if (action === 'get_msg') return new Promise(() => {})
+    return { messages: [quote()] }
+  }
+  const pending = h.pipeline.expandQuote('41', 'group:303')
+  expire()
+  const result = await pending
+  assert.equal(result.status, 'unavailable')
+  assert.deepEqual(calls, ['get_msg'])
+  assert.equal(h.dispatched.length, 0)
+})
+
+test('a timed out media resolver cannot request another image from the quoted message', async t => {
+  const h = fixture(), calls = [], expire = earlyTimeout(t)
+  let started, fetch, attempts = 0
+  const ready = new Promise(done => { started = done })
+  h.ctx.call = async action => {
+    calls.push(action)
+    return quote({ message: [text('caption'), image('first'), image('second')] })
+  }
+  h.ctx.media.resolve = async (ref, lookup) => {
+    attempts++
+    fetch = lookup
+    started()
+    return attempts === 1 ? new Promise(() => {}) : undefined
+  }
+  const pending = h.pipeline.expandQuote('41', 'group:303')
+  await ready
+  expire()
+  const result = await pending
+  assert.equal(result.status, 'available')
+  assert.match(result.text, /"total":2,"attempted":1,"resolved":0/)
+  assert.equal(attempts, 1)
+  assert.equal(await fetch('image', 'first'), undefined)
+  assert.deepEqual(calls, ['get_msg'])
+})
+
+test('a completed image lookup cannot reuse its scoped transport callback', async () => {
+  const h = fixture(), calls = []
+  let late
+  h.ctx.call = async action => {
+    calls.push(action)
+    if (action === 'get_image') return { file: 'one' }
+    return quote({ message: [text('caption'), image('one')] })
+  }
+  h.ctx.media.resolve = async (ref, lookup) => {
+    late = lookup
+    assert.equal((await lookup('image', ref.file)).file, 'one')
+    return { kind: 'image', path: '/synthetic/one.png' }
+  }
+  const result = await h.pipeline.expandQuote('41', 'group:303')
+  assert.equal(result.status, 'available')
+  assert.match(result.text, /"resolved":1/)
+  assert.equal(await late('image', 'two'), undefined)
+  assert.deepEqual(calls, ['get_msg', 'get_image'])
+})
+
 test('one real deadline bounds a stalled lookup without a second history request or later dispatch', async () => {
   const h = fixture(); let calls = 0
   h.ctx.call = async () => { calls++; return new Promise(() => {}) }

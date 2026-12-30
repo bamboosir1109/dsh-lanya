@@ -209,6 +209,39 @@ class Tests(unittest.TestCase):
             probes.documents(self.store,"excel",check)
         self.assertEqual(list(self.base.glob("probe-*")),[existing])
 
+    def test_workflow_confirms_each_stage_and_never_shares_stage_data(self):
+        row=self.start(["workflow"])
+        def successful(store,name,check,grant,index):
+            old=self.first()
+            old.update(at=old["at"]-20000,updated=old["at"]-20000)
+            bench._persist(self.base,[old])
+            check()
+            self.assertGreater(self.first()["updated"],old["updated"])
+            return [120,215,350]
+        bench.worker(self.store,row,execute=successful)
+        done=self.first()
+        self.assertEqual(done["status"],"complete")
+        self.assertEqual(done["samples"][0]["steps"],[120,215,350])
+        self.assertNotIn("steps",json.dumps(bench.summary(done)))
+        for steps in ([],[1,2],[1,2,3,4],[1,2,True]):
+            with self.assertRaises(LifeError):
+                bench.project(done|dict(samples=[done["samples"][0]|dict(steps=steps)]))
+        self.assertFalse(tasks.active_state(self.store)["recent"])
+
+    def test_workflow_never_creates_word_on_failed_cross_check(self):
+        call=Mock()
+        with patch("computer_office.verify",return_value=dict(rows=5,columns=2,
+                   fit=dict(n=4,slope=3,intercept=2))) as office, patch("computer_lab.run",
+                   return_value=(dict(ok=True,result=dict(count=4,slope=0,intercept=2,predicted=17)),
+                                 [b"unused"])) as lab:
+            with self.assertRaisesRegex(LifeError,"result_mismatch"):
+                probes.documents(self.store,"workflow",call)
+            self.assertEqual(office.call_count,1)
+            self.assertEqual(office.call_args.args[2],"excel")
+            table=lab.call_args.args[2][0]
+            self.assertEqual(table["text"].splitlines(),["x,y","1,5","2,8","3,11","4,14"])
+            self.assertFalse(list(self.base.glob("probe-*")))
+
     def test_no_task_duration_fabricated_or_leaked(self):
         self.assertEqual(tasks.timing({}),{})
         for v in [True,-1,86400000,"test"]:

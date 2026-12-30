@@ -968,6 +968,23 @@ export function registerComputerCases(fixture,repo) {
     assert.deepEqual(Object.keys(sentToHelper[0].references[0]).sort(),['id','title','url'])
     assert.deepEqual(result.data.sources,['B 站视频 BV0000000001 · P2 · 实测播放 2–4 秒 · https://www.bilibili.com/video/BV0000000001/?p=2'])
     assert.equal(record.ticket,ticket)
+    const verify={action:'results',step:result.step,format:'docx'}
+    for (const bad of [{...verify,step:'a'.repeat(32)},{...verify,job:result.job},{...verify,offset:-1},
+        {...verify,format:'xlsx'},{...verify,format:'pdf'},{...verify,format:'markdown',ids:[]},
+        {action:'results'},{action:'results',step:result.step}]) assert.equal((await call(h,bad)).ok,false)
+    assert.equal(sentToHelper.length,1)
+    const review=h.exec(),readBack=await call(h,verify,review)
+    assert.ok(readBack.ok && readBack.untrusted)
+    assert.match(readBack.text,/我实际只看了中间两秒/)
+    assert.match(readBack.text,/BV0000000001/)
+    assert.equal(readBack.path,undefined)
+    assert.equal((await call(h,verify,review)).sha256,readBack.sha256)
+    assert.equal(sentToHelper.length,2)
+    assert.deepEqual(sentToHelper.at(-1).files,[])
+    assert.ok(!record.computerFile)
+    const markdown=await call(h,{...verify,format:'markdown',offset:1})
+    assert.ok(markdown.ok && markdown.untrusted)
+    assert.match(markdown.text,/BV0000000001/)
     const file={action:'artifact',step:result.step,format:'docx',request:report.request}
     for(const args of [{...file,request:'其他人的消息'},{...file,step:'a'.repeat(32)},{...file,format:'pdf'}])
       assert.equal((await call(h,args)).ok,false)
@@ -1183,6 +1200,13 @@ export function registerComputerCases(fixture,repo) {
       if(mode!=='return'){
         assert.equal(requests.length,1,mode)
         assert.ok(!record.computerFile&&!result.path)
+        const reread=await call(h,{action:'results',step:result.step,format:'docx'})
+        if(mode==='local') {
+          assert.ok(reread.ok && reread.untrusted)
+          assert.match(reread.text,/第一幕是绿色/)
+          assert.ok(!record.computerFile)
+        }
+        if(['noProof','partial'].includes(mode)) assert.equal(reread.ok,false)
         const proposed={action:'artifact',step:result.step,format:'docx',request}
         assert.equal((await call(h,proposed)).ok,false)
         assert.equal(sent(h).length,0)
@@ -1191,11 +1215,15 @@ export function registerComputerCases(fixture,repo) {
         assert.match(result.path,/^result:[0-9a-f]{32}$/)
         assert.equal(requests.length,2)
         assert.ok(!JSON.stringify(result).includes(h.directory))
+        const verification={action:'results',step:result.step,format:'docx'}
+        assert.match((await call(h,verification)).text,/第一幕是绿色/)
+        assert.equal(record.computerFile.token,result.path)
         const send=h.tools.get('qq_send_file')
         let ends=0
         assert.equal((await send.execute({path:result.path},{...h.exec(),concludeTurn(){ends++}})).sent,true)
         assert.equal(ends,1)
         assert.equal(record.clipFileSent,true)
+        assert.equal((await call(h,verification)).ok,false)
         await assert.rejects(send.execute({path:result.path},h.exec()))
         assert.equal(sent(h).length,1)
         assert.equal(sent(h)[0].params.message[0].data.name,'report.docx')
@@ -1478,11 +1506,50 @@ export function registerComputerCases(fixture,repo) {
     assert.equal(jobs[2].expected,video.view)
     await step(4)
     assert.equal((await run({device:'browser',action:'request',kind:'login'})).executed,false)
-    assert.equal((await run({device:'browser',action:'finish'})).closed,true)
+    const closed=await run({device:'browser',action:'finish'})
+    assert.equal(closed.closed,true)
+    assert.equal(closed.remaining_calls,blocked.remaining_calls-2)
+    assert.equal(closed.available,undefined)
     assert.equal(jobs[3].expected,blocked.view)
     await step(5)
     assert.equal((await run(click)).executed,false)
     assert.deepEqual(jobs.map(j=>j.action),['browse','click','watch','finish'])
+    await h.end()
+  })
+
+  test('computer: an Android terminal board never recommends a swipe, and changing devices cannot renew the turn',async t=>{
+    const h=await fixture(t),a=driven(h)
+    await h.receive('看看上次那一局',liveDm(a,627))
+    await enter(h)
+    await h.decide('tool_action')
+    const jobs=[],run=(args,e=h.exec())=>h.tools.get('life_activity').execute(args,e)
+    a.readTrustedHelper=async(_,{job,call,conversation_key})=>{
+      jobs.push({...job})
+      return {schema:'dsh-leisure-result/v1',owner:await a.trustedOwner(conversation_key),conversation_key,
+        kind:'app',status:'observed',receipt:call,view:call,available:['new_round','home','observe'],
+        board:[2,4,2,4,4,2,4,2,2,4,2,4,4,2,4,2],legal:[]}
+    }
+    const see={device:'android',action:'observe'}
+    const r=await run(see)
+    assert.equal(r.remaining_calls,11)
+    assert.match(r.controls,/new_round.*expected/)
+    assert.doesNotMatch(r.controls,/move|swipe/)
+    await h.preStep(undefined,2)
+    assert.equal((await run({device:'android',action:'new_round'})).executed,false)
+    for (let n=3;n<=12;n++){
+      await h.preStep(undefined,n)
+      const view=await run(see)
+      assert.equal(view.remaining_calls,12-n)
+      if (n===11) assert.match(view.hint,/还可操作 1 次/)
+      if (n===12) assert.match(view.hint,/已用完/)
+    }
+    for(const device of ['android','browser','desktop']){
+      const full=await run({...see,device})
+      assert.equal(full.code,'activity_step_limit')
+      assert.equal(full.executed,false)
+    }
+    assert.equal(jobs.length,11)
+    assert.equal(sent(h).length,0)
     await h.end()
   })
 
@@ -1952,10 +2019,11 @@ export function registerComputerCases(fixture,repo) {
 
   test('computer: only the model sets a goal, readback ends the selection and does not press on its own',async t=>{
     const h=await fixture(t), a=driven(h)
-    const jobs=[]
+    const jobs=[], readings=[]
     let percent=90
     a.readTrustedHelper=async(_,req)=>{
       jobs.push({...req.args})
+      if(req.control_reading) readings.push({...req.control_reading})
       const data={application:'word',buttons:[{name:'放大',id:'e'.repeat(32)},{name:'缩小',id:'f'.repeat(32)}],
         reading:{zoom_percent:percent}}
       if(req.args.action==='press')Object.assign(data,{observed_after:true,invoked:'放大'})
@@ -1977,6 +2045,9 @@ export function registerComputerCases(fixture,repo) {
     const again=await sky(h,{intent:'operate'})
     assert.equal(again.data.zoom.target,110)
     assert.equal(again.data.buttons[0].button,'放大')
+    assert.equal(again.data.buttons[1].name,'缩小')
+    assert.equal(again.data.buttons[1].button,undefined)
+    assert.equal(again.data.buttons[1].id,undefined)
     percent=100
     await h.preStep(undefined,3)
     const first=await sky(h,{intent:'press',button:'放大',stop_at:110})
@@ -1990,7 +2061,8 @@ export function registerComputerCases(fixture,repo) {
     assert.equal((await sky(h,{intent:'press',button:'放大'})).ok,false)
     assert.equal((await sky(h,{intent:'operate'})).data.zoom.state,'reached')
     assert.deepEqual(jobs.map(j=>j.action),['observe','observe','press','press','observe'])
-    assert.ok(jobs.every(j=>!('stop_at' in j)))
+    assert.ok(jobs.every(j=>!('stop_at' in j)&&!('control_reading' in j)))
+    assert.deepEqual(readings,[{zoom_percent:90},{zoom_percent:100}])
     await h.decide('idle')
     await h.end()
     await h.receive('把 110% 写进说明书之前，先看看当前有哪些按钮',liveDm(a,612))
@@ -2335,6 +2407,12 @@ export function registerComputerCases(fixture,repo) {
     assert.equal(result.data.rows,4)
     assert.equal((await call(h,{action:'table',ids},exec)).step,result.step)
     assert.equal((await call(h,{action:'collect',ids},exec)).code,'conflicting_call')
+    const reread=await call(h,{action:'results',step:result.step,format:'xlsx'})
+    assert.equal(reread.text.trim(),content.trim())
+    assert.equal(reread.untrusted,true)
+    assert.equal(reread.path,undefined)
+    assert.equal(record.computerFile,undefined)
+    assert.equal(h.calls.filter(c=>c.action.startsWith('send_')).length,0)
     const exportArgs={action:'artifact',step:result.step,format:'xlsx'}
     assert.equal((await call(h,exportArgs)).code,'file_return_not_requested')
     assert.equal((await call(h,{...exportArgs,request:'从前的委托'})).code,'file_return_not_requested')

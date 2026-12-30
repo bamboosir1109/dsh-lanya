@@ -1409,7 +1409,15 @@ test('life activity binds the private actor, current view, plan, same call and p
   assert.equal(step.episode, first.episode)
   await assert.rejects(call({ device:'browser',action:'play',expected:first.view }),
     { reason:'activity_current_view_required' })
-  const work=call({ device:'browser', action:'scroll', expected:step.view })
+  await h.tools.get('qq_intent').execute({action:'update',intent_id:args.intent_id,expected_revision:1,
+    status:'active',goal:'换个角度看这盘棋'},h.exec(phase.chat))
+  const beforeEdit=jobs.length
+  await assert.rejects(call({device:'browser',action:'play',expected:step.view,direction:'up'}),
+    {reason:'activity_plan_changed'})
+  assert.equal(jobs.length,beforeEdit)
+  const refreshed=await call(args)
+  assert.equal(refreshed.episode,first.episode)
+  const work=call({ device:'browser', action:'scroll', expected:refreshed.view })
   await hold.promise
   assert.equal(adapter.leisureActive.size,1)
   const friend = await h.receive({ scope:'private:205', text:'new question' })

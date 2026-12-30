@@ -27,6 +27,14 @@ python -B tools/render_readme.py
 python -B -m unittest discover -s tools -p "test_*.py"
 ```
 
+## v1.4.1-dev.1 设备与跨应用任务
+
+按下方正式版升级步骤保留配置和原件。运行脚本、控制台和 OneBot 适配器需要一起更新。按[安装手册](INSTALL.md)重新生成带计划与电脑工具的适配器。等任务结束后重载 DSH、控制台和独立安卓服务，已有浏览器执行器应在空闲后重新启动。使用 Persona 的部署还需同步专用节点上的 `persona_runtime.mjs`，按[节点说明](PERSONA.md)核对握手。无需删除计划、重置游戏或重新授权。
+
+已有 OneBot 0.8.1 部署若使用先前的引用处理层，可先运行 `python -B scripts/patch_onebot_inbound_context.py --name inbound.js --refresh-quote --input ABSOLUTE_INSTALLED_INBOUND`。默认仅读取。按下方引用层流程传入已复核的 `--expected-sha256` 和新文件 `--output`，单独核对差异，仅在停机并备份原件后替换。该选项只接受上一版方法的完整摘要，保留原有后端和其余收件逻辑。已更新或自行改过的代码会拒绝重复应用。从基础层新构建则不加此选项。
+
+在「电脑工具 → 操作验证」单独勾选跨应用检查，需要本机 Excel、Word 和已安装的实验环境。先查看三段结果，再在「日常探索」核对最近的设备进度。复查计划前用编号读取当前版本。确认暂停和接手能打断操作，避免把之前的画面用于下一步。
+
 ## v1.4.0 正式版
 
 升级前按照[安全升级](#安全升级)备份并暂停写入。选择原工作区，保留原后端。安装器检测角色文件和项目设置后，只更新内容不同的程序。命令行用户可以先运行 `.\install.ps1 -Target $workspace -Force -WhatIf`。检查计划后再去掉 `-WhatIf`。如果已有 `napcat` 目录却找不到项目配置，必须显式传入原 `-DataDir`。安装器不会自行替换 DSH profile、修改外部插件或重启进程。升级完成后按[安装手册](INSTALL.md)更新插件目录和匹配的外部组件，再逐项验收。

@@ -368,6 +368,8 @@ class ComputerPanelTest(unittest.TestCase):
         self.assertEqual(selected(),["map","files"])
         p.locator("#checkApps").click()
         self.assertEqual(selected(),["map","files","browser","lab","excel","word"])
+        p.locator("#checkCases input[value=workflow]").check()
+        self.assertIn("workflow",selected())
         p.locator("#checkCases input[value=calculator]").check()
         self.assertTrue(p.locator("#checkCalc").is_visible())
         p.locator("#checkQuick").click()
@@ -405,9 +407,11 @@ class ComputerPanelTest(unittest.TestCase):
     def test_validation_history_share_and_responsive_layout(self):
         p=self.page
         latest=dict(at=1700000003000,id="a"*32,revision=12,goal=500,rounds=2,shared="none",
-                    tests=["map","persona"],status="partial",
+                    tests=["map","workflow","persona"],status="partial",
                     samples=[dict(test=t,code="ok",ms=ms) for t,ms in
-                             [("map",150),("map",160),("persona",900)]]+
+                             [("map",150),("map",160)]]+
+                            [dict(test="workflow",ms=700,code="ok",steps=[100,200,400]) for _ in range(2)]+
+                            [dict(test="persona",code="ok",ms=900)]+
                             [dict(test="persona",code="persona_offline",ms=800)])
         earlier=dict(latest,id="c"*32,at=1700000000000,tests=["map"],status="complete",
                      samples=latest["samples"][:2])
@@ -418,6 +422,10 @@ class ComputerPanelTest(unittest.TestCase):
         chart=p.locator("#checkChart")
         self.assertIn("155 ms",chart.inner_text())
         self.assertIn("P95 160 ms",chart.inner_text())
+        workflow=chart.locator("details").filter(has_text="跨应用报告")
+        workflow.evaluate("el=>el.open=true")
+        self.assertIn("Excel 100 ms · Python 200 ms · Word 400 ms",workflow.inner_text())
+        self.assertNotIn("按键",workflow.inner_text())
         self.assertIn("请启动本机 Persona",chart.inner_text())
         self.assertTrue(p.locator("#checkLink").is_hidden())
         p.locator("#checkHistory").select_option(earlier["id"])

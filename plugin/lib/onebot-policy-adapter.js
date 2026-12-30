@@ -307,15 +307,15 @@ const localOpportunity = binding => binding?.observationKind === 'activity.oppor
   binding?.observationKind === 'social.opportunity' && binding.observationProducer === 'social-planner' && typeof binding.trustedSocialRequest === 'string'
 const BOARD_CONTROLS = Object.freeze({
   android: 'Android 2048: action=move and one legal direction. Only one swipe. Omit steps, corner, stop_tile and resume.',
-  browser: 'Browser 2048: read the board, choose one legal direction yourself. action=play and direction.',
+  browser: 'Browser 2048: read the board, choose one legal direction yourself. action=play and direction. Use method=drag to swipe with the mouse.',
 })
 
 // The SDK, never an argument, identifies the model step. Preserve a bounded
 // copy of the offered controls, not a mutable tool result or the page text.
 const LEISURE_CALL_LIMIT = 12
 const CURRENT_VIEW_ACTIONS = {
-  browser: new Set(['player','click','watch','seek','type','enter','scroll','back','finish','play','follow_link']),
-  android: new Set(['move','scroll','back','home','select','focus_search','search_text','search']),
+  browser: new Set(['player','click','hover','watch','seek','type','enter','scroll','back','finish','play','follow_link']),
+  android: new Set(['move','scroll','back','home','select','focus_search','search_text','search','find_next','find_previous','close_search']),
 }
 function offeredView(device, result, step) {
   const permitted = CURRENT_VIEW_ACTIONS[device]
@@ -328,7 +328,9 @@ function offeredView(device, result, step) {
     targets.set(row.item, new Set(device === 'android' ? ['select'] : Array.isArray(row.actions) ? row.actions : []))
   }
   const links = new Set(Array.isArray(result.links) ? result.links.map(row => row?.index).filter(Number.isSafeInteger) : [])
-  return { device, step, view: result.view, allowed, targets, links }
+  const regions = new Set(Array.isArray(result.scroll_regions)
+    ? result.scroll_regions.map(row => row?.item).filter(Number.isSafeInteger) : [])
+  return { device, step, view: result.view, allowed, targets, links, regions }
 }
 
 function matchesOfferedView(record, job, exec) {
@@ -336,19 +338,27 @@ function matchesOfferedView(record, job, exec) {
   if (!frame || exec.parent || frame.device !== job.device || record.leisureStep !== frame.step + 1 ||
       record.leisureViews?.get(job.device) !== frame.view || !frame.allowed.has(job.action)) return false
   if (job.action === 'follow_link') return frame.links.has(job.link)
-  if (['player','click','watch','seek','type','enter','select'].includes(job.action))
+  if (job.device === 'android' && job.action === 'scroll')
+    return Object.hasOwn(job,'item') ? frame.regions.has(job.item) : frame.regions.size <= 1
+  if (['player','click','hover','watch','seek','type','enter','select'].includes(job.action))
     return frame.targets.get(job.item)?.has(job.action) === true
   return true
 }
 
 // Describe the current controls without choosing a page, retry or fallback.
 // A duration is available before the first decodable frame on some players.
-function browserStepFeedback(record, value, remaining) {
-  if (!Array.isArray(value.available) || !value.view ||
-      !['observed','blocked'].includes(value.status)) return
+function activityStepFeedback(record, device, value, remaining) {
+  // Closing a page also spends a call. A terminal receipt has no controls
+  // but the same turn may still have a phone or another device to finish.
+  if (!['observed','blocked'].includes(value.status)) return
   value.remaining_calls = remaining
   if (!remaining) {
     value.hint = '本轮设备操作次数已用完。停止调用 life_activity，只依据已核实的结果处理，未完成的事不要说成做完。'
+    return
+  }
+  if (!Array.isArray(value.available)) return
+  if (device!=='browser' || value.kind!=='web' || !value.view) {
+    if (remaining<=2) value.hint = '本轮还可操作 ' + remaining + ' 次。想下次接着做就记下已核实的进度，回来先 observe。' + (value.hint || '')
     return
   }
   if (value.status==='observed' && !value.available.includes('watch') && !value.available.includes('seek') &&
@@ -392,7 +402,8 @@ function boardFormMistake(job, resume) {
   const invalidDirection = hasDirection && !['left','up','right','down'].includes(job.direction)
   if (!['android','browser'].includes(job.device)) return false
   return job.action !== (job.device==='android' ? 'move' : 'play') || !hasDirection || invalidDirection ||
-    resume != null || Object.keys(job).some(key => !['device','action','expected','direction'].includes(key))
+    resume != null || Object.keys(job).some(key => !['device','action','expected','direction'].includes(key) &&
+      !(key === 'method' && job.action === 'play' && ['keyboard','drag'].includes(job.method)))
 }
 
 function androidCheckoutIntent(text) {
@@ -3561,21 +3572,27 @@ export class OneBotDecisionAdapter {
         device: { type: 'string', enum: ['browser', 'android', 'desktop'], description:'除 remind 外必填，选已启用的设备。' },
         verdict: { type: 'string', enum: ['reply','tool_action'],
           description: '仅首次打开或观察时使用。主人要收文档或听回答选 reply，静默执行选 tool_action。已有决定就省略。' },
-        action: { type: 'string', required: true, enum: ['observe','browse','player','click','type','enter','watch','seek','finish','send_view',
+        action: { type: 'string', required: true, enum: ['observe','browse','player','click','hover','type','enter','watch','seek','finish','send_view',
           'start_game', 'play', 'read', 'follow_link', 'scroll',
-          'apps', 'open', 'focus_search', 'search_text', 'search', 'select', 'move', 'react', 'back', 'home', 'stroke', 'request', 'remind'] },
+          'apps', 'open', 'focus_search', 'search_text', 'search', 'find_next', 'find_previous', 'close_search',
+          'select', 'move', 'new_round', 'react', 'back', 'home', 'stroke', 'request', 'remind'] },
         request: { type: 'string', description: '仅 send_view。从本人当前私聊逐字摘录要收网页截图的要求。' },
         expected: { type: 'string', description: '紧接上一步的浏览、游戏与安卓导航可省略。其余输入用本设备最新 view，不猜编号。' },
         resume: { type: 'string', description: 'Optional prior receipt for the same activity. Re-observe before continuing.' },
-        intent_id: { type: 'string', description: 'Optional recent active qq_intent in this primary conversation. Keep the same goal for a resumed activity.' },
+        intent_id: { type: 'string', description: 'Optional recent active qq_intent in this primary conversation. Keep the same goal for a resumed activity. After editing it, observe again with its intent_id.' },
         direction: { type: 'string', enum: ['up', 'left', 'down', 'right'] },
+        method: { type:'string', enum:['keyboard','drag'], description:'仅 browser 的 play，可按键或在核实过的棋盘内拖动一步。' },
         seconds: { type:'number', description:'仅 watch 播放时长或 seek 目标位置。player 和 click 不填。跳转不算播放。' },
         start_sec: { type:'number', description:'仅 watch 可选。根据当前分集选择从哪一秒开始，省略则从播放器当前位置开始。' },
         url: { type: 'string', description:'browse 必须填写 url，使用 https://www.bilibili.com/ 或实际公开视频地址，不带 expected 或追踪参数。read 其他公开文章。' },
-        link: { type: 'number' }, app: { type: 'string' },
-        item: { type: 'number', description:'最新 items 中的编号。player 选带 player 动作的视频卡片或未就绪的 video，click 选 link，type 和 enter 选 searchbox，watch 和 seek 选 video。' },
+        link: { type: 'number' }, app: { type: 'string', description: '安卓 open 只用 apps 返回的包名。' },
+        document: { type:'string', enum:['about','applications','beginners','quotes'],
+          description:'仅安卓阅读器 open 可选。从 catalog 中选 document，不填则打开介绍页。' },
+        item: { type: 'number', description:'最新 items 中的编号。player 选带 player 动作的视频卡片或未就绪的 video，click 或 hover 选 link，悬停只查看。type 和 enter 选 searchbox，watch 和 seek 选 video。安卓翻页有多个区域时从 scroll_regions 选 item。' },
         text: { type: 'string' }, interaction: { type: 'string', enum: ['like','follow'] },
         x: { type: 'number' }, y: { type: 'number' }, to_x: { type: 'number' }, to_y: { type: 'number' },
+        points: { type:'array', items:{type:'number'}, description:'仅已交出的画板 stroke。一笔连续 2–32 点，依次填 [x1,y1,x2,y2,…]，与起终点字段二选一。' },
+        width: { type:'number', description:'仅画板笔宽，1–15 的奇数。' },
         color: { type: 'string', description: 'Drawing ink in #RRGGBB, points in a 640 by 400 canvas.' },
         kind: { type: 'string', enum: ['interact','permission','login'] }, id: { type: 'string' },
       },
@@ -3677,7 +3694,7 @@ export class OneBotDecisionAdapter {
       throw new PolicyDeliveryError('suppressed', 'activity_paused_or_busy')
     }
     if (calls.size >= LEISURE_CALL_LIMIT) {
-      if (binding.drive && job.device==='browser' && !notify)
+      if (binding.drive && ['android','browser','desktop'].includes(job.device) && !notify)
         return {status:'unavailable',code:'activity_step_limit',executed:false,remaining_calls:0,
           hint:'本轮设备操作次数已用完，停止调用 life_activity。没有执行这一步，不要重试。'}
       throw new PolicyDeliveryError('suppressed', 'activity_paused_or_busy')
@@ -3688,7 +3705,7 @@ export class OneBotDecisionAdapter {
       if (binding.drive && !Object.hasOwn(job, 'expected')) {
         if (!matchesOfferedView(record, job, exec)) {
           const promise = Promise.resolve({status:'unavailable',code:'activity_current_view_required',executed:false,
-            hint:'未操作。用原设备 observe 重新看当前可选操作。不要重新打开页面。互动、授权请求和画板必须带最新 view 作为 expected。'})
+            hint:'未操作。用原设备 observe 重新看当前可选操作。不要重新打开页面。安卓另开一局、互动、授权请求和画板必须带最新 view 作为 expected。'})
           calls.set(exec.callId, {signature, promise})
           return promise
         }
@@ -3740,15 +3757,20 @@ export class OneBotDecisionAdapter {
       if (!path.isAbsolute(owner.cwd)) throw new Error('Trusted activity workspace required')
       const script = path.join(owner.cwd, 'napcat', 'life_executor.py')
       const plans = record.leisurePlans ??= new Map()
-      const goal = intent_id ?? (!first && !notify ? plans.get(job.device) : undefined)
-      let plan
+      const priorPlan = plans.get(job.device)
+      const goal = intent_id ?? (!first && !notify ? priorPlan?.id : undefined)
+      let plan, planRevision
       if (goal !== undefined) {
-        const current = this.intentPlanner.store.list(owner, scope).find(row => row.intent_id === goal)
+        // Bind the observation to one scoped revision. An edit may change the
+        // goal even while it stays active. A fresh observation can adopt it.
+        const current = typeof goal==='string' && /^[a-f0-9]{64}$/.test(goal)
+          ? this.intentPlanner.store.get(owner, scope, goal) : null
         const age = this.now() - current?.updated_at
         if (!current || !['planned','active'].includes(current.status) || !(age >= 0 && age < 7 * 86_400_000) ||
-            !first && plans.get(job.device) !== goal) {
+            !first && (priorPlan?.id !== goal || priorPlan.revision !== current.revision)) {
           throw new PolicyDeliveryError('suppressed', 'activity_plan_changed')
         }
+        planRevision = current.revision
         plan = identity('life-plan', owner.workspace_key, owner.agent_key, scope, goal).slice(0,32)
       }
       if (first) plans.delete(job.device)
@@ -3844,9 +3866,11 @@ export class OneBotDecisionAdapter {
         }
         if (BOARD_CONTROLS[job.device] && Array.isArray(value.board) && value.board.length === 16 &&
             Array.isArray(value.legal)) {
-          value.controls = BOARD_CONTROLS[job.device] + (record.leisureFrame ? '' : ' Include expected=view.')
+          value.controls = !value.legal.length
+            ? (value.available?.includes('new_round') ? '本局已结束。另开一局才选 new_round，expected 必须填当前 view。' : '当前没有可走方向，请按 available 决定下一步。')
+            : BOARD_CONTROLS[job.device] + (record.leisureFrame ? '' : ' Include expected=view.')
         }
-        if (goal) plans.set(job.device, goal)
+        if (goal) plans.set(job.device, {id:goal, revision:planRevision})
       }
       return value
     })().catch(error => {
@@ -3859,7 +3883,7 @@ export class OneBotDecisionAdapter {
       status = value.status
       if (binding.drive && job.device === 'browser' && value.kind === 'web' && value.status === 'observed' &&
           Array.isArray(value.available)) {
-        const forms = {player:'player(item) 进入官方播放器',click:'click(item) 看详情',watch:'watch(item,seconds) 或 watch(item,start_sec,seconds)',seek:'seek(item,seconds)',
+        const forms = {player:'player(item) 进入官方播放器',click:'click(item) 看详情',hover:'hover(item) 只悬停',watch:'watch(item,seconds) 或 watch(item,start_sec,seconds)',seek:'seek(item,seconds)',
           type:'type(item,text)',enter:'enter(item)',scroll:'scroll(direction)',back:'back()',finish:'finish()'}
         const choices = value.available.filter(k=>Object.hasOwn(forms,k)).map(k=>forms[k])
         value.hint = '本次只选一个动作。device 填 browser，action 填动作名，另填括号里的参数。' +
@@ -3887,8 +3911,8 @@ export class OneBotDecisionAdapter {
         }
       }
       if (dispatched && !exec.parent && !share) this.computer.observeActivity(record,job,value)
-      if (binding.drive && !exec.parent && job.device==='browser' && value.kind==='web')
-        browserStepFeedback(record,value,LEISURE_CALL_LIMIT-calls.size)
+      if (binding.drive && !exec.parent && !share && !notify)
+        activityStepFeedback(record,job.device,value,LEISURE_CALL_LIMIT-calls.size)
       if (!exec.parent && record.leisureFrame?.share && record.leisureFrame.view === value.view) {
         value.available = [...value.available,'send_view']
         value.return_view = '本人要收这张网页截图才选 send_view 代替 finish。下一步用 life_activity，device 填 browser，action 填 send_view，request 逐字摘录本条私聊要求。自动关闭并发一张图。不使用 qq_send_image、附件路径或主屏截图。只让你查看时不用发。'
@@ -4868,7 +4892,7 @@ export class OneBotDecisionAdapter {
       // Background plans guide autonomous work. Live replies already have
       // the current speaker and scoped memory, and can query qq_intent when asked.
       if (!groupReview && (!this.nativeClaims || bound?.origin !== 'live')) {
-        const plans = this.intentPlanner.context(scope, owner)
+        const plans = this.intentPlanner.context(scope, owner, { compact:true })
         if (scope.startsWith('private:') && bound?.observationGuide?.tools?.life_activity) {
           plans.intents = plans.intents.map(row => ({ ...row,
             episode: identity('life-plan', owner.workspace_key, owner.agent_key, scope, row.intent_id).slice(0,32) }))

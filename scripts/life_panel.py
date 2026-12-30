@@ -79,8 +79,10 @@ def operate(handler, *, write=False, factory=None):
             open_window(store, body)
         else:
             store.manage(body)
-    from life_brief import describe
-    data=store.snapshot()
+    from life_brief import describe, device_brief
+    data=store.snapshot(devices=True)
+    data["devices"]=device_brief(data)
+    data.pop("by_device",None)
     data["persona_link"] = 1 if Path(__file__).with_name("persona_bridge.py").is_file() else 0
     from life_board import valid_board
     for row in data["activity"]:

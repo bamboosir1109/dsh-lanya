@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 const labels = new Map([
   ['map', 'OpenSky 定位'], ['browser', '独立浏览器'], ['files', '文件读写'],
   ['lab', '离线实验'], ['excel', 'Excel 实算'], ['word', 'Word 转 PDF'],
-  ['calculator', '计算器实按'], ['persona', 'Persona 连接'],
+  ['calculator', '计算器实按'], ['workflow', '跨应用报告'], ['persona', 'Persona 连接'],
 ])
 const LIMIT = 4096
 const MAX_RUNS = 5
