@@ -27,6 +27,12 @@ python -B tools/render_readme.py
 python -B -m unittest discover -s tools -p "test_*.py"
 ```
 
+## v1.4.1-dev.3 在线消息补查
+
+保留已有的 QQ 后端、会话账本、工作区与预算。按[安装手册](INSTALL.md)更新 OneBot 适配器，同时部署 `interaction_health.py` 和控制台页面。待会话空闲后重载 DSH 和控制台服务。无需退出 QQ、重建好友关系或手动补发历史消息。
+
+打开「部件与插件 → QQ 回复耗时」，分别查看主私聊、好友私聊和群里 @ 的最近记录。只有已配置且满足策略的目标才会检查。确认有新一轮巡检后，使用已授权的测试账号核对新消息的时间和收件端显示。[查看范围与限制](INTERACTION-RELIABILITY.md)
+
 ## v1.4.1-dev.2 控制台首次读取
 
 从上一开发预览升级时，只需更新 `server/panel-server.py` 对应的运行副本。等面板请求结束后，依次重载两个面板监听进程。无需重启 QQ、主调度或模拟器。更早的版本还需按下方说明更新设备和适配器。

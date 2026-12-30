@@ -44,6 +44,7 @@ function element(tag = 'div') {
         return on
       } },
     addEventListener(name, callback) { listeners.set(name, callback) },
+    replaceChildren(...children) { this.children = children },
     appendChild(child) { this.children.push(child); child.parentElement = child.parentNode = this; return child },
     insertBefore(child, before) { const i = this.children.indexOf(before); if(i < 0) return this.appendChild(child); this.children.splice(i, 0, child); child.parentElement = child.parentNode = this; return child },
     remove() { if(this.parentNode) this.parentNode.children = this.parentNode.children.filter(node => node !== this) },
@@ -581,6 +582,49 @@ test('overview paints unverified metadata first and ignores a late preview after
   assert.deepEqual(rendered, ['preview', 'verified', 'verified'])
 })
 
+test('overview uses the verified activity gate without delaying state or accepting stale budget results', async () => {
+  const delayed = deferred(), label = { textContent: '' }, state = { autonomy: { mode: 'unified', status: 'processing' } }
+  const budget = budgetData({ enforcement: { runtime_gate_bound: true, runtime_owner_verified: true } })
+  Object.assign(budget.usage.buckets.autonomy, { can_start_new_turn: false, blocked_reason: 'insufficient_reserve' })
+  let read = 0
+  const h = harness({ functions: ['refreshOverview', 'autonomyBudgetWaiting'], extra: {
+    overviewGeneration: 0, overviewVerifiedAt: 0, renderOverview: () => { label.textContent = 'pending' },
+    api: async () => state, renderVoiceStatus() {}, loadActivityBudget: async () => ++read === 1 ? delayed.promise : budget
+  } })
+  h.node('partsBody').querySelector = key => key === '[data-autonomy]' ? label : null
+  const background = h.context.refreshOverview()
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+  assert.equal(label.textContent, 'pending')
+  await h.context.refreshOverview()
+  assert.match(label.textContent, /自主机会等待额度.*QQ/)
+  budget.enforcement.runtime_owner_verified = false
+  await h.context.refreshOverview()
+  assert.equal(label.textContent, 'pending')
+  delayed.resolve({ ...budget, enforcement: { runtime_gate_bound: true, runtime_owner_verified: true } })
+  await background
+  assert.equal(label.textContent, 'pending')
+})
+
+test('reply cards show the newest outcome separately from previously accepted timings and empty history', () => {
+  const h = harness({ functions: ['renderReplyTimes'], extra: {
+    replySelected: null, replyLanes: [['owner','管理员私聊'],['friend','好友私聊'],['direct_at','群里 @']]
+  } })
+  h.context.renderReplyTimes({ until_ms: 80_000, channels: {
+    owner: { probe: { at: 75_000, result: 'empty' } },
+    friend: { last_input: { at: 4000, status: 'transport_accepted' }, latest: { received_at: 4000, elapsed_ms: 2000 } },
+    direct_at: { last_listened_at: 70_000, last_input: { at: 60_000, status: 'blocked' }, latest: { received_at: 2000, elapsed_ms: 2500 },
+      counts: { blocked: 1 }, probe: { at: 70_000, result: 'read' } }
+  } })
+  assert.equal(h.context.replySelected, 'direct_at')
+  const detail = h.node('replyBreakdown')
+  assert.match(treeText(h.node('replyLanes')), /收到 .*处理受阻/)
+  assert.match(treeText(detail), /普通群消息.*@全体.*已读取近期记录.*最近一次已受理.*2.50 秒/)
+  h.context.replySelected = 'owner'
+  h.context.renderReplyTimes({ until_ms: 80_000, channels: { owner: { probe: { at: 75_000, result: 'empty' } } } })
+  assert.match(treeText(detail), /空记录.*无法单凭此确认没有来信/)
+  assert.doesNotMatch(treeText(detail), /最近一次已受理/)
+})
+
 test('first memory status render uses the real top-level selection initialization before a file response', async () => {
   const h = refreshHarness({ currentPage: 'memory', currentDir: 'diary' })
   delete h.context.selected
@@ -623,7 +667,7 @@ test('autonomy plans are plain agent reports and unavailable refresh cannot keep
 
 test('activity displays a local no-decision outcome without inventing an LLM verdict or hiding uncertain scheduling', async () => {
   for (const count of [0, 1, '1', -1]) {
-    const h = harness({ functions: ['autonomyLabel', 'appendPolicyRow', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
+    const h = harness({ functions: ['autonomyLabel', 'autonomyBudgetWaiting', 'appendPolicyRow', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
       componentActionPending: false, loadActivityBudget: async () => {}, loadActivityJournal: async () => {},
       api: async () => ({ ok: true, live: { autonomy: { mode: 'unified', status: 'uncertain', can_request_check: true,
         observer: { no_decision_count: count, next_opportunity_at: 1793535000000 } }, recentActivity: { status: 'ok', records: [] } } })
@@ -641,7 +685,7 @@ const descendants = node => [node, ...node.children.flatMap(descendants)]
 
 test('activity keeps actual scheduler offline distinct from a living background watcher and clears stale watch labels on error', async () => {
   let fail = false
-  const h = harness({ functions: ['autonomyLabel', 'appendPolicyRow', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
+  const h = harness({ functions: ['autonomyLabel', 'autonomyBudgetWaiting', 'appendPolicyRow', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
     componentActionPending: false, loadActivityBudget: async () => {}, loadActivityJournal: async () => {},
     api: async () => {
       if (fail) throw new Error('fixture unavailable')
@@ -661,7 +705,7 @@ test('activity shows a verified autonomous budget wait and clears it on recovery
   const budget = budgetData({ enforcement: { runtime_gate_bound: true, runtime_owner_verified: true } })
   Object.assign(budget.usage.buckets.autonomy, { can_start_new_turn: false, blocked_reason: 'insufficient_reserve', remaining_cny: 0.03 })
   let fail = false, status = 'processing'
-  const h = harness({ functions: ['autonomyLabel', 'appendPolicyRow', 'requireCnyBudget', 'budgetAmount', 'renderBudgetSummary', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
+  const h = harness({ functions: ['autonomyLabel', 'autonomyBudgetWaiting', 'appendPolicyRow', 'requireCnyBudget', 'budgetAmount', 'renderBudgetSummary', ...ACTIVITY_RENDERERS, 'loadLive'], extra: {
     componentActionPending: false, loadActivityBudget: async () => {}, loadActivityJournal: async () => {},
     api: async () => {
       if (fail) throw new Error('fixture unavailable')

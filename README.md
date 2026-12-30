@@ -13,7 +13,7 @@
 
 **可扩展的 DSH QQ 角色集成包**
 
-[主分支 v1.4.1-dev.2](CHANGELOG.md)　·　[鼠标拖放与手机操作](docs/LEISURE.md)　·　[Excel → Python → Word 实测](docs/COMPUTER.md#操作验证)
+[主分支 v1.4.1-dev.3](CHANGELOG.md)　·　[鼠标拖放与手机操作](docs/LEISURE.md)　·　[Excel → Python → Word 实测](docs/COMPUTER.md#操作验证)
 
 [![正式版 v1.4.0](docs/assets/badge-release.svg)](https://github.com/bamboosir1109/dsh-lanya/releases/tag/v1.4.0) [![DeepSeek Harness 插件](docs/assets/badge-dsh.svg)](https://github.com/deepseek-ai/deepseek-harness) [![Windows 10 和 11](docs/assets/badge-windows.svg)](docs/INSTALL.md) [![MIT 许可](docs/assets/badge-license.svg)](LICENSE)
 

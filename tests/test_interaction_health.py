@@ -37,6 +37,45 @@ class InteractionHealthTests(unittest.TestCase):
         self.assertIsNone(lane['latest'])
         self.assertNotIn('discard-me', json.dumps(result))
 
+    def test_recent_direct_input_is_distinct_from_old_success_and_ordinary_group_traffic(self):
+        def row(key, phase, at, **more):
+            return dict(schema='qq-interaction/v1', scope='a'*16, input=key*24, phase=phase, at=at, **more)
+        rows = [
+            row('1', 'friend_history_check', 8100, checked=0, failed=0, roster_ok=True, friends_enabled=False,
+                owner_check='empty', group_check='read', private='discard-me'),
+            row('2', 'received', 5000, reason='group', direct_at=True, device='idle'),
+            row('2', 'admitted', 5100, direct_at=True), row('2', 'delivery', 6100, status='sent'),
+            row('3', 'received', 6500, reason='group', direct_at=True), row('3', 'not_admitted', 6501),
+            row('4', 'received', 6900, reason='group', direct_at=False), row('4', 'group_listening', 6901),
+            row('5', 'friend_history_staged', 7000, reason='online_gap', operator=True),
+            row('5', 'delivery', 8000, status='sent'),
+        ]
+        def report():
+            return module.summarize(b'\n'.join(json.dumps(r).encode() for r in rows), 9000)['channels']
+        channels = report()
+        self.assertEqual(set(channels), {'owner', 'direct_at'})
+        group = channels['direct_at']
+        self.assertEqual(group['probe'], dict(at=8100, result='read'))
+        self.assertEqual(group['latest']['received_at'], 5000)
+        self.assertEqual(group['last_input'], dict(at=6500, status='not_admitted', recovered=False))
+        self.assertEqual(group['last_listened_at'], 6900)
+        self.assertNotIn('group_listening', group['counts'])
+        self.assertEqual(channels['owner']['probe']['result'], 'empty')
+        self.assertEqual(channels['owner']['recovered'], 1)
+        self.assertEqual(channels['owner']['accepted']['samples'], 0)
+        self.assertEqual(channels['owner']['last_input'], dict(at=7000, status='transport_accepted', recovered=True))
+        rows.extend([row('6', 'group_history_staged', 8101, reason='online_gap', direct_at=True, batch_input='7'*24),
+                     row('7', 'group_history_staged', 8101, reason='online_gap', direct_at=True),
+                     row('7', 'decision', 8150, verdict='idle'),
+                     row('8', 'friend_history_check', 8200, checked=4, failed=0, roster_ok=True, owner_check='discard-me')])
+        channels = report()
+        self.assertNotIn('discard-me', json.dumps(channels))
+        self.assertNotIn('probe', channels['owner'])
+        self.assertEqual(channels['direct_at']['recovered'], 2)
+        self.assertEqual(channels['direct_at']['counts']['coalesced'], 1)
+        self.assertEqual(channels['direct_at']['last_input'], dict(at=8101, status='decided_quiet', recovered=True))
+        self.assertEqual(channels['direct_at']['accepted']['samples'], 1)
+
     def test_online_history_links_reply_to_the_missing_batch_not_old_handoffs(self):
         scope = 'private:101'
         digest = lambda s: hashlib.sha256(s.encode()).hexdigest()
